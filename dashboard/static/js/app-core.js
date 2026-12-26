@@ -98,10 +98,75 @@
     let evSaveInFlight = 0;
     let evSavePromise = null;
 
+    // Modal open/close primitive shared by every inline dialog. UI state lives
+    // in classes/ARIA so CSS can animate; focus and promises never wait for a
+    // transition. `inert`/`aria-hidden` are applied to closing dialogs at once.
+    function p0ModalIsOpen(overlay) {
+      return !!(overlay && overlay.classList && overlay.classList.contains('is-open'));
+    }
+
+    function p0SetModalOpen(overlay, open) {
+      if (!overlay) return;
+      if (open) {
+        overlay.classList.add('is-open');
+        overlay.removeAttribute('inert');
+        overlay.setAttribute('aria-hidden', 'false');
+      } else {
+        overlay.classList.remove('is-open');
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.setAttribute('inert', '');
+      }
+    }
+    window.p0ModalIsOpen = p0ModalIsOpen;
+    window.p0SetModalOpen = p0SetModalOpen;
+
+    // Persistent inline error next to a control (power/time/config/backup).
+    // Unlike a toast it stays until the next successful action clears it.
+    function panelInlineError(key, anchor, message) {
+      if (!key) return null;
+      const id = 'inline-error-' + key;
+      let el = document.getElementById(id);
+      if (!el) {
+        if (!message) return null;
+        el = document.createElement('div');
+        el.id = id;
+        el.className = 'p0-note is-error inline-error';
+        el.setAttribute('role', 'alert');
+        el.setAttribute('aria-live', 'assertive');
+        el.setAttribute('aria-atomic', 'true');
+        el.hidden = true;
+        if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor.nextSibling);
+        else if (document.body) document.body.appendChild(el);
+        else return null;
+      }
+      if (!message) {
+        el.textContent = '';
+        el.hidden = true;
+        return el;
+      }
+      el.textContent = String(message);
+      el.hidden = false;
+      return el;
+    }
+
+    function clearInlineError(key) {
+      return panelInlineError(key, null, '');
+    }
+
+    function inlineErrorAnchor(selector, fallbackId) {
+      return (selector && document.querySelector(selector))
+        || (fallbackId && document.getElementById(fallbackId))
+        || null;
+    }
+
     const TOAST_LIMIT = 4;
     function toast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
       if (!container) return;
+      // One live mechanism per toast: each toast carries role=alert/status,
+      // the container itself must not be an aria-live region.
+      container.removeAttribute('aria-live');
+      container.removeAttribute('aria-atomic');
       const textValue = String(msg === null || msg === undefined ? '' : msg);
       // Collapse identical toasts fired by a re-rendering poll or double click.
       const duplicate = Array.from(container.querySelectorAll('.toast:not(.is-leaving)'))
@@ -265,6 +330,36 @@
       console.error('Unhandled promise rejection:', event.reason);
     });
 
+    // Only real, visible tabs take part in roving tabindex and arrow navigation.
+    function isVisibleNavTab(el) {
+      return !!(el && !el.hidden && !el.disabled && el.getAttribute('aria-hidden') !== 'true');
+    }
+
+    function getVisibleNavTabs(tablist) {
+      if (!tablist) return [];
+      return Array.from(tablist.querySelectorAll('.nav-item[role="tab"]')).filter(isVisibleNavTab);
+    }
+
+    // Keep the active sidebar row inside the scrollable nav without smooth
+    // scrolling (instant, so it never fights prefers-reduced-motion).
+    function scrollActiveNavIntoView(tabId) {
+      const nav = document.querySelector('.sidebar-nav');
+      if (!nav) return;
+      const active = (tabId && nav.querySelector(`.nav-item[data-tab="${tabId}"]`))
+        || nav.querySelector('.nav-item.active');
+      if (!active) return;
+      if (typeof active.scrollIntoView === 'function' && nav.clientHeight > 0) {
+        try {
+          active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+          return;
+        } catch (e) { /* fall through to manual scroll */ }
+      }
+      const top = active.offsetTop;
+      const bottom = top + (active.offsetHeight || 0);
+      if (top < nav.scrollTop) nav.scrollTop = Math.max(0, top);
+      else if (bottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = Math.max(0, bottom - nav.clientHeight);
+    }
+
     // Navigation Switcher
     function switchNavTab(tabId) {
       if (tabId === 'server-mods') tabId = 'modules';
@@ -273,7 +368,7 @@
         if (typeof openChatWidget === 'function') openChatWidget();
       }
       const targetNav = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
-      if (targetNav && targetNav.hidden) tabId = 'status';
+      if (targetNav && !isVisibleNavTab(targetNav)) tabId = 'status';
       activeTab = tabId;
       document.body.dataset.tab = tabId;
       const navEls = document.querySelectorAll('.nav-item[data-tab]');
@@ -283,6 +378,7 @@
         el.setAttribute('aria-selected', isActive ? 'true' : 'false');
         el.tabIndex = isActive ? 0 : -1;
       });
+      scrollActiveNavIntoView(tabId);
 
       document.querySelectorAll('.tab-pane').forEach(el => {
         const isActive = el.id === `pane-${tabId}`;
@@ -349,31 +445,36 @@
     // Roving tabindex + arrow-key navigation for the sidebar tablist.
     // Arrows only move focus; Enter/Space activates through the button's
     // native click, so keyboard navigation does not close the drawer.
+    // Hidden/disabled tabs (Config for operator, disabled features) are
+    // skipped and never become a focus stop.
     function initNavTabKeyboard() {
       const tablist = document.querySelector('.sidebar-nav[role="tablist"]');
       if (!tablist) return;
       tablist.addEventListener('keydown', (event) => {
         const navKeys = ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
         if (!navKeys.includes(event.key)) return;
-        const tabs = Array.from(tablist.querySelectorAll('.nav-item[role="tab"]'));
+        const tabs = getVisibleNavTabs(tablist);
         const current = tabs.indexOf(document.activeElement);
         if (current === -1) return;
         event.preventDefault();
         let next = current;
         if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-          next = (current + 1) % tabs.length;
+          next = current + 1;
+          if (next >= tabs.length) return;
         } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-          next = (current - 1 + tabs.length) % tabs.length;
+          next = current - 1;
+          if (next < 0) return;
         } else if (event.key === 'Home') {
           next = 0;
         } else if (event.key === 'End') {
           next = tabs.length - 1;
         }
         const target = tabs[next];
-        if (!target) return;
+        if (!target || target === document.activeElement) return;
         tabs.forEach(tab => { tab.tabIndex = -1; });
         target.tabIndex = 0;
         target.focus();
+        scrollActiveNavIntoView(target.dataset.tab);
       });
     }
 
@@ -696,13 +797,19 @@
     else updateStatus();
 
     // Server Actions
+    function powerErrorAnchor() {
+      return inlineErrorAnchor('.status-power-actions', 'status-rail');
+    }
+
     async function serverAction(action, btn) {
       if (restartCountdownActive()) {
         toast('Идёт отсчёт перезапуска. Дождитесь его или нажмите «Отменить» в баннере.', 'warning');
         return;
       }
       if (currentServerStale) {
-        toast('Нет связи с панелью — действие отменено', 'error');
+        const msg = 'Нет связи с панелью — действие отменено';
+        toast(msg, 'error');
+        panelInlineError('power', powerErrorAnchor(), panelT(msg));
         return;
       }
       if (action === 'start' && currentServerOnline) {
@@ -746,6 +853,7 @@
           } else {
             toast(`Сервер: ${label} выполнен${action === 'stop' ? 'а' : ''}`, 'success');
           }
+          clearInlineError('power');
           setTimeout(updateStatus, 1500);
         } catch (e) {
           if (e && e.data && e.data.code === 'restart_scheduled') {
@@ -753,7 +861,9 @@
             toast('Перезапуск уже запланирован.', 'warning');
             return;
           }
-          toast(`Ошибка ${label === 'запуск' ? 'запуска' : label === 'остановка' ? 'остановки' : 'перезапуска'}: ${e.message}`, 'error');
+          const msg = `Ошибка ${label === 'запуск' ? 'запуска' : label === 'остановка' ? 'остановки' : 'перезапуска'}: ${e.message}`;
+          toast(msg, 'error');
+          panelInlineError('power', powerErrorAnchor(), panelT(msg));
         }
       });
     }

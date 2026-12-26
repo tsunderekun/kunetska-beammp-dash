@@ -87,8 +87,8 @@ class ModuleTelemetryPolishTests(unittest.TestCase):
     def test_modules_drop_duplicate_health_column_and_always_enabled_copy(self):
         html = read(INDEX_HTML)
         modules = html[html.index('<section id="pane-modules"'):html.index('<section id="pane-time"')]
-        self.assertNotIn('<th>Здоровье</th>', modules)
-        self.assertIn('<th>Применение</th><th>Действие</th>', modules)
+        self.assertNotIn('Здоровье', modules)
+        self.assertIn('<th scope="col">Применение</th><th scope="col">Действие</th>', modules)
         p0 = read(P0_JS)
         render = p0[p0.index('function p0RenderModules('):]
         render = render[:render.index('function p0UpdateModuleSelection()')]

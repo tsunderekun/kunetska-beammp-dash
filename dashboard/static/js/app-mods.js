@@ -799,7 +799,10 @@
       const p = serverPlugins.find(x => x.name === pluginName);
       if (!p) return;
 
-      document.getElementById('modalEditorTitle').innerText = `Редактор плагина: ${pluginName}`;
+      const editorTitle = window.ki18n
+        ? window.ki18n.t('Редактор плагина: {name}').replace('{name}', pluginName)
+        : `Редактор плагина: ${pluginName}`;
+      document.getElementById('modalEditorTitle').innerText = editorTitle;
       const sel = document.getElementById('modalFileSelect');
       sel.innerHTML = p.files.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
 
@@ -808,15 +811,15 @@
       loadPluginFile(defaultFile);
 
       pluginModalReturnFocus = invoker || document.activeElement;
-      document.getElementById('pluginEditorModal').style.display = 'flex';
+      p0SetModalOpen(document.getElementById('pluginEditorModal'), true);
       const content = document.getElementById('modalEditorContent');
       if (content) content.focus();
     }
 
     function closePluginEditorModal() {
       const modal = document.getElementById('pluginEditorModal');
-      const wasOpen = !!(modal && getComputedStyle(modal).display !== 'none');
-      if (modal) modal.style.display = 'none';
+      const wasOpen = p0ModalIsOpen(modal);
+      if (modal) p0SetModalOpen(modal, false);
       currentEditingPlugin = null;
       if (wasOpen && pluginModalReturnFocus && document.contains(pluginModalReturnFocus)) {
         pluginModalReturnFocus.focus();

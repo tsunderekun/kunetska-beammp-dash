@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body data-tab="status" data-i18n-title="Панель управления BeamMP" data-dashboard-role="{{ current_role }}">
+  <a class="p0-skip-link" href="#main-content" data-i18n="Перейти к содержимому">Перейти к содержимому</a>
   <div class="app-layout">
     <!-- LEFT SIDEBAR -->
     <aside class="sidebar" id="mainSidebar">
@@ -61,6 +62,7 @@
       </div>
 
       <!-- Navigation Links -->
+      <div class="sidebar-nav-wrap">
       <nav class="sidebar-nav" role="tablist" aria-orientation="vertical" aria-label="Разделы панели управления" data-i18n-aria="nav.label">
         <div class="nav-section-title" role="presentation">Основное</div>
         <button type="button" class="nav-item active" id="nav-tab-status" role="tab" data-tab="status" aria-selected="true" aria-controls="pane-status" tabindex="0" onclick="switchNavTab('status')">
@@ -124,6 +126,7 @@
           <span data-i18n="nav.system">Система и доступ</span>
         </button>
       </nav>
+      </div>
 
       <!-- Sidebar Vitals Footer -->
       <div class="sidebar-footer">
@@ -161,7 +164,7 @@
     <div class="sidebar-scrim" id="sidebarScrim" aria-hidden="true" onclick="closeMobileSidebar()"></div>
 
     <!-- MAIN CONTENT AREA -->
-    <main class="content-area">
+    <main class="content-area" id="main-content" tabindex="-1">
       <header class="mobile-topbar">
         <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Открыть меню" aria-controls="mainSidebar" aria-expanded="false" onclick="toggleMobileSidebar()">
           <svg class="icon icon-lg" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
@@ -279,19 +282,19 @@
               <button class="btn btn-sm" onclick="switchNavTab('logs')">Открыть консоль</button>
             </div>
           </div>
-          <div class="terminal compact" id="statusLogPreview" role="log" aria-live="polite" data-i18n-skip>Загрузка логов…</div>
+          <div class="terminal compact" id="statusLogPreview" aria-live="off" data-i18n-skip>Загрузка логов…</div>
         </div>
       </section>
 
       <section id="pane-modules" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-modules" aria-hidden="true">
-        <div class="card">
-          <div class="card-title">
-            <h1 class="page-title">Модули KunetskaEvents</h1>
-            <div class="p0-toolbar">
-              <span class="p0-total" id="p0-modules-revision">Реестр не загружен</span>
-              <button type="button" class="btn btn-sm btn-icon" id="p0-modules-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
-            </div>
+        <div class="pane-head">
+          <h1 class="page-title">Модули KunetskaEvents</h1>
+          <div class="p0-toolbar">
+            <span class="p0-total" id="p0-modules-revision">Реестр не загружен</span>
+            <button type="button" class="btn btn-sm btn-icon" id="p0-modules-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
           </div>
+        </div>
+        <div class="card">
           <div class="p0-warn" id="p0-modules-pending" role="status" hidden>
             Изменения ожидают перезапуска сервера. Примените их явным действием «Рестарт» в панели.
             Клиентский архив не изменяется этим переключателем; переподключение для обновления ZIP не требуется.
@@ -307,9 +310,9 @@
               <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-modules-disable-selected" disabled>Выключить</button>
             </div>
           </div>
-          <div class="table-container p0-modules-table">
-            <table>
-              <thead><tr><th><span class="p0-dim">Выбор</span></th><th>Модуль</th><th>Сторона</th><th>Версия</th><th>Состояние</th><th>Применение</th><th>Действие</th></tr></thead>
+          <div class="table-container p0-modules-table" role="region" aria-label="Модули KunetskaEvents" tabindex="0">
+            <table aria-label="Модули KunetskaEvents">
+              <thead><tr><th scope="col"><span class="p0-dim">Выбор</span></th><th scope="col">Модуль</th><th scope="col">Сторона</th><th scope="col">Версия</th><th scope="col">Состояние</th><th scope="col">Применение</th><th scope="col">Действие</th></tr></thead>
               <tbody id="p0-modules-body"><tr class="p0-empty"><td colspan="7">Загрузка…</td></tr></tbody>
             </table>
           </div>
@@ -344,15 +347,15 @@
             <button type="button" class="btn btn-sm btn-icon" id="server-plugins-retry" onclick="fetchServerPlugins()" aria-label="Повторить" title="Повторить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>
           </p>
 
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="Серверные плагины" tabindex="0">
+            <table aria-label="Серверные плагины">
               <thead>
                 <tr>
-                  <th>Имя плагина</th>
-                  <th>Описание</th>
-                  <th style="width: 110px;">Размер</th>
-                  <th style="width: 110px;">Статус</th>
-                  <th style="width: 300px; text-align: right;">Управление</th>
+                  <th scope="col">Имя плагина</th>
+                  <th scope="col">Описание</th>
+                  <th scope="col" style="width: 110px;">Размер</th>
+                  <th scope="col" style="width: 110px;">Статус</th>
+                  <th scope="col" style="width: 300px; text-align: right;">Управление</th>
                 </tr>
               </thead>
               <tbody id="serverPluginsTableBody">
@@ -365,10 +368,8 @@
 
       <!-- ================= TAB: TIME OF DAY ================= -->
       <section id="pane-time" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-time" aria-hidden="true">
+        <h1 class="page-title">Время суток</h1>
         <div class="card">
-          <div class="card-title">
-            <h1 class="page-title">Время суток</h1>
-          </div>
           <p class="panel-sub" style="margin-bottom: 16px;">Время суток через KunetskaEvents: установка, заморозка и длина суток.</p>
           <p id="time-unavailable" class="p0-note is-warn" hidden>Время недоступно: нет актуальных данных от KunetskaEvents.</p>
 
@@ -476,10 +477,8 @@
 
       <!-- ================= TAB: MAPS ================= -->
       <section id="pane-maps" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-maps" aria-hidden="true">
+        <h1 class="page-title">Выбор активной карты сервера</h1>
         <div class="card">
-          <div class="card-title">
-            <h1 class="page-title">Выбор активной карты сервера</h1>
-          </div>
 
           <div class="hero-stats-grid" style="grid-template-columns: 1fr; margin-bottom: 16px;">
             <div class="stat-card">
@@ -529,14 +528,14 @@
 
       <!-- ================= TAB: CLIENT MODS ================= -->
       <section id="pane-mods" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-mods" aria-hidden="true">
-        <div class="card">
-          <div class="card-title">
-            <h1 class="page-title">Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></h1>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;" data-admin-only>
-              <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
-              <button class="btn btn-sm btn-icon" onclick="document.getElementById('modSingleFileInput').click()" aria-label="Загрузить .zip" title="Загрузить .zip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button>
-            </div>
+        <div class="pane-head">
+          <h1 class="page-title">Клиентские моды · <span id="mods-count-total-header">0 модов · 0 MB</span><span id="mods-stale-badge" class="p0-kind" hidden style="margin-left: 8px;">устарело</span></h1>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;" data-admin-only>
+            <input type="file" id="modSingleFileInput" accept=".zip" style="display: none;" onchange="uploadSingleMod(this.files[0])">
+            <button class="btn btn-sm btn-icon" onclick="document.getElementById('modSingleFileInput').click()" aria-label="Загрузить .zip" title="Загрузить .zip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button>
           </div>
+        </div>
+        <div class="card">
           <div id="mods-size-warning" class="p0-warn" hidden></div>
           <p id="mods-load-note" class="p0-note load-note" role="status" aria-live="polite" hidden>
             <span id="mods-load-note-text"></span>
@@ -570,7 +569,7 @@
                 </form>
                 <p class="p0-note">Треки заездов воспроизводятся в порядке загрузки.</p>
                 <div id="music-note" class="p0-note" role="status" aria-live="polite" hidden></div>
-                <div class="table-container music-table"><table><thead><tr><th>Название</th><th>Назначение</th><th>Размер</th><th>Добавлен</th><th>Действия</th></tr></thead><tbody id="music-tracks"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody></table></div>
+                <div class="table-container music-table" role="region" aria-label="Музыка заездов" tabindex="0"><table aria-label="Музыка заездов"><thead><tr><th scope="col">Название</th><th scope="col">Назначение</th><th scope="col">Размер</th><th scope="col">Добавлен</th><th scope="col">Действия</th></tr></thead><tbody id="music-tracks"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody></table></div>
                 <button type="button" id="music-clear" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-min-role="admin" aria-label="Очистить библиотеку" title="Очистить библиотеку"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
               </div>
             </details>
@@ -618,10 +617,10 @@
                   <div style="height: 6px; background: var(--vital-bar-bg);"><div id="syncProgressFill" style="height: 100%; background: var(--action-bg); width: 0%;"></div></div>
                 </div>
 
-                <div class="table-container" style="max-height: 200px; overflow-y: auto;">
-                  <table>
+                <div class="table-container" style="max-height: 200px; overflow-y: auto;" role="region" aria-label="Файлы для синхронизации" tabindex="0">
+                  <table aria-label="Файлы для синхронизации">
                     <thead>
-                      <tr><th>Файл для передачи</th><th style="width: 130px;">Размер</th><th style="width: 140px;">Статус</th></tr>
+                      <tr><th scope="col">Файл для передачи</th><th scope="col" style="width: 130px;">Размер</th><th scope="col" style="width: 140px;">Статус</th></tr>
                     </thead>
                     <tbody id="syncDiffTableBody" data-i18n-skip></tbody>
                   </table>
@@ -680,30 +679,30 @@
           </div>
 
           <!-- Mods Table -->
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="Клиентские моды" tabindex="0">
+            <table aria-label="Клиентские моды">
               <thead>
                 <tr>
-                  <th style="width: 40px; text-align: center;"></th>
-                  <th style="width: 56px;">Превью</th>
-                  <th class="sortable" id="th-mod-name" aria-sort="none">
+                  <th scope="col" aria-label="Выбор" style="width: 40px; text-align: center;"></th>
+                  <th scope="col" style="width: 56px;">Превью</th>
+                  <th scope="col" class="sortable" id="th-mod-name" aria-sort="none">
                     <button type="button" class="th-sort-btn" onclick="setSortCol('name')" aria-label="Сортировать по имени файла">
                       <span class="th-content"><span>Имя файла</span><span id="sort-ind-name" aria-hidden="true">↕</span></span>
                     </button>
                   </th>
-                  <th style="width: 100px;">Версия</th>
-                  <th class="sortable" id="th-mod-size" aria-sort="none" style="width: 110px;">
+                  <th scope="col" style="width: 100px;">Версия</th>
+                  <th scope="col" class="sortable" id="th-mod-size" aria-sort="none" style="width: 110px;">
                     <button type="button" class="th-sort-btn" onclick="setSortCol('size')" aria-label="Сортировать по размеру">
                       <span class="th-content"><span>Размер</span><span id="sort-ind-size" aria-hidden="true">↕</span></span>
                     </button>
                   </th>
-                  <th class="sortable" id="th-mod-mtime" aria-sort="none" style="width: 155px;">
+                  <th scope="col" class="sortable" id="th-mod-mtime" aria-sort="none" style="width: 155px;">
                     <button type="button" class="th-sort-btn" onclick="setSortCol('mtime')" aria-label="Сортировать по дате изменения">
                       <span class="th-content"><span>Дата изменения</span><span id="sort-ind-mtime" aria-hidden="true">↕</span></span>
                     </button>
                   </th>
-                  <th style="width: 90px;">Статус</th>
-                  <th style="width: 312px; text-align: right;">Действия</th>
+                  <th scope="col" style="width: 90px;">Статус</th>
+                  <th scope="col" style="width: 312px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="modsTableBody">
@@ -750,12 +749,12 @@
 
       <!-- ================= TAB: EVENTS ================= -->
       <section id="pane-events" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-events" aria-hidden="true">
+        <div class="pane-head">
+          <h1 class="page-title">Заезды</h1>
+          <span class="ev-subtle">Фаза и результаты обновляются автоматически</span>
+        </div>
         <div class="p0-readonly-banner" id="ev-readonly-banner" role="status" hidden>Только просмотр: роли viewer недоступны запуск заезда и изменение настроек.</div>
         <div class="card" style="margin-bottom: 16px;">
-          <div class="card-title">
-            <h1 class="page-title">Заезды</h1>
-            <span class="ev-subtle">Фаза и результаты обновляются автоматически</span>
-          </div>
 
           <div class="ev-phase" id="ev-phase-block" data-phase="idle">
             <div class="ev-phase-main">
@@ -1171,11 +1170,9 @@
 
       <!-- ================= TAB: RACE SETTINGS ================= -->
       <section id="pane-race-settings" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-race-settings" aria-hidden="true">
+        <h1 class="page-title">Общие настройки заездов</h1>
         <div class="p0-readonly-banner" id="ev-settings-readonly-banner" role="status" hidden>Только просмотр: роли viewer недоступно изменение настроек заездов.</div>
         <div class="card ev-global-settings-card">
-          <div class="card-title">
-            <h1 class="page-title">Общие настройки заездов</h1>
-          </div>
           <p class="ev-custom-rules-note ev-global-settings-note">Глобальные настройки не входят в конфиг заезда: применение, запуск и календарь их не меняют. Сохраняются сразу при изменении.</p>
           <div class="ev-settings-grid ev-global-settings-grid">
             <label class="ev-field" for="ev-countdown-sec">
@@ -1282,8 +1279,8 @@
 
       <!-- ================= TAB: CALENDAR ================= -->
       <section id="pane-calendar" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-calendar" aria-hidden="true">
+        <h1 class="page-title">Календарь событий</h1>
         <div class="card p0-calendar-hero">
-          <div class="card-title"><h1 class="page-title">Календарь событий</h1></div>
           <p class="p0-calendar-hero-text">Планируйте заезды по сценариям, свободную езду и свои события. Анонс уйдёт в чат сервера заранее.</p>
           <div class="p0-readonly-banner" id="p0-calendar-readonly" role="status" hidden>Только просмотр: роли viewer недоступно создание и изменение событий.</div>
         </div>
@@ -1367,11 +1364,11 @@
       </section>
 
       <section id="pane-telemetry" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-telemetry" aria-hidden="true">
+        <div class="pane-head">
+          <h1 class="page-title">Статистика вечера и номинации (в игре: /stats)</h1>
+          <button id="tel-reset" class="btn btn-sm btn-danger-ghost btn-icon" onclick="resetTelemetryStats(this)" disabled aria-label="Сбросить статистику" title="Сбросить статистику"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
+        </div>
         <div class="card p0-telemetry-card">
-          <div class="card-title">
-            <h1 class="page-title">Статистика вечера и номинации (в игре: /stats)</h1>
-            <button id="tel-reset" class="btn btn-sm btn-danger-ghost btn-icon" onclick="resetTelemetryStats(this)" disabled aria-label="Сбросить статистику" title="Сбросить статистику"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
-          </div>
           <p id="tel-updated" class="p0-note" role="status">Нет данных</p>
           <div id="tel-nominations" class="telemetry-noms" aria-live="polite">
             <div class="p0-empty-cell">Загрузка…</div>
@@ -1395,11 +1392,11 @@
       </section>
 
       <section id="pane-config" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-config" aria-hidden="true" data-admin-only>
+        <div class="pane-head">
+          <h1 class="page-title">Редактор ServerConfig.toml</h1>
+          <div class="config-actions"><button type="button" class="btn btn-icon" onclick="toggleConfigSecret()" id="configSecretToggle" disabled aria-label="Показать AuthKey" title="Показать AuthKey"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезапустить (отсчёт 30 с)</button></div>
+        </div>
         <div class="card">
-          <div class="card-title">
-            <h1 class="page-title">Редактор ServerConfig.toml</h1>
-            <div class="config-actions"><button type="button" class="btn btn-icon" onclick="toggleConfigSecret()" id="configSecretToggle" disabled aria-label="Показать AuthKey" title="Показать AuthKey"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="btn" onclick="cancelConfigEdits()" id="configCancelBtn" disabled>Отменить</button><button class="btn btn-primary" onclick="saveConfig(this)" id="configSaveBtn" disabled>Сохранить и перезапустить (отсчёт 30 с)</button></div>
-          </div>
           <div id="configDirty" class="p0-note" aria-live="polite">Загрузка конфигурации…</div>
           <div id="configLoadError" class="p0-note" role="alert" hidden>
             <span id="configLoadErrorText">Не удалось загрузить конфигурацию.</span>
@@ -1440,9 +1437,9 @@
 
           <details><summary>Подробнее</summary>
           <h3 class="p0-subhead">Форматы</h3>
-          <div class="table-container p0-analytics-table">
-            <table>
-              <thead><tr><th>Формат</th><th>Заездов</th><th>Среднее время финиша</th></tr></thead>
+          <div class="table-container p0-analytics-table" role="region" aria-label="Форматы заездов" tabindex="0">
+            <table aria-label="Форматы заездов">
+              <thead><tr><th scope="col">Формат</th><th scope="col">Заездов</th><th scope="col">Среднее время финиша</th></tr></thead>
               <tbody id="p0-analytics-formats"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
             </table>
           </div>
@@ -1450,16 +1447,16 @@
           <div class="p0-analytics-leader-grid">
             <section>
               <h3 class="p0-subhead">Лидеры по победам · <span class="p0-analytics-period">30 дней</span></h3>
-              <div class="table-container p0-analytics-table">
-                <table>
-                  <thead><tr><th>Игрок</th><th>Побед</th><th>Win rate</th><th>Заездов</th></tr></thead>
+              <div class="table-container p0-analytics-table" role="region" aria-label="Лидеры по победам" tabindex="0">
+                <table aria-label="Лидеры по победам">
+                  <thead><tr><th scope="col">Игрок</th><th scope="col">Побед</th><th scope="col">Win rate</th><th scope="col">Заездов</th></tr></thead>
                   <tbody id="p0-analytics-leaders" data-i18n-skip><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
                 </table>
               </div>
               <h3 class="p0-subhead">Лидеры по подиумам · <span class="p0-analytics-period">30 дней</span></h3>
-              <div class="table-container p0-analytics-table">
-                <table>
-                  <thead><tr><th>Игрок</th><th>Подиумов</th><th>Заездов</th></tr></thead>
+              <div class="table-container p0-analytics-table" role="region" aria-label="Лидеры по подиумам" tabindex="0">
+                <table aria-label="Лидеры по подиумам">
+                  <thead><tr><th scope="col">Игрок</th><th scope="col">Подиумов</th><th scope="col">Заездов</th></tr></thead>
                   <tbody id="p0-analytics-podiums" data-i18n-skip><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
                 </table>
               </div>
@@ -1467,9 +1464,9 @@
             <section>
               <h3 class="p0-subhead">Записи инцидентов · <span class="p0-analytics-period">30 дней</span></h3>
               <p class="p0-hint">Сводка для контекста: число записей зависит от числа заездов и не является оценкой игрока.</p>
-              <div class="table-container p0-analytics-table">
-                <table>
-                  <thead><tr><th>Игрок</th><th>Записей</th><th>Контекст</th></tr></thead>
+              <div class="table-container p0-analytics-table" role="region" aria-label="Записи инцидентов" tabindex="0">
+                <table aria-label="Записи инцидентов">
+                  <thead><tr><th scope="col">Игрок</th><th scope="col">Записей</th><th scope="col">Контекст</th></tr></thead>
                   <tbody id="p0-analytics-incidents" data-i18n-skip><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
                 </table>
               </div>
@@ -1477,9 +1474,9 @@
           </div>
 
           <h3 class="p0-subhead">Инциденты по типу</h3>
-          <div class="table-container p0-analytics-table">
-            <table>
-              <thead><tr><th>Тип</th><th>Количество</th></tr></thead>
+          <div class="table-container p0-analytics-table" role="region" aria-label="Инциденты по типу" tabindex="0">
+            <table aria-label="Инциденты по типу">
+              <thead><tr><th scope="col">Тип</th><th scope="col">Количество</th></tr></thead>
               <tbody id="p0-analytics-kinds"><tr class="p0-empty"><td colspan="2">Загрузка…</td></tr></tbody>
             </table>
           </div>
@@ -1515,13 +1512,13 @@
             <button type="button" class="btn btn-sm" id="p0-season-cancel">Отмена</button>
           </form>
 
-          <div class="table-container" id="p0-season-table">
-            <table>
+          <div class="table-container" id="p0-season-table" role="region" aria-label="Таблица очков сезона" tabindex="0">
+            <table aria-label="Таблица очков сезона">
               <thead>
                 <tr>
-                  <th style="width: 80px;">Место</th>
-                  <th>Игрок</th>
-                  <th style="width: 110px;">Очки</th>
+                  <th scope="col" style="width: 80px;">Место</th>
+                  <th scope="col">Игрок</th>
+                  <th scope="col" style="width: 110px;">Очки</th>
                 </tr>
               </thead>
               <tbody id="p0-season-body" data-i18n-skip>
@@ -1546,16 +1543,16 @@
               <button type="button" class="btn btn-sm btn-icon" id="p0-history-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
             </div>
           </div>
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="История заездов" tabindex="0">
+            <table aria-label="История заездов">
               <thead>
                 <tr>
-                  <th style="width: 140px;">Дата</th>
-                  <th style="width: 120px;">Формат</th>
-                  <th>Победитель</th>
-                  <th style="width: 80px;">Участн.</th>
-                  <th style="width: 150px;">Причина</th>
-                  <th style="width: 120px; text-align: right;">Действия</th>
+                  <th scope="col" style="width: 140px;">Дата</th>
+                  <th scope="col" style="width: 120px;">Формат</th>
+                  <th scope="col">Победитель</th>
+                  <th scope="col" style="width: 80px;">Участн.</th>
+                  <th scope="col" style="width: 150px;">Причина</th>
+                  <th scope="col" style="width: 120px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="p0-history-body" data-i18n-skip>
@@ -1574,16 +1571,16 @@
             </div>
           </div>
           <div class="p0-hint">«Профиль» открывает карточку игрока: заезды, победы, подиумы, лучшее время, последние результаты и инциденты.</div>
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="Игроки за всё время" tabindex="0">
+            <table aria-label="Игроки за всё время">
               <thead>
                 <tr>
-                  <th>Игрок</th>
-                  <th style="width: 90px;">Заездов</th>
-                  <th style="width: 80px;">Побед</th>
-                  <th style="width: 100px;">Подиумов</th>
-                  <th style="width: 130px;">Лучшее время</th>
-                  <th style="width: 110px; text-align: right;">Профиль</th>
+                  <th scope="col">Игрок</th>
+                  <th scope="col" style="width: 90px;">Заездов</th>
+                  <th scope="col" style="width: 80px;">Побед</th>
+                  <th scope="col" style="width: 100px;">Подиумов</th>
+                  <th scope="col" style="width: 130px;">Лучшее время</th>
+                  <th scope="col" style="width: 110px; text-align: right;">Профиль</th>
                 </tr>
               </thead>
               <tbody id="p0-players-body" data-i18n-skip>
@@ -1623,16 +1620,16 @@
               </select>
             </div>
           <div class="p0-hint">Фильтр по заезду уходит на сервер, игрок и тип фильтруются по уже загруженному списку.</div>
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="Инциденты" tabindex="0">
+            <table aria-label="Инциденты">
               <thead>
                 <tr>
-                  <th style="width: 140px;">Время</th>
-                  <th style="width: 150px;">Заезд</th>
-                  <th>Игрок</th>
-                  <th style="width: 100px;">Тип</th>
-                  <th>Деталь</th>
-                  <th>Другой игрок</th>
+                  <th scope="col" style="width: 140px;">Время</th>
+                  <th scope="col" style="width: 150px;">Заезд</th>
+                  <th scope="col">Игрок</th>
+                  <th scope="col" style="width: 100px;">Тип</th>
+                  <th scope="col">Деталь</th>
+                  <th scope="col">Другой игрок</th>
                 </tr>
               </thead>
               <tbody id="p0-incidents-body" data-i18n-skip>
@@ -1702,8 +1699,55 @@
           </div>
         </div>
         <h2 class="p0-system-group p0-group-state" id="p0-group-state">Состояние</h2>
-        <h2 class="p0-system-group p0-group-files" id="p0-group-files">Релизы и файлы</h2>
-        <h2 class="p0-system-group p0-group-access" id="p0-group-access">Доступ</h2>
+        <div class="card p0-system-crash" id="p0-crash-card">
+          <div class="card-title">
+            <span>Сбои сервера</span>
+            <div class="p0-toolbar">
+              <span class="status-badge" id="p0-crash-health" data-health="unknown">Проверка…</span>
+              <button type="button" class="btn btn-sm" id="p0-crash-scan" data-p0-min-role="operator">Сканировать</button>
+            </div>
+          </div>
+          <div class="p0-hint">Сигнатуры из Server.log и изменения состояния процесса за последние 10 минут. Снимки только читают исходные файлы; сервер автоматически не перезапускается.</div>
+          <div class="table-container p0-diagnostics-table" role="region" aria-label="События сбоев сервера" tabindex="0">
+            <table aria-label="События сбоев сервера">
+              <thead><tr><th scope="col" style="width: 150px;">Время</th><th scope="col" style="width: 110px;">Маркер</th><th scope="col">Деталь</th><th scope="col" style="width: 150px;">Снимок</th></tr></thead>
+              <tbody id="p0-crash-events-body" data-i18n-skip><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-subhead">Снимки</div>
+          <div class="table-container p0-diagnostics-table" role="region" aria-label="Снимки сбоев" tabindex="0">
+            <table aria-label="Снимки сбоев">
+              <thead><tr><th scope="col" style="width: 150px;">Время</th><th scope="col" style="width: 110px;">Маркер</th><th scope="col">Каталог</th></tr></thead>
+              <tbody id="p0-crash-snapshots-body"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-crash-note" hidden></div>
+        </div>
+        <div class="card p0-system-backups" data-admin-only>
+          <div class="card-title">
+            <span>Бэкапы</span>
+            <div class="p0-toolbar">
+              <button type="button" class="btn btn-sm btn-primary" id="p0-backups-run" data-p0-min-role="operator">Создать бэкап</button>
+            </div>
+          </div>
+          <div class="p0-hint">Восстановление перезаписывает текущие файлы и требует подтверждения. Доступно только роли admin.</div>
+          <div class="table-container" role="region" aria-label="Бэкапы" tabindex="0">
+            <table aria-label="Бэкапы">
+              <thead>
+                <tr>
+                  <th scope="col">Имя</th>
+                  <th scope="col" style="width: 150px;">Создан</th>
+                  <th scope="col" style="width: 110px;">Размер</th>
+                  <th scope="col" style="width: 250px; text-align: right;">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="p0-backups-body">
+                <tr class="p0-empty"><td colspan="4">Загрузка…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-backups-note" hidden></div>
+        </div>
         <div class="card p0-system-notify" id="p0-notify-card" data-admin-only>
           <div class="card-title"><span>Уведомления</span></div>
           <p class="p0-note">Пустые поля URL, секрета и токена сохраняют прежние значения.</p>
@@ -1854,113 +1898,6 @@
           </form>
           <div id="p0-notify-status" class="p0-note" data-i18n-skip></div><div id="p0-notify-error" class="p0-note is-error" data-i18n-skip></div><div id="p0-notify-note" class="p0-note" role="status" aria-live="polite" data-i18n-skip hidden></div>
         </div>
-        <div class="card p0-system-mods">
-          <div class="card-title">
-            <span>Клиентские моды и целостность</span>
-            <div class="p0-toolbar">
-              <span class="p0-total" id="p0-mods-total">—</span>
-              <button type="button" class="btn btn-sm btn-icon" id="p0-mods-refresh" data-p0-min-role="operator" aria-label="Пересчитать" title="Пересчитать"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
-              <button type="button" class="btn btn-sm btn-primary btn-icon" id="p0-integrity-baseline" data-p0-min-role="admin" aria-label="Обновить baseline" title="Обновить baseline"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></button>
-            </div>
-          </div>
-          <div class="p0-warn" id="p0-mods-warning" hidden></div>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>Имя</th>
-                  <th style="width: 100px;">Размер</th>
-                  <th style="width: 140px;">SHA-256</th>
-                  <th style="width: 140px;">Изменён</th>
-                  <th>Целостность</th>
-                </tr>
-              </thead>
-              <tbody id="p0-mods-body" data-i18n-skip>
-                <tr class="p0-empty"><td colspan="6">Загрузка…</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="p0-note" id="p0-mods-note" hidden></div>
-          <div class="p0-note" id="p0-integrity-note" hidden></div>
-          <span class="p0-total" id="p0-integrity-total"></span>
-        </div>
-
-        <div class="card p0-system-crash" id="p0-crash-card">
-          <div class="card-title">
-            <span>Сбои сервера</span>
-            <div class="p0-toolbar">
-              <span class="status-badge" id="p0-crash-health" data-health="unknown">Проверка…</span>
-              <button type="button" class="btn btn-sm" id="p0-crash-scan" data-p0-min-role="operator">Сканировать</button>
-            </div>
-          </div>
-          <div class="p0-hint">Сигнатуры из Server.log и изменения состояния процесса за последние 10 минут. Снимки только читают исходные файлы; сервер автоматически не перезапускается.</div>
-          <div class="table-container p0-diagnostics-table">
-            <table>
-              <thead><tr><th style="width: 150px;">Время</th><th style="width: 110px;">Маркер</th><th>Деталь</th><th style="width: 150px;">Снимок</th></tr></thead>
-              <tbody id="p0-crash-events-body" data-i18n-skip><tr class="p0-empty"><td colspan="4">Загрузка…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="p0-subhead">Снимки</div>
-          <div class="table-container p0-diagnostics-table">
-            <table>
-              <thead><tr><th style="width: 150px;">Время</th><th style="width: 110px;">Маркер</th><th>Каталог</th></tr></thead>
-              <tbody id="p0-crash-snapshots-body"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="p0-note" id="p0-crash-note" hidden></div>
-        </div>
-
-        <div class="card p0-system-bundle" id="p0-bundle-card" data-admin-only>
-          <div class="card-title">
-            <span>KunetskaEvents: snapshot и откат</span>
-            <div class="p0-toolbar">
-              <span class="p0-total" id="p0-bundle-current-version">Версия не загружена</span>
-              <button type="button" class="btn btn-sm btn-primary" id="p0-bundle-snapshot" data-p0-min-role="admin">Сделать snapshot</button>
-            </div>
-          </div>
-          <div class="p0-hint">Ручной снимок текущего server/client bundle. Откат заменяет только main.lua, modules.json, settings.txt (если есть) и KunetskaEvents.zip. Автозагрузка из GitHub и автоматический рестарт не выполняются; после отката нужны рестарт сервера и переподключение клиентов.</div>
-          <div class="table-container p0-diagnostics-table">
-            <table>
-              <thead><tr><th>Файл</th><th style="width: 110px;">Размер</th><th style="width: 320px;">SHA-256</th></tr></thead>
-              <tbody id="p0-bundle-current-body"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="p0-subhead">Snapshots <span class="p0-total" id="p0-bundle-count"></span></div>
-          <div class="table-container p0-diagnostics-table">
-            <table>
-              <thead><tr><th>ID</th><th style="width: 150px;">Создан</th><th style="width: 90px;">Версия</th><th style="width: 100px;">Размер</th><th style="width: 210px; text-align: right;">Действия</th></tr></thead>
-              <tbody id="p0-bundle-snapshots-body"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="p0-note" id="p0-bundle-note" role="status" aria-live="polite" hidden></div>
-        </div>
-
-        <div class="card p0-system-backups" data-admin-only>
-          <div class="card-title">
-            <span>Бэкапы</span>
-            <div class="p0-toolbar">
-              <button type="button" class="btn btn-sm btn-primary" id="p0-backups-run" data-p0-min-role="operator">Создать бэкап</button>
-            </div>
-          </div>
-          <div class="p0-hint">Восстановление перезаписывает текущие файлы и требует подтверждения. Доступно только роли admin.</div>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>Имя</th>
-                  <th style="width: 150px;">Создан</th>
-                  <th style="width: 110px;">Размер</th>
-                  <th style="width: 250px; text-align: right;">Действия</th>
-                </tr>
-              </thead>
-              <tbody id="p0-backups-body">
-                <tr class="p0-empty"><td colspan="4">Загрузка…</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="p0-note" id="p0-backups-note" hidden></div>
-        </div>
-
         <div class="card p0-system-schedules" data-admin-only>
           <div class="card-title">
             <span>Расписания</span>
@@ -1979,16 +1916,16 @@
             </label>
             <button type="submit" class="btn btn-primary btn-sm" data-p0-min-role="operator">Добавить</button>
           </form>
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="Расписания" tabindex="0">
+            <table aria-label="Расписания">
               <thead>
                 <tr>
-                  <th style="width: 60px;">ID</th>
-                  <th style="width: 110px;">Задача</th>
-                  <th>Интервал</th>
-                  <th style="width: 160px;">Следующий запуск</th>
-                  <th style="width: 120px;">Статус</th>
-                  <th style="width: 120px; text-align: right;">Действия</th>
+                  <th scope="col" style="width: 60px;">ID</th>
+                  <th scope="col" style="width: 110px;">Задача</th>
+                  <th scope="col">Интервал</th>
+                  <th scope="col" style="width: 160px;">Следующий запуск</th>
+                  <th scope="col" style="width: 120px;">Статус</th>
+                  <th scope="col" style="width: 120px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="p0-schedules-body">
@@ -1998,7 +1935,62 @@
           </div>
           <div class="p0-note" id="p0-schedules-note" hidden></div>
         </div>
-
+        <h2 class="p0-system-group p0-group-files" id="p0-group-files">Релизы и файлы</h2>
+        <div class="card p0-system-bundle" id="p0-bundle-card" data-admin-only>
+          <div class="card-title">
+            <span>KunetskaEvents: snapshot и откат</span>
+            <div class="p0-toolbar">
+              <span class="p0-total" id="p0-bundle-current-version">Версия не загружена</span>
+              <button type="button" class="btn btn-sm btn-primary" id="p0-bundle-snapshot" data-p0-min-role="admin">Сделать snapshot</button>
+            </div>
+          </div>
+          <div class="p0-hint">Ручной снимок текущего server/client bundle. Откат заменяет только main.lua, modules.json, settings.txt (если есть) и KunetskaEvents.zip. Автозагрузка из GitHub и автоматический рестарт не выполняются; после отката нужны рестарт сервера и переподключение клиентов.</div>
+          <div class="table-container p0-diagnostics-table" role="region" aria-label="Файлы текущего bundle" tabindex="0">
+            <table aria-label="Файлы текущего bundle">
+              <thead><tr><th scope="col">Файл</th><th scope="col" style="width: 110px;">Размер</th><th scope="col" style="width: 320px;">SHA-256</th></tr></thead>
+              <tbody id="p0-bundle-current-body"><tr class="p0-empty"><td colspan="3">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-subhead">Snapshots <span class="p0-total" id="p0-bundle-count"></span></div>
+          <div class="table-container p0-diagnostics-table" role="region" aria-label="Снимки KunetskaEvents" tabindex="0">
+            <table aria-label="Снимки KunetskaEvents">
+              <thead><tr><th scope="col">ID</th><th scope="col" style="width: 150px;">Создан</th><th scope="col" style="width: 90px;">Версия</th><th scope="col" style="width: 100px;">Размер</th><th scope="col" style="width: 210px; text-align: right;">Действия</th></tr></thead>
+              <tbody id="p0-bundle-snapshots-body"><tr class="p0-empty"><td colspan="5">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-bundle-note" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div class="card p0-system-mods">
+          <div class="card-title">
+            <span>Клиентские моды и целостность</span>
+            <div class="p0-toolbar">
+              <span class="p0-total" id="p0-mods-total">—</span>
+              <button type="button" class="btn btn-sm btn-icon" id="p0-mods-refresh" data-p0-min-role="operator" aria-label="Пересчитать" title="Пересчитать"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+              <button type="button" class="btn btn-sm btn-primary btn-icon" id="p0-integrity-baseline" data-p0-min-role="admin" aria-label="Обновить baseline" title="Обновить baseline"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></button>
+            </div>
+          </div>
+          <div class="p0-warn" id="p0-mods-warning" hidden></div>
+          <div class="table-container" role="region" aria-label="Клиентские моды и целостность" tabindex="0">
+            <table aria-label="Клиентские моды и целостность">
+              <thead>
+                <tr>
+                  <th scope="col">Имя</th>
+                  <th scope="col" style="width: 100px;">Размер</th>
+                  <th scope="col" style="width: 140px;">SHA-256</th>
+                  <th scope="col" style="width: 140px;">Изменён</th>
+                  <th scope="col">Целостность</th>
+                </tr>
+              </thead>
+              <tbody id="p0-mods-body" data-i18n-skip>
+                <tr class="p0-empty"><td colspan="6">Загрузка…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-mods-note" hidden></div>
+          <div class="p0-note" id="p0-integrity-note" hidden></div>
+          <span class="p0-total" id="p0-integrity-total"></span>
+        </div>
+        <h2 class="p0-system-group p0-group-access" id="p0-group-access">Доступ</h2>
         <div class="card p0-system-roles">
           <div class="card-title">
             <span>Роли пользователей</span>
@@ -2009,13 +2001,13 @@
           <div class="p0-hint">Роли: admin — всё, включая конфигурацию, уведомления, бэкапы, restore и RBAC; operator — заезды, модерация, чат и логи; viewer — только чтение. Незнакомый пользователь получает viewer.</div>
           <h3 class="p0-subhead" id="p0-rbac-title">PAM и RBAC: роли системных учётных записей</h3>
           <p class="p0-hint">Таблица ниже меняет роль для входа через PAM (Linux) и общие RBAC-переопределения. Локальные учётные записи панели создаются ниже и здесь не редактируются.</p>
-          <div class="table-container" data-admin-only>
+          <div class="table-container" data-admin-only role="region" aria-label="PAM и RBAC: роли системных учётных записей" tabindex="0">
             <table aria-labelledby="p0-rbac-title">
               <thead>
                 <tr>
-                  <th>Пользователь</th>
-                  <th style="width: 170px;">Роль</th>
-                  <th style="width: 140px; text-align: right;">Действия</th>
+                  <th scope="col">Пользователь</th>
+                  <th scope="col" style="width: 170px;">Роль</th>
+                  <th scope="col" style="width: 140px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="p0-rbac-body" data-i18n-skip>
@@ -2037,7 +2029,6 @@
             </form>
           </section>
         </div>
-
         <div class="card p0-system-roles" id="p0-game-admins" hidden>
           <div class="card-title"><span>Права в игре</span></div>
           <p class="p0-hint">Пока список пуст, команды работают с кулдауном. После добавления хотя бы одного ID — только для списка и ролей ADM/ADMIN/OWNER.</p>
@@ -2052,19 +2043,18 @@
             <button class="btn" type="button" id="p0-game-admins-add-online">Добавить выбранного</button>
           </div>
         </div>
-
         <div class="card p0-system-audit" data-admin-only>
           <div class="card-title">
             <span>Аудит</span>
           </div>
-          <div class="table-container">
-            <table>
+          <div class="table-container" role="region" aria-label="Аудит" tabindex="0">
+            <table aria-label="Аудит">
               <thead>
                 <tr>
-                  <th style="width: 150px;">Время</th>
-                  <th style="width: 160px;">Пользователь</th>
-                  <th style="width: 200px;">Действие</th>
-                  <th>Детали</th>
+                  <th scope="col" style="width: 150px;">Время</th>
+                  <th scope="col" style="width: 160px;">Пользователь</th>
+                  <th scope="col" style="width: 200px;">Действие</th>
+                  <th scope="col">Детали</th>
                 </tr>
               </thead>
               <tbody id="p0-audit-body" data-i18n-skip>
@@ -2183,15 +2173,16 @@
     </div>
   </div>
 
-  <div id="restartCountdown" class="restart-countdown" role="status" aria-live="polite" hidden>
+  <div id="restartCountdown" class="restart-countdown" role="timer" aria-live="off" hidden>
     <div class="restart-countdown-text">
       <strong id="restartCountdownTitle">Перезапуск сервера</strong>
       <span id="restartCountdownText">Отсчёт…</span>
     </div>
     <button type="button" class="btn btn-sm" id="restartCountdownCancel" data-admin-only>Отменить</button>
   </div>
+  <span id="restartCountdownStatus" class="sr-only" role="status" aria-live="polite"></span>
 
-  <div id="toast-container" aria-live="polite" aria-atomic="false"></div>
+  <div id="toast-container"></div>
 
   <!-- P0: generic text/password prompt modal (replaces window.prompt). -->
   <div class="modal-overlay" id="p0PromptModal">

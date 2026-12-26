@@ -135,6 +135,8 @@
       if (window.applyTranslations) window.applyTranslations(document.body);
       updateMobileTopbarTitle(activeTab);
       refreshMobileChrome();
+      if (typeof refreshLogsLanguage === 'function') refreshLogsLanguage();
+      if (typeof updateChatWidgetUi === 'function') updateChatWidgetUi();
     });
 
     // Panel logo: admin can replace the stock SVG with a custom image.

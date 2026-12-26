@@ -204,6 +204,32 @@ def contrast(first, second):
     return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 
 
+def hover_rules_outside_fine_pointer(css):
+    """Return selector preludes with :hover outside a fine-pointer media query."""
+    text = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+    stack = []
+    prelude = ''
+    bad = []
+    for ch in text:
+        if ch == '{':
+            rule = ' '.join(prelude.split())
+            in_hover = any(is_hover for is_hover, _ in stack)
+            is_hover_media = rule.startswith('@media') and '(hover: hover) and (pointer: fine)' in rule
+            if ':hover' in rule and not rule.startswith('@') and not (in_hover or is_hover_media):
+                bad.append(rule)
+            stack.append((is_hover_media, rule.startswith('@media')))
+            prelude = ''
+        elif ch == '}':
+            prelude = ''
+            if stack:
+                stack.pop()
+        elif ch == ';':
+            prelude = ''
+        else:
+            prelude += ch
+    return bad
+
+
 def effective_surface(tokens, theme, surface_name):
     surface = parse_color(tokens, surface_name)
     if theme != 'liquid-glass' or surface[3] >= 1:
@@ -362,7 +388,6 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertIn('--glass-filter-overlay: blur(10px) saturate(130%);', self.tokens)
         self.assertIn('backdrop-filter: var(--glass-filter);', self.tokens)
         self.assertIn('-webkit-backdrop-filter: var(--glass-filter);', self.tokens)
-        self.assertIn('backdrop-filter: var(--glass-filter-panel);', self.tokens)
         self.assertEqual('24px', data.get('--glass-blur'))
         self.assertEqual('14px', data.get('--glass-blur-panel'))
         self.assertEqual('180%', data.get('--glass-saturate'))
@@ -400,6 +425,28 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertNotIn('backdrop-filter', glass_reduced[0])
         self.assertNotIn('filter: none', glass_reduced[0])
 
+    def test_liquid_glass_blur_budget_stays_on_chrome_and_overlays(self):
+        match = re.search(
+            r'([^{}]+)\{\s*backdrop-filter: var\(--glass-filter\);\s*'
+            r'-webkit-backdrop-filter: var\(--glass-filter\);\s*\}',
+            self.tokens,
+        )
+        self.assertIsNotNone(match)
+        blur_selectors = match.group(1)
+        for selector in ('.sidebar', '.chat-widget-panel', '.modal-card', '.toast',
+                         '.mobile-topbar', '.mobile-quicknav'):
+            self.assertIn('html[data-theme="liquid-glass"] %s' % selector, blur_selectors, selector)
+        for selector in ('.card', '.stat-card', '.status-rail', '.table-container', '.terminal',
+                         '.time-hero', '.time-slider-wrap', '.ev-phase', '.filter-tabs',
+                         '.bulk-actions-bar', '.tools-strip', '.sync-tools', '.restart-countdown',
+                         '.login-card', '.modal-overlay'):
+            self.assertNotIn('html[data-theme="liquid-glass"] %s' % selector, blur_selectors, selector)
+        # Content surfaces keep a dense fill and no backdrop blur on any width.
+        self.assertNotIn('backdrop-filter: var(--glass-filter-panel);', self.tokens)
+        overlay = first_block(self.tokens, 'html[data-theme="liquid-glass"] .modal-overlay {')
+        self.assertIn('background: rgba(2, 4, 10, 0.72);', overlay)
+        self.assertNotIn('backdrop-filter', overlay)
+
     def test_liquid_glass_edge_light_and_nested_separation(self):
         block = first_block(self.tokens, 'html[data-theme="liquid-glass"] {')
         data = declarations(block)
@@ -435,7 +482,9 @@ class ThemeStructureTests(unittest.TestCase):
         for nested_sel in ('.ev-preset-card', '.race-preset-card', '.p0-notify-group',
                            '.p0-calendar-card', '.time-preset-card', '.ev-fieldset'):
             self.assertNotIn(nested_sel, outer, nested_sel)
-        self.assertIn('backdrop-filter: var(--glass-filter-panel);', outer)
+        self.assertIn('html[data-theme="liquid-glass"] .sidebar,', outer)
+        self.assertIn('html[data-theme="liquid-glass"] .modal-card,', outer)
+        self.assertNotIn('html[data-theme="liquid-glass"] .card,', outer)
         # No blur is attached to table rows or cells.
         for row_selector in ('liquid-glass"] tr', 'liquid-glass"] td', 'liquid-glass"] th'):
             self.assertNotIn(row_selector, self.tokens, row_selector)
@@ -493,6 +542,33 @@ class ThemeStructureTests(unittest.TestCase):
         self.assertLess(phones, supports)
         self.assertLess(phones, reduced)
         self.assertLess(phones, contrast)
+
+    def test_theme_backgrounds_are_not_fixed_on_phones(self):
+        for theme in ('liquid-glass', 'beamng-classic'):
+            with self.subTest(theme=theme):
+                self.assertIn(
+                    'html[data-theme="%s"] body {\n    background-attachment: scroll;' % theme,
+                    self.tokens,
+                )
+                self.assertIn('html[data-theme="%s"] body {\n  background-color:' % theme, self.tokens)
+
+    def test_liquid_glass_and_material_compact_sidebar_navigation(self):
+        for theme in ('liquid-glass', 'material'):
+            with self.subTest(theme=theme):
+                nav = first_block(self.tokens, 'html[data-theme="%s"] .nav-item {' % theme)
+                self.assertIn('padding: 6px 14px;', nav)
+                self.assertIn('margin: 1px 10px;', nav)
+                self.assertNotIn('margin: 0;', nav)
+                title = first_block(self.tokens, 'html[data-theme="%s"] .nav-section-title {' % theme)
+                self.assertIn('padding: 6px 16px 1px;', title)
+                sidebar_nav = first_block(self.tokens, 'html[data-theme="%s"] .sidebar-nav {' % theme)
+                self.assertIn('padding: 4px 0;', sidebar_nav)
+
+    def test_hover_rules_only_apply_to_fine_pointers(self):
+        self.assertEqual([], hover_rules_outside_fine_pointer(self.tokens))
+        self.assertIn('@media (hover: hover) and (pointer: fine) {\n  html[data-theme="material"] .nav-item:hover', self.tokens)
+        self.assertIn('@media (hover: hover) and (pointer: fine) {\n  html[data-theme="beamng-modern"] .nav-item:hover', self.tokens)
+        self.assertIn('@media (hover: hover) and (pointer: fine) {\n  html[data-theme="beamng-legacy"] .nav-item:hover', self.tokens)
 
     def test_beamng_themes_use_sampled_palettes_and_components(self):
         classic = declarations(first_block(self.tokens, 'html[data-theme="beamng-classic"] {'))

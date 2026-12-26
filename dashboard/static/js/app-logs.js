@@ -1,8 +1,17 @@
     // ================= LIVE LOG RENDERING =================
     // Incremental renderer: appends only new lines, keeps existing nodes intact so
     // text selection survives polling, and caps the node count by trimming the top.
+    function logsTr(text) {
+      return window.ki18n && typeof window.ki18n.t === 'function' ? window.ki18n.t(text) : text;
+    }
+    function chatTr(text) {
+      return logsTr(text);
+    }
     const logRenderState = new WeakMap();
+    const chatRenderState = new WeakMap();
     let logQuery = '';
+    let lastLogSearchInfo = { query: '', matches: 0, scanned: 0 };
+    const logLiveStates = {};
     const LOG_ICON_PAUSE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true" focusable="false"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
     const LOG_ICON_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true" focusable="false"><polygon points="6 4 20 12 6 20"/></svg>';
     const LOG_ICON_EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -113,15 +122,17 @@
     function updateLogSearchStatus(query, matches, scanned) {
       const status = document.getElementById('logSearchStatus');
       const reset = document.getElementById('logSearchReset');
+      lastLogSearchInfo = { query: query || '', matches: Number(matches) || 0, scanned: Number(scanned) || 0 };
       if (!status) return;
       status.classList.toggle('is-match', !!query && matches > 0);
       status.classList.toggle('is-empty', !!query && matches === 0);
       if (!query) {
-        status.textContent = `сканируются последние ${LOG_SEARCH_LINES} строк`;
+        status.textContent = logsTr('сканируются последние {value} строк').replace('{value}', String(LOG_SEARCH_LINES));
       } else if (matches > 0) {
-        status.textContent = `Найдено: ${matches} из ${scanned} строк`;
+        status.textContent = logsTr('Найдено: {value} из {size} строк')
+          .replace('{value}', String(matches)).replace('{size}', String(scanned));
       } else {
-        status.textContent = `Ничего не найдено среди последних ${scanned} строк`;
+        status.textContent = logsTr('Ничего не найдено среди последних {value} строк').replace('{value}', String(scanned));
       }
       if (reset) reset.hidden = !query;
     }
@@ -161,11 +172,23 @@
       const text = document.getElementById(textId);
       const isError = state === 'error';
       const isPaused = state === 'paused';
+      logLiveStates[textId] = { badgeId, state };
       if (badge) {
         badge.classList.toggle('is-paused', isPaused);
         badge.classList.toggle('is-error', isError);
       }
-      if (text) text.textContent = isError ? 'НЕТ СВЯЗИ' : isPaused ? 'ПАУЗА' : 'LIVE';
+      if (text) text.textContent = isError ? logsTr('НЕТ СВЯЗИ') : isPaused ? logsTr('ПАУЗА') : 'LIVE';
+    }
+
+    // Re-apply translated labels without refetching after a language switch.
+    function refreshLogsLanguage() {
+      updateLogSearchStatus(lastLogSearchInfo.query, lastLogSearchInfo.matches, lastLogSearchInfo.scanned);
+      Object.keys(logLiveStates).forEach(function (textId) {
+        const info = logLiveStates[textId];
+        setLogLive(info.badgeId, textId, info.state);
+      });
+      updateLogModeUi();
+      updateChatWidgetUi();
     }
 
     function setLogUpdated(elId) {
@@ -210,14 +233,17 @@
       const panel = document.getElementById('chatWidgetPanel');
       const fab = document.getElementById('chatFab');
       const mobileBtn = document.getElementById('mobileQuicknavChat');
-      if (panel) panel.hidden = !chatWidgetOpen;
+      if (panel) {
+        panel.hidden = !chatWidgetOpen;
+        panel.setAttribute('aria-hidden', chatWidgetOpen ? 'false' : 'true');
+      }
       document.body.classList.toggle('chat-open', chatWidgetOpen);
       if (fab) {
         fab.classList.toggle('is-open', chatWidgetOpen);
         fab.setAttribute('aria-expanded', chatWidgetOpen ? 'true' : 'false');
-        const label = chatWidgetOpen ? 'Свернуть игровой чат' : 'Открыть игровой чат';
+        const label = chatWidgetOpen ? chatTr('Свернуть игровой чат') : chatTr('Открыть игровой чат');
         fab.setAttribute('aria-label', label);
-        fab.title = chatWidgetOpen ? 'Свернуть чат' : 'Игровой чат';
+        fab.title = chatWidgetOpen ? chatTr('Свернуть чат') : chatTr('Игровой чат');
       }
       if (mobileBtn) {
         mobileBtn.classList.toggle('active', chatWidgetOpen);
@@ -337,13 +363,13 @@
 
       const author = document.createElement('span');
       author.className = 'chat-author';
-      author.textContent = entry.own ? 'Вы' : entry.author;
+      author.textContent = entry.own ? chatTr('Вы') : (entry.system ? chatTr(entry.author) : entry.author);
       meta.appendChild(author);
 
       if (entry.system || entry.own) {
         const badge = document.createElement('span');
         badge.className = 'chat-badge';
-        badge.textContent = entry.own ? 'с панели' : 'система';
+        badge.textContent = entry.own ? chatTr('с панели') : chatTr('система');
         meta.appendChild(badge);
       }
 
@@ -360,6 +386,56 @@
       text.textContent = entry.text;
       item.appendChild(text);
       return item;
+    }
+
+    function chatEntryKey(entry, pending) {
+      return (pending ? 's' : 'i') + '|' + [
+        entry.time || '',
+        pending ? '' : (entry.author || ''),
+        entry.text || '',
+        pending ? String(entry.at || '') : (entry.system ? '1' : '0')
+      ].join('\u0001');
+    }
+
+    // Longest suffix of prevKeys that equals the prefix of nextKeys, or -1
+    // when the feed changed in a way that needs a rebuild.
+    function chatOverlap(prevKeys, nextKeys) {
+      if (!prevKeys.length) return 0;
+      if (!nextKeys.length) return 0;
+      const maxK = Math.min(prevKeys.length, nextKeys.length);
+      for (let k = maxK; k >= 1; k--) {
+        let match = true;
+        for (let i = 0; i < k; i++) {
+          if (prevKeys[prevKeys.length - k + i] !== nextKeys[i]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) return k;
+      }
+      return -1;
+    }
+
+    function updateChatItemOwn(node, entry) {
+      if (!node) return;
+      const isOwn = !!entry.own;
+      if (node.classList.contains('is-own') === isOwn) return;
+      node.classList.toggle('is-own', isOwn);
+      const meta = node.querySelector('.chat-item-meta');
+      const author = node.querySelector('.chat-author');
+      if (author) author.textContent = isOwn ? chatTr('Вы') : (entry.system ? chatTr(entry.author) : entry.author);
+      if (!meta) return;
+      let badge = meta.querySelector('.chat-badge');
+      if (entry.system || isOwn) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'chat-badge';
+          meta.appendChild(badge);
+        }
+        badge.textContent = isOwn ? chatTr('с панели') : chatTr('система');
+      } else if (badge) {
+        badge.remove();
+      }
     }
 
     function updateChatNewButton() {
@@ -383,40 +459,99 @@
       const feed = document.getElementById('chatFeed');
       if (!feed) return;
 
-      const sig = JSON.stringify({
-        incoming: chatIncoming.map(e => [e.time, e.author, e.text, e.own, e.system]),
-        sent: chatSent.map(e => [e.time, e.text, e.at]),
-        error: chatFeedError
-      });
+      const incomingKeys = chatIncoming.map(e => chatEntryKey(e, false));
+      const sentEntries = chatSent.map(e => ({
+        author: 'Сервер', text: e.text, time: e.time, system: true, own: true
+      }));
+      const sentKeys = chatSent.map(e => chatEntryKey(e, true));
+      const errorKey = chatFeedError ? (chatFeedErrorAt || '1') : '';
+      const sig = JSON.stringify({ incoming: incomingKeys, sent: sentKeys, error: errorKey });
+      // A missing renderSig means the language changed and labels must refresh.
+      const forceRebuild = feed.dataset.renderSig === undefined;
       if (feed.dataset.renderSig === sig) return;
       feed.dataset.renderSig = sig;
 
-      const entries = chatIncoming.concat(chatSent.map(e => ({
-        author: 'Сервер', text: e.text, time: e.time, system: true, own: true
-      })));
+      const entriesCount = chatIncoming.length + chatSent.length;
       const isFirst = feed.dataset.rendered !== '1';
       const beforeScroll = feed.scrollTop;
       const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 48;
 
-      feed.textContent = '';
-      if (entries.length) {
-        const frag = document.createDocumentFragment();
-        chatIncoming.forEach(entry => frag.appendChild(chatItemNode(entry, false)));
-        if (chatSent.length) {
-          const divider = document.createElement('div');
-          divider.className = 'chat-divider';
-          divider.textContent = 'Отправлено с панели';
-          frag.appendChild(divider);
-          chatSent.forEach(entry => frag.appendChild(chatItemNode(entry, true)));
+      let state = chatRenderState.get(feed);
+      let rebuild = forceRebuild || !state || isFirst;
+      if (!state) state = { incomingKeys: [], incomingNodes: [], sentKeys: [], sentNodes: [], divider: null };
+      if (rebuild) {
+        feed.textContent = '';
+        state = { incomingKeys: [], incomingNodes: [], sentKeys: [], sentNodes: [], divider: null };
+        chatRenderState.set(feed, state);
+      }
+
+      // Incoming messages: append only new nodes, trim dropped ones from the
+      // top. A real discontinuity (log rotation, language switch) rebuilds.
+      let overlap = rebuild ? 0 : chatOverlap(state.incomingKeys, incomingKeys);
+      if (overlap < 0) {
+        feed.textContent = '';
+        state = { incomingKeys: [], incomingNodes: [], sentKeys: [], sentNodes: [], divider: null };
+        chatRenderState.set(feed, state);
+        overlap = 0;
+      }
+      const dropIncoming = state.incomingKeys.length - overlap;
+      for (let i = 0; i < dropIncoming; i++) {
+        const node = state.incomingNodes.shift();
+        if (node && node.parentNode) node.remove();
+      }
+      for (let i = 0; i < overlap; i++) {
+        updateChatItemOwn(state.incomingNodes[i], chatIncoming[i]);
+      }
+      for (let i = overlap; i < chatIncoming.length; i++) {
+        const node = chatItemNode(chatIncoming[i], false);
+        if (state.divider && feed.contains(state.divider)) feed.insertBefore(node, state.divider);
+        else feed.appendChild(node);
+        state.incomingNodes.push(node);
+      }
+      state.incomingKeys = incomingKeys;
+
+      // Pending panel messages live after the divider; diff them separately so
+      // an incoming chat line never re-creates (and re-announces) pending nodes.
+      let sentOverlap = chatOverlap(state.sentKeys, sentKeys);
+      if (sentOverlap < 0) {
+        state.sentNodes.forEach(node => node.remove());
+        state.sentNodes = [];
+        if (state.divider) { state.divider.remove(); state.divider = null; }
+        sentOverlap = 0;
+      } else {
+        const dropSent = state.sentKeys.length - sentOverlap;
+        for (let i = 0; i < dropSent; i++) {
+          const node = state.sentNodes.shift();
+          if (node && node.parentNode) node.remove();
         }
-        feed.appendChild(frag);
+        if (!sentKeys.length && state.divider) {
+          state.divider.remove();
+          state.divider = null;
+        }
+      }
+      if (sentKeys.length) {
+        if (!state.divider || !feed.contains(state.divider)) {
+          state.divider = document.createElement('div');
+          state.divider.className = 'chat-divider';
+          state.divider.textContent = chatTr('Отправлено с панели');
+          feed.appendChild(state.divider);
+        }
+        for (let i = sentOverlap; i < sentEntries.length; i++) {
+          const node = chatItemNode(sentEntries[i], true);
+          feed.appendChild(node);
+          state.sentNodes.push(node);
+        }
+      }
+      state.sentKeys = sentKeys;
+      chatRenderState.set(feed, state);
+
+      if (entriesCount) {
         feed.dataset.empty = '0';
       } else {
         feed.dataset.empty = '1';
-        feed.dataset.emptyText = window.ki18n ? window.ki18n.t(chatFeedError
-          ? 'Нет связи с server.log. Панель повторит попытку автоматически.'
-          : 'В server.log пока нет сообщений чата. Напишите первое сообщение ниже.')
-          : (chatFeedError ? 'Нет связи с server.log. Панель повторит попытку автоматически.' : 'В server.log пока нет сообщений чата. Напишите первое сообщение ниже.');
+        feed.dataset.emptyText = chatFeedError
+          ? chatTr('Нет связи с server.log. Панель повторит попытку автоматически.')
+          : chatTr('В server.log пока нет сообщений чата. Напишите первое сообщение ниже.');
       }
 
       if (isFirst || chatForceScroll || nearBottom) {
@@ -433,11 +568,13 @@
       if (retry) retry.hidden = !chatFeedError;
       if (meta) {
         if (chatFeedError) {
-          meta.textContent = `нет связи с server.log${chatFeedErrorAt ? ' · попытка в ' + chatFeedErrorAt : ''}`;
-        } else if (entries.length) {
-          meta.textContent = `сообщений: ${entries.length} · последние из server.log`;
+          meta.textContent = chatTr('нет связи с server.log')
+            + (chatFeedErrorAt ? ' · ' + chatTr('попытка в') + ' ' + chatFeedErrorAt : '');
+        } else if (entriesCount) {
+          meta.textContent = chatTr('сообщений: {value} · последние из server.log')
+            .replace('{value}', String(entriesCount));
         } else {
-          meta.textContent = 'server.log · сообщений чата нет';
+          meta.textContent = chatTr('server.log · сообщений чата нет');
         }
       }
     }
@@ -498,6 +635,16 @@
     const chatFeedScrollEl = document.getElementById('chatFeed');
     if (chatFeedScrollEl) chatFeedScrollEl.addEventListener('scroll', updateChatNewButton, {passive: true});
 
+    // The status preview is a decorative mirror of the Console tab; it must
+    // not be a live region (the real live log is #terminalLog).
+    (function initStatusLogPreview() {
+      const preview = document.getElementById('statusLogPreview');
+      if (!preview) return;
+      if (preview.getAttribute('role') === 'log') preview.removeAttribute('role');
+      preview.setAttribute('aria-live', 'off');
+    })();
+    updateChatWidgetUi();
+
     function sendQuickChat(msg) {
       document.getElementById('chatInput').value = msg;
       sendChatMessage();
@@ -516,7 +663,7 @@
       const hint = document.getElementById('logModeHint');
       if (auto) auto.disabled = logsPaused;
       if (label) label.classList.toggle('is-disabled', logsPaused);
-      if (hint) hint.textContent = logsPaused ? 'пауза: обновление остановлено' : 'только в LIVE';
+      if (hint) hint.textContent = logsPaused ? logsTr('пауза: обновление остановлено') : logsTr('только в LIVE');
     }
 
     function toggleLogPause(btn) {
@@ -543,7 +690,7 @@
         setLogState(term, '', '');
         appendLogLines(term, lines, 320);
         if (lines.length === 0) {
-          setLogState(term, 'empty', 'В server.log пока нет строк. Лог появится, когда сервер начнёт писать вывод.');
+          setLogState(term, 'empty', logsTr('В server.log пока нет строк. Лог появится, когда сервер начнёт писать вывод.'));
         }
         if (logQuery) applyLogFilter(term);
         setLogLive('logStateBadge', 'logStateText', 'live');
@@ -551,7 +698,7 @@
       } catch (e) {
         setLogLive('logStateBadge', 'logStateText', 'error');
         if (term && !term.querySelector('.log-line')) {
-          setLogState(term, 'error', 'Нет связи с server.log. Проверьте, что сервер запущен и файл лога доступен.');
+          setLogState(term, 'error', logsTr('Нет связи с server.log. Проверьте, что сервер запущен и файл лога доступен.'));
         }
         console.error(e);
       } finally {
@@ -669,7 +816,7 @@
       if (textEl) textEl.textContent = text || '';
       if (ok) ok.textContent = okLabel || 'Удалить';
       destructiveConfirmReturnFocus = document.activeElement;
-      modal.style.display = 'flex';
+      p0SetModalOpen(modal, true);
       // Safe default: Cancel keeps focus; delete needs a deliberate move.
       if (cancel) cancel.focus();
       else if (ok) ok.focus();
@@ -678,7 +825,7 @@
 
     function closeDestructiveConfirm(result) {
       const modal = document.getElementById('destructiveConfirmModal');
-      if (modal) modal.style.display = 'none';
+      if (modal) p0SetModalOpen(modal, false);
       const returnTo = destructiveConfirmReturnFocus;
       destructiveConfirmReturnFocus = null;
       if (returnTo && document.contains(returnTo) && typeof returnTo.focus === 'function') {
@@ -767,11 +914,15 @@
       }
       if (cancelBtn) cancelBtn.disabled = !loaded || !dirty;
     }
+    function configErrorAnchor() {
+      return inlineErrorAnchor('#configDirty', 'configTextarea');
+    }
     function cancelConfigEdits() {
       if (configLoaded === null) return;
       configSecretSource = configLoaded;
       document.getElementById('configTextarea').value = configSecretShown ? configLoaded : maskConfig(configLoaded);
       updateConfigDirty();
+      clearInlineError('config');
     }
     function toggleConfigSecret() {
       if (configLoaded === null) return;
@@ -801,6 +952,7 @@
       const saveBtn = document.getElementById('configSaveBtn');
       const dirtyEl = document.getElementById('configDirty');
       configLoadError = '';
+      clearInlineError('config');
       if (errBox) errBox.hidden = true;
       area.disabled = true;
       area.setAttribute('aria-busy', 'true');
@@ -829,7 +981,9 @@
 
     async function saveConfig(btn) {
       if (configLoaded === null) {
-        toast('Конфигурация ещё не загружена — сохранение недоступно', 'error');
+        const msg = 'Конфигурация ещё не загружена — сохранение недоступно';
+        toast(msg, 'error');
+        panelInlineError('config', configErrorAnchor(), logsTr(msg));
         return;
       }
       const content = configActual();
@@ -851,6 +1005,7 @@
             body: JSON.stringify({content, restart: true}),
             timeout: 30000
           });
+          clearInlineError('config');
           configLoaded = content;
           configSecretSource = content;
           if (d && d.restart) restartCountdownApply(d.restart);
@@ -861,7 +1016,9 @@
             toast('Перезапуск уже запланирован — конфигурация не сохранена.', 'warning');
             return;
           }
-          toast(`Ошибка сохранения: ${e.message}`, 'error');
+          const msg = `Ошибка сохранения: ${e.message}`;
+          toast(msg, 'error');
+          panelInlineError('config', configErrorAnchor(), logsTr(msg));
         }
       });
       // withBusy restores the pre-save disabled state; re-apply the real one.

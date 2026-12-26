@@ -214,6 +214,46 @@
     el.textContent = text || '';
     el.className = 'p0-note' + (kind ? ' is-' + kind : '');
     el.hidden = !text;
+    // Persistent error notes (backups, bundle, presets, ...) announce as alerts
+    // once and keep their role until cleared by the next successful action.
+    if (text && kind === 'error') {
+      if (el.dataset.p0PrevRole === undefined) {
+        el.dataset.p0PrevRole = el.getAttribute('role') || '';
+        el.dataset.p0PrevLive = el.getAttribute('aria-live') || '';
+      }
+      el.setAttribute('role', 'alert');
+      el.setAttribute('aria-live', 'assertive');
+      el.setAttribute('aria-atomic', 'true');
+    } else if (el.dataset.p0PrevRole !== undefined) {
+      if (el.dataset.p0PrevRole) el.setAttribute('role', el.dataset.p0PrevRole);
+      else el.removeAttribute('role');
+      if (el.dataset.p0PrevLive) el.setAttribute('aria-live', el.dataset.p0PrevLive);
+      else el.removeAttribute('aria-live');
+      el.removeAttribute('aria-atomic');
+      delete el.dataset.p0PrevRole;
+      delete el.dataset.p0PrevLive;
+    }
+  }
+
+  // Link a field to its inline error while the error is visible; undo all of
+  // it when the error is cleared.
+  function p0LinkFieldError(input, error, active) {
+    if (!input || !error) return;
+    if (!error.id) error.id = (input.id ? input.id + '-error' : 'p0-field-error');
+    var errorId = error.id;
+    var ids = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    if (active) {
+      if (ids.indexOf(errorId) === -1) ids.push(errorId);
+      input.setAttribute('aria-describedby', ids.join(' '));
+      input.setAttribute('aria-errormessage', errorId);
+      input.setAttribute('aria-invalid', 'true');
+    } else {
+      ids = ids.filter(function (id) { return id !== errorId; });
+      if (ids.length) input.setAttribute('aria-describedby', ids.join(' '));
+      else input.removeAttribute('aria-describedby');
+      if (input.getAttribute('aria-errormessage') === errorId) input.removeAttribute('aria-errormessage');
+      input.removeAttribute('aria-invalid');
+    }
   }
 
   function p0Toast(message, type) {
@@ -914,7 +954,7 @@
     }
     if (!enabled) {
       var profile = $('p0ProfileModal');
-      if (profile && profile.style.display === 'flex') p0CloseProfile();
+      if (profile && p0ModalIsOpen(profile)) p0CloseProfile();
       var pane = $('pane-history');
       if (pane && pane.classList.contains('active') && typeof window.switchNavTab === 'function') {
         window.switchNavTab('status');
@@ -1383,8 +1423,53 @@
     'serverPluginsTableBody': ['', 'Описание:', 'Размер:', 'Статус:', '']
   };
 
+  var p0MobileObserver = null;
+
+  // Real sr-only labels for screen readers; the CSS ::before copy stays for
+  // the mobile card visuals. Runs on render and on any dynamic row insert.
+  function p0ApplyCellLabels(body, labels) {
+    if (!body || !labels) return;
+    Array.prototype.forEach.call(body.querySelectorAll('tr'), function (row) {
+      if (row.classList.contains('p0-empty')) return;
+      var cells = row.children;
+      for (var i = 0; i < cells.length && i < labels.length; i++) {
+        var key = labels[i];
+        if (!key) continue;
+        var cell = cells[i];
+        if (cell.tagName !== 'TD') continue;
+        var span = null;
+        for (var c = 0; c < cell.children.length; c++) {
+          if (cell.children[c].classList && cell.children[c].classList.contains('p0-mobile-label')) {
+            span = cell.children[c];
+            break;
+          }
+        }
+        if (!span) {
+          span = document.createElement('span');
+          span.className = 'sr-only p0-mobile-label';
+          cell.insertBefore(span, cell.firstChild);
+        }
+        var text = p0T(key);
+        if (span.textContent !== text) span.textContent = text;
+      }
+    });
+  }
+
   // Mobile cards get the same field labels the history table already had.
   function p0MobileLabels() {
+    if (!p0MobileObserver && typeof MutationObserver !== 'undefined') {
+      p0MobileObserver = new MutationObserver(function (mutations) {
+        var touched = {};
+        mutations.forEach(function (mutation) {
+          var target = mutation.target;
+          var body = target && target.closest ? target.closest('tbody') : null;
+          if (body && body.id && P0_MOBILE_LABELS[body.id]) touched[body.id] = body;
+        });
+        Object.keys(touched).forEach(function (id) {
+          p0ApplyCellLabels(touched[id], P0_MOBILE_LABELS[id]);
+        });
+      });
+    }
     Object.keys(P0_MOBILE_LABELS).forEach(function (id) {
       var body = $(id);
       if (!body) return;
@@ -1392,6 +1477,11 @@
       P0_MOBILE_LABELS[id].forEach(function (label, index) {
         body.style.setProperty('--p0-l' + (index + 1), JSON.stringify(p0T(label)));
       });
+      p0ApplyCellLabels(body, P0_MOBILE_LABELS[id]);
+      if (p0MobileObserver && body.dataset.p0MobileObserved !== '1') {
+        body.dataset.p0MobileObserved = '1';
+        p0MobileObserver.observe(body, { childList: true, subtree: true });
+      }
     });
   }
 
@@ -1963,10 +2053,7 @@
   function p0PresetNameError(message) {
     var input = $('race-preset-name-input');
     var error = $('race-preset-name-error');
-    if (input) {
-      if (message) input.setAttribute('aria-invalid', 'true');
-      else input.removeAttribute('aria-invalid');
-    }
+    if (input && error) p0LinkFieldError(input, error, !!message);
     if (error) {
       error.textContent = message || '';
       error.hidden = !message;
@@ -2251,18 +2338,20 @@
       err = document.createElement('div');
       err.className = 'p0-field-error';
       err.setAttribute('role', 'alert');
+      err.id = (input.id ? input.id : 'p0-calendar-field') + '-error';
       field.appendChild(err);
+    } else if (!err.id) {
+      err.id = (input.id ? input.id : 'p0-calendar-field') + '-error';
     }
     if (message) {
       err.textContent = message;
       err.hidden = false;
-      input.setAttribute('aria-invalid', 'true');
-      if (err.id) input.setAttribute('aria-describedby', err.id);
+      p0LinkFieldError(input, err, true);
       input.focus();
     } else {
       err.textContent = '';
       err.hidden = true;
-      input.removeAttribute('aria-invalid');
+      p0LinkFieldError(input, err, false);
     }
   }
 
@@ -3310,10 +3399,13 @@
     details.appendChild(summary);
     var wrap = document.createElement('div');
     wrap.className = 'table-container p0-diagnostics-table';
-    wrap.innerHTML = '<table data-i18n-skip><thead><tr><th style="width: 150px;">' + p0Esc(p0T('Время')) + '</th>' +
-      '<th style="width: 160px;">' + p0Esc(p0T('Маркер')) + '</th>' +
-      '<th>' + p0Esc(p0T('Деталь')) + '</th>' +
-      '<th style="width: 150px;">' + p0Esc(p0T('Снимок')) + '</th></tr></thead>' +
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('tabindex', '0');
+    wrap.setAttribute('aria-label', p0T('История сбоев за всё время'));
+    wrap.innerHTML = '<table data-i18n-skip><thead><tr><th scope="col" style="width: 150px;">' + p0Esc(p0T('Время')) + '</th>' +
+      '<th scope="col" style="width: 160px;">' + p0Esc(p0T('Маркер')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Деталь')) + '</th>' +
+      '<th scope="col" style="width: 150px;">' + p0Esc(p0T('Снимок')) + '</th></tr></thead>' +
       '<tbody id="p0-crash-history-body" data-i18n-skip></tbody></table>';
     details.appendChild(wrap);
     var anchor = container;
@@ -3725,8 +3817,8 @@
     if (!results.length) {
       html += '<div class="p0-dim">Результатов пока нет.</div>';
     } else {
-      html += '<div class="table-container"><table><thead><tr>' +
-        '<th>Дата</th><th>Заезд</th><th>Место</th><th>Время</th><th>Штраф</th><th>Очки</th><th>Статус</th>' +
+      html += '<div class="table-container" role="region" tabindex="0" aria-label="' + p0Esc(p0T('Последние результаты')) + '"><table><thead><tr>' +
+        '<th scope="col">Дата</th><th scope="col">Заезд</th><th scope="col">Место</th><th scope="col">Время</th><th scope="col">Штраф</th><th scope="col">Очки</th><th scope="col">Статус</th>' +
         '</tr></thead><tbody>' + results.slice(0, 20).map(function (row) {
           var disq = p0Bool(p0Pick(row, ['disq', 'dq'], false));
           var dnf = p0Bool(p0Pick(row, ['dnf'], false));
@@ -3747,8 +3839,8 @@
     if (!incidents.length) {
       html += '<div class="p0-dim">Инцидентов нет.</div>';
     } else {
-      html += '<div class="table-container"><table><thead><tr>' +
-        '<th>Время</th><th>Заезд</th><th>Тип</th><th>Деталь</th><th>Другой игрок</th>' +
+      html += '<div class="table-container" role="region" tabindex="0" aria-label="' + p0Esc(p0T('Инциденты')) + '"><table><thead><tr>' +
+        '<th scope="col">Время</th><th scope="col">Заезд</th><th scope="col">Тип</th><th scope="col">Деталь</th><th scope="col">Другой игрок</th>' +
         '</tr></thead><tbody data-i18n-skip>' + incidents.slice(0, 20).map(function (row) {
           var inc = p0NormIncident(row);
           return '<tr>' +
@@ -3926,9 +4018,9 @@
       playerCard.players = Array.isArray(live.players) && (Date.now() - live.playersAt) < 15000 ? live.players : null;
     }
     playerCard.open = true;
-    if (title) title.textContent = 'Карточка игрока';
+    if (title) title.textContent = p0T('Карточка игрока');
     body.innerHTML = '<div class="p0-dim">' + p0Esc(p0T('Загрузка профиля…')) + '</div>';
-    modal.style.display = 'flex';
+    p0SetModalOpen(modal, true);
     var closeBtn = $('p0-profile-close');
     if (closeBtn) closeBtn.focus();
     var seq = ++playerCard.seq;
@@ -3975,7 +4067,7 @@
       var pb = b.place === null || b.place === undefined ? 999 : Number(b.place);
       return pa - pb || a.name.localeCompare(b.name);
     });
-    if (title) title.textContent = 'Участники заезда';
+    if (title) title.textContent = p0T('Участники заезда');
     body.innerHTML = '<div class="p0-card-head">' +
       '<h3 class="p0-card-name">' + p0Esc(p0T('Участники заезда')) + '</h3>' +
       '<span class="p0-card-state">' + p0Esc(p0Date(race.startedAt || race.endedAt)) + '</span></div>' +
@@ -3985,7 +4077,7 @@
           p0PlayerLink(row.name, row.pid) + '</span><span class="p0-mono p0-dim">' +
           p0Esc(p0Time(row.time)) + '</span></div>';
       }).join('') : '<div class="p0-dim">' + p0Esc(p0T('Список участников пуст.')) + '</div>') + '</div>';
-    modal.style.display = 'flex';
+    p0SetModalOpen(modal, true);
     var closeBtn = $('p0-profile-close');
     if (closeBtn) closeBtn.focus();
   }
@@ -4171,7 +4263,7 @@
     playerCard.playersPromise = null;
     playerCard.current = null;
     var modal = $('p0ProfileModal');
-    if (modal) modal.style.display = 'none';
+    if (modal) p0SetModalOpen(modal, false);
     if (modalReturnFocus && document.contains(modalReturnFocus)) {
       modalReturnFocus.focus();
       modalReturnFocus = null;
@@ -4232,8 +4324,8 @@
       if (card) {
         card.setAttribute('role', danger ? 'alertdialog' : 'dialog');
       }
-      if (modal.style.display !== 'flex') confirmReturnFocus = document.activeElement;
-      modal.style.display = 'flex';
+      if (!p0ModalIsOpen(modal)) confirmReturnFocus = document.activeElement;
+      p0SetModalOpen(modal, true);
       p0InertBackground(modal);
       // Safe default: the destructive action never receives focus on open.
       if (cancel) cancel.focus();
@@ -4297,6 +4389,7 @@
         else extraInput.removeAttribute('maxlength');
       }
       if (error) { error.textContent = ''; error.hidden = true; }
+      if (input && error) p0LinkFieldError(input, error, false);
       if (ok) {
         ok.textContent = options.okLabel || p0T('Подтвердить');
         ok.className = 'btn btn-sm ' + (options.tone === 'danger' ? 'btn-danger-ghost' : 'btn-primary');
@@ -4307,7 +4400,7 @@
         reveal.setAttribute('aria-pressed', 'false');
       }
       promptReturnFocus = document.activeElement;
-      modal.style.display = 'flex';
+      p0SetModalOpen(modal, true);
       p0InertBackground(modal);
       promptResolver = resolve;
       if (input) {
@@ -4336,7 +4429,9 @@
       }
       if (message) {
         if (error) { error.textContent = message; error.hidden = false; }
-        if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
+        if (input && error) p0LinkFieldError(input, error, true);
+        else if (input) input.setAttribute('aria-invalid', 'true');
+        if (input) input.focus();
         return;
       }
       result = options.extraLabel
@@ -4345,11 +4440,13 @@
     } else {
       result = null;
     }
-    if (modal) modal.style.display = 'none';
+    if (modal) p0SetModalOpen(modal, false);
     if (input) {
       input.type = 'text';
-      input.removeAttribute('aria-invalid');
+      if (error) p0LinkFieldError(input, error, false);
+      else input.removeAttribute('aria-invalid');
     }
+    if (error) { error.textContent = ''; error.hidden = true; }
     if (extraInput) extraInput.removeAttribute('aria-invalid');
     p0RestoreBackground();
     var returnTo = promptReturnFocus;
@@ -4363,7 +4460,7 @@
 
   function p0CloseConfirm(result) {
     var modal = $('p0ConfirmModal');
-    if (modal) modal.style.display = 'none';
+    if (modal) p0SetModalOpen(modal, false);
     p0RestoreBackground();
     var returnTo = confirmReturnFocus;
     confirmReturnFocus = null;
@@ -5015,26 +5112,24 @@
         p0SaveRacePreset(presetSave);
       });
       presetNameInput.addEventListener('input', function () {
-        presetNameInput.removeAttribute('aria-invalid');
-        var err = $('race-preset-name-error');
-        if (err) { err.textContent = ''; err.hidden = true; }
+        p0PresetNameError('');
       });
     }
 
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
       var promptEl = $('p0PromptModal');
-      if (promptEl && getComputedStyle(promptEl).display !== 'none') {
+      if (promptEl && p0ModalIsOpen(promptEl)) {
         p0ClosePrompt(false);
         return;
       }
       var confirmEl = $('p0ConfirmModal');
-      if (confirmEl && getComputedStyle(confirmEl).display !== 'none') {
+      if (confirmEl && p0ModalIsOpen(confirmEl)) {
         p0CloseConfirm(false);
         return;
       }
       var profileEl = $('p0ProfileModal');
-      if (profileEl && getComputedStyle(profileEl).display !== 'none') {
+      if (profileEl && p0ModalIsOpen(profileEl)) {
         p0CloseProfile();
       }
     });
@@ -5072,7 +5167,10 @@
         p0LoadIncidents();
         p0LoadTimeline();
         var incidentsCard = $('p0-incidents-card');
-        if (incidentsCard) incidentsCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (incidentsCard) {
+          var incidentsReduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          incidentsCard.scrollIntoView({ behavior: incidentsReduce ? 'auto' : 'smooth', block: 'start' });
+        }
       } else if (action === 'calendar-run') {
         p0CalendarAction('run', el.getAttribute('data-id'), el);
       } else if (action === 'calendar-cancel') {
@@ -5278,14 +5376,23 @@
     if (!target) return;
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    var focusable = target.hasAttribute('tabindex')
-      || /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(target.tagName || '');
-    if (focusable && typeof target.focus === 'function') target.focus({ preventScroll: true });
+    // Move focus to sections/cards too (tabindex=-1 gives them a focus target
+    // without adding them to the Tab order).
+    if (!target.hasAttribute('tabindex') && !/^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(target.tagName || '')) {
+      target.setAttribute('tabindex', '-1');
+    }
+    if (typeof target.focus === 'function') target.focus({ preventScroll: true });
   }
 
   function p0Init() {
     var userEl = $('p0-current-user');
     state.user = userEl ? (userEl.textContent || '').trim() : '';
+    document.querySelectorAll('.modal-overlay').forEach(function (modal) {
+      if (!p0ModalIsOpen(modal)) {
+        modal.setAttribute('aria-hidden', 'true');
+        modal.setAttribute('inert', '');
+      }
+    });
     p0MobileLabels();
     p0BindEvents();
     p0CalendarKindChanged();

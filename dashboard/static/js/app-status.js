@@ -8,6 +8,51 @@
     let restartFailure = null;
     let restartLastErrorAt = 0;
     let restartCountdownSyncTimer = null;
+    let restartCountdownStatusEl = null;
+    let restartScheduleKey = '';
+    let restartFailureAnnouncedKey = '';
+    let restartCompletionSilent = false;
+    let restartLastAnnounce = '';
+    let restartAnnounced = { start: false, ten: false, five: false, zero: false };
+
+    function restartTr(text) {
+      return window.ki18n && typeof window.ki18n.t === 'function' ? window.ki18n.t(text) : text;
+    }
+
+    function restartStatusNode() {
+      if (restartCountdownStatusEl && document.contains(restartCountdownStatusEl)) return restartCountdownStatusEl;
+      const banner = document.getElementById('restartCountdown');
+      let el = document.getElementById('restartCountdownStatus');
+      if (!el) {
+        el = document.createElement('span');
+        el.id = 'restartCountdownStatus';
+        el.className = 'sr-only';
+        if (banner && banner.parentNode) banner.parentNode.insertBefore(el, banner.nextSibling);
+        else if (document.body) document.body.appendChild(el);
+      } else if (banner && banner.contains(el) && banner.parentNode) {
+        // The live region must stay in the tree when the visual banner hides.
+        banner.parentNode.insertBefore(el, banner.nextSibling);
+      }
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      el.setAttribute('aria-atomic', 'true');
+      restartCountdownStatusEl = el;
+      return el;
+    }
+
+    function restartAnnounce(text) {
+      const value = String(text || '');
+      if (!value) return;
+      const el = restartStatusNode();
+      if (!el) return;
+      if (restartLastAnnounce === value) {
+        el.textContent = '';
+        setTimeout(() => { el.textContent = value; }, 30);
+      } else {
+        el.textContent = value;
+      }
+      restartLastAnnounce = value;
+    }
 
     function restartCountdownActive() {
       return !!restartCountdown;
@@ -20,12 +65,20 @@
       const cancel = document.getElementById('restartCountdownCancel');
       if (!banner) return;
       restartCountdown = null;
-      restartFailure = error || { error: 'Сервер не перезапустился.' };
+      const nextFailure = error || { error: 'Сервер не перезапустился.' };
+      const failureKey = String(nextFailure.at || '') + '|' + String(nextFailure.error || '');
+      const alreadyShown = restartFailure && restartFailureAnnouncedKey === failureKey;
+      restartFailure = nextFailure;
       banner.classList.add('is-error');
       if (title) title.textContent = 'Перезапуск не выполнен';
       if (text) text.textContent = restartFailure.error || 'Сервер не перезапустился.';
       if (cancel) cancel.hidden = true;
       banner.hidden = false;
+      if (!alreadyShown) {
+        restartFailureAnnouncedKey = failureKey;
+        restartAnnounce(restartTr('Перезапуск не выполнен: {value}')
+          .replace('{value}', restartFailure.error || restartTr('Сервер не перезапустился.')));
+      }
     }
 
     function restartCountdownApply(data) {
@@ -35,6 +88,7 @@
       const cancel = document.getElementById('restartCountdownCancel');
       if (!banner) return;
       if (!data || !data.active || (data.deadline === undefined && data.seconds_left === undefined)) {
+        const wasActive = !!restartCountdown;
         restartCountdown = null;
         if (restartFailure) {
           // Keep a failed attempt visible until the next schedule replaces it.
@@ -42,14 +96,39 @@
         } else {
           banner.classList.remove('is-error');
           banner.hidden = true;
+          if (wasActive && !restartCompletionSilent) {
+            restartAnnounce(restartTr('Отсчёт перезапуска завершён'));
+          }
         }
+        restartCompletionSilent = false;
         return;
       }
       restartFailure = null;
+      restartFailureAnnouncedKey = '';
+      const localDeadline = Date.now() / 1000 + Math.max(0, Number(data.seconds_left) || 0);
+      const scheduleKey = data.token
+        ? 't' + String(data.token)
+        : (data.deadline !== undefined ? 'd' + String(data.deadline) : 's' + String(Math.round(localDeadline)));
+      const isNewSchedule = scheduleKey !== restartScheduleKey;
       restartCountdown = data;
       // Local deadline from the server's remaining seconds: keeps a panel clock
       // that is slightly off from showing a negative or an early zero.
-      restartCountdown.localDeadline = Date.now() / 1000 + Math.max(0, Number(data.seconds_left) || 0);
+      restartCountdown.localDeadline = localDeadline;
+      if (isNewSchedule) {
+        restartScheduleKey = scheduleKey;
+        restartLastAnnounce = '';
+        restartAnnounced = { start: false, ten: false, five: false, zero: false };
+        const seconds = Math.max(0, Math.round(Number(data.seconds_left) || 0));
+        if (seconds <= 0) {
+          restartAnnounced.zero = true;
+          restartAnnounce(restartTr('Выполняется перезапуск сервера'));
+        } else {
+          restartAnnounced.start = true;
+          if (seconds <= 10) restartAnnounced.ten = true;
+          if (seconds <= 5) restartAnnounced.five = true;
+          restartAnnounce(restartTr('Отсчёт перезапуска: {value} с').replace('{value}', String(seconds)));
+        }
+      }
       if (title) title.textContent = RESTART_REASON_LABELS[data.reason] || 'Перезапуск сервера';
       if (cancel) cancel.hidden = false;
       banner.classList.remove('is-error');
@@ -67,6 +146,20 @@
       } else {
         const players = currentServerStale ? '' : ` · игроков: ${currentServerPlayers}`;
         text.textContent = `Через ${left} с${players}`;
+      }
+      // Milestone-only announcements; the visual text still ticks every second.
+      if (!restartAnnounced.zero) {
+        if (left <= 0) {
+          restartAnnounced.zero = true;
+          restartAnnounce(restartTr('Выполняется перезапуск сервера'));
+        } else if (left <= 5 && !restartAnnounced.five) {
+          restartAnnounced.five = true;
+          restartAnnounced.ten = true;
+          restartAnnounce(restartTr('До перезапуска осталось 5 секунд'));
+        } else if (left <= 10 && !restartAnnounced.ten) {
+          restartAnnounced.ten = true;
+          restartAnnounce(restartTr('До перезапуска осталось 10 секунд'));
+        }
       }
     }
 
@@ -104,7 +197,11 @@
             timeout: 10000
           });
           restartFailure = null;
+          restartFailureAnnouncedKey = '';
+          restartCompletionSilent = true;
           restartCountdownApply(null);
+          restartCompletionSilent = false;
+          if (d && d.cancelled) restartAnnounce(restartTr('Отсчёт перезапуска отменён'));
           toast(d && d.cancelled ? 'Перезапуск отменён.' : 'Отсчёт уже завершился.', d && d.cancelled ? 'success' : 'info');
         } catch (e) {
           // 409 carries the actual task: refresh the banner instead of faking a cancel.
@@ -135,14 +232,31 @@
       return false;
     }
 
+    // The visual countdown ticks every second, so it must not be a live
+    // region; milestones are announced once through #restartCountdownStatus.
+    (function initRestartLiveRegions() {
+      const banner = document.getElementById('restartCountdown');
+      if (banner) {
+        banner.setAttribute('role', 'timer');
+        banner.setAttribute('aria-live', 'off');
+      }
+      restartStatusNode();
+    })();
+
 
     // ================= TIME LOGIC =================
+    function timeErrorAnchor() {
+      return inlineErrorAnchor('#pane-time .time-controls-grid', 'pane-time');
+    }
+
     async function setTimeVal(val) {
       val = String(val || '').trim();
       // The backend accepts only a bare HH:MM; reject before hitting the API
       // so a typo/paste cannot reach the server command file.
       if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(val)) {
-        toast('Неверное время. Ожидается HH:MM (00:00–23:59).', 'error');
+        const msg = 'Неверное время. Ожидается HH:MM (00:00–23:59).';
+        toast(msg, 'error');
+        panelInlineError('time', timeErrorAnchor(), panelT(msg));
         return false;
       }
       const gap = timeGapMinutes(currentInGameTime, val);
@@ -160,13 +274,16 @@
         });
         if (d.success) {
           timeSliderDirty = false;
+          clearInlineError('time');
           toast(`Время установлено: ${val}`, 'success');
           updateStatus();
           return true;
         }
         return false;
       } catch (e) {
-        toast(`Ошибка установки времени: ${e.message}`, 'error');
+        const msg = `Ошибка установки времени: ${e.message}`;
+        toast(msg, 'error');
+        panelInlineError('time', timeErrorAnchor(), panelT(msg));
         return false;
       }
     }
@@ -254,6 +371,7 @@
             timeout: 15000
           });
           if (!d.success) return;
+          clearInlineError('time');
           currentTimeFrozen = action === 'freeze';
           timeFreezePendingUntil = Date.now() + 4000;
           renderTimeControls();
@@ -266,7 +384,9 @@
           toast(currentTimeFrozen ? 'Время заморожено' : 'Время снова идёт', 'success');
           updateStatus();
         } catch (e) {
-          toast(`Ошибка управления временем: ${e.message}`, 'error');
+          const msg = `Ошибка управления временем: ${e.message}`;
+          toast(msg, 'error');
+          panelInlineError('time', timeErrorAnchor(), panelT(msg));
         }
       });
     }
@@ -275,7 +395,9 @@
       const seconds = Number(value);
       const allowed = [900, 1800, 7200, 86400];
       if (!allowed.includes(seconds)) {
-        toast('Длина суток: допустимо 900, 1800, 7200 или 86400 секунд.', 'error');
+        const msg = 'Длина суток: допустимо 900, 1800, 7200 или 86400 секунд.';
+        toast(msg, 'error');
+        panelInlineError('time', timeErrorAnchor(), panelT(msg));
         renderTimeControls();
         return;
       }
@@ -288,6 +410,7 @@
             timeout: 15000
           });
           if (!d.success) return;
+          clearInlineError('time');
           currentTimeDayLength = seconds;
           timeDayLengthPendingUntil = Date.now() + 4000;
           renderTimeControls();
@@ -296,7 +419,9 @@
         } catch (e) {
           // The server kept the old length; put the select back.
           renderTimeControls();
-          toast(`Ошибка длины суток: ${e.message}`, 'error');
+          const msg = `Ошибка длины суток: ${e.message}`;
+          toast(msg, 'error');
+          panelInlineError('time', timeErrorAnchor(), panelT(msg));
         }
       });
     }
@@ -312,6 +437,7 @@
             timeout: 15000
           });
           if (!d.success) return;
+          clearInlineError('time');
           if (stateEl) {
             const stamp = new Date().toLocaleTimeString(document.documentElement.lang || undefined, {hour: '2-digit', minute: '2-digit'});
             const text = window.ki18n ? window.ki18n.t('Синхронизировано в {value}') : 'Синхронизировано в {value}';
@@ -323,6 +449,7 @@
           if (stateEl) stateEl.innerText = window.ki18n ? window.ki18n.t('Синхронизация не удалась') : 'Синхронизация не удалась';
           const errPrefix = window.ki18n ? window.ki18n.t('Ошибка синхронизации') : 'Ошибка синхронизации';
           toast(`${errPrefix}: ${e.message}`, 'error');
+          panelInlineError('time', timeErrorAnchor(), `${errPrefix}: ${e.message}`);
         }
       });
     }

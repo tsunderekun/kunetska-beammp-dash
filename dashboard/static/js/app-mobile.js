@@ -4,6 +4,39 @@
     }
 
     let drawerLastFocus = null;
+    let drawerInertNodes = [];
+
+    // Inert every sibling outside the open drawer (content, chat, toasts,
+    // overlays). Only nodes we actually mark are restored on close.
+    function releaseDrawerInert() {
+      drawerInertNodes.forEach(el => { el.inert = false; });
+      drawerInertNodes = [];
+    }
+
+    function applyDrawerInert(sb) {
+      releaseDrawerInert();
+      if (!sb) return;
+      const nodes = [];
+      const add = (el) => {
+        if (!el || el.nodeType !== 1) return;
+        if (el === sb || (el.contains && el.contains(sb))) return;
+        if (el.id === 'sidebarScrim' || (el.classList && el.classList.contains('sidebar-scrim'))) return;
+        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'LINK') return;
+        if (el.inert) return;
+        if (nodes.indexOf(el) !== -1) return;
+        nodes.push(el);
+      };
+      let node = sb;
+      while (node && node !== document.body && node.parentElement) {
+        Array.from(node.parentElement.children).forEach(add);
+        node = node.parentElement;
+      }
+      if (document.body) Array.from(document.body.children).forEach(add);
+      nodes.forEach(el => {
+        el.inert = true;
+        drawerInertNodes.push(el);
+      });
+    }
 
     // Translate JS-written labels without waiting for the DOM observer, which
     // does not watch attribute changes.
@@ -50,24 +83,56 @@
         moreBtn.setAttribute('aria-label', mobileLabel(shouldOpen ? 'Закрыть меню' : 'Ещё — все разделы'));
       }
       if (isMobileViewport()) {
-        // A closed drawer must leave the tab order; an open one owns focus.
-        if (shouldOpen) sb.removeAttribute('inert');
-        else sb.setAttribute('inert', '');
-        if (content) {
-          if (shouldOpen) content.setAttribute('inert', '');
-          else content.removeAttribute('inert');
+        // A closed drawer must leave the tab order; an open one owns focus
+        // and makes every sibling outside it inert.
+        if (shouldOpen) {
+          sb.removeAttribute('inert');
+          applyDrawerInert(sb);
+        } else {
+          releaseDrawerInert();
+          sb.setAttribute('inert', '');
         }
       } else {
+        releaseDrawerInert();
         sb.removeAttribute('inert');
-        if (content) content.removeAttribute('inert');
       }
       if (shouldOpen && !wasOpen) {
         const active = sb.querySelector('.nav-item.active') || sb.querySelector('.nav-item');
-        if (active) active.focus({ preventScroll: true });
+        if (active) {
+          active.focus({ preventScroll: true });
+          scrollActiveNavIntoView(activeTab);
+        }
       } else if (!shouldOpen && wasOpen) {
         const target = drawerLastFocus && document.contains(drawerLastFocus) ? drawerLastFocus : btn;
         if (target) target.focus({ preventScroll: true });
         drawerLastFocus = null;
+      }
+    }
+
+    function trapMobileDrawerFocus(event) {
+      const sb = document.getElementById('mainSidebar');
+      if (!sb || !sb.classList.contains('mobile-open')) return;
+      const focusable = Array.from(sb.querySelectorAll(
+        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      )).filter(el => !el.hidden && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!active || !sb.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     }
 
@@ -107,6 +172,7 @@
       // Apply the closed-drawer inert state before the first Tab press.
       setMobileSidebar(false);
       updateMobileQuickNav(activeTab);
+      scrollActiveNavIntoView(activeTab);
     })();
 
     let mobileLayoutActive = isMobileViewport();
@@ -128,7 +194,7 @@
 
     document.addEventListener('keydown', (event) => {
       const destructive = document.getElementById('destructiveConfirmModal');
-      const destructiveOpen = !!(destructive && getComputedStyle(destructive).display !== 'none');
+      const destructiveOpen = p0ModalIsOpen(destructive);
       if (destructiveOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -141,7 +207,7 @@
         }
       }
       const modal = document.getElementById('pluginEditorModal');
-      const modalOpen = !!(modal && getComputedStyle(modal).display !== 'none');
+      const modalOpen = p0ModalIsOpen(modal);
       if (modalOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -154,6 +220,12 @@
         }
       }
       if (event.key === 'Escape') closeMobileSidebar();
+      if (event.key === 'Tab') {
+        const sb = document.getElementById('mainSidebar');
+        if (sb && sb.classList.contains('mobile-open') && isMobileViewport()) {
+          trapMobileDrawerFocus(event);
+        }
+      }
     });
 
 

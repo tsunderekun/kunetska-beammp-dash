@@ -136,7 +136,9 @@
       letter-spacing: 0;
       cursor: pointer;
     }
-    .lang-select:hover { border-color: var(--border-field-hover); color: var(--text); }
+    @media (hover: hover) and (pointer: fine) {
+      .lang-select:hover { border-color: var(--border-field-hover); color: var(--text); }
+    }
     .lang-select:focus-visible {
       outline: var(--focus-ring) solid var(--accent);
       outline-offset: 1px;
@@ -186,7 +188,9 @@
       cursor: pointer;
     }
     .tech-details > summary::marker { color: var(--text-dim); }
-    .tech-details > summary:hover { color: var(--text); }
+    @media (hover: hover) and (pointer: fine) {
+      .tech-details > summary:hover { color: var(--text); }
+    }
     .tech-details > summary:focus-visible {
       outline: var(--focus-ring) solid var(--accent);
       outline-offset: 3px;
@@ -229,7 +233,9 @@
       font-family: var(--font);
       font-size: 13px;
     }
-    input:hover { border-color: var(--border-field-hover); }
+    @media (hover: hover) and (pointer: fine) {
+      input:hover { border-color: var(--border-field-hover); }
+    }
     input:focus-visible {
       border-color: var(--accent);
       outline: var(--focus-ring) solid var(--accent);
@@ -258,11 +264,21 @@
       text-transform: none;
       cursor: pointer;
     }
-    .pw-toggle:hover {
+    @media (hover: hover) and (pointer: fine) {
+      .pw-toggle:hover {
+        background: transparent;
+        border: 0;
+        color: var(--text);
+      }
+    }
+    .pw-toggle:active,
+    .pw-toggle:focus {
+      margin-top: 0;
       background: transparent;
       border: 0;
-      color: var(--text);
+      transform: translateY(-50%);
     }
+    .pw-toggle:active { color: var(--text); }
     .pw-toggle:focus-visible {
       outline: var(--focus-ring) solid var(--accent);
       outline-offset: 1px;
@@ -276,7 +292,7 @@
     }
     .caps-hint[hidden] { display: none; }
 
-    button {
+    button[type="submit"] {
       margin-top: 4px;
       width: 100%;
       min-height: 44px;
@@ -293,23 +309,30 @@
       transition: background-color 120ms ease, border-color 120ms ease;
     }
     @media (hover: hover) and (pointer: fine) {
-      button:hover {
+      button[type="submit"]:hover {
         background: var(--action-bg-hover);
         border-color: var(--action-border-hover);
       }
     }
-    button:active { background: var(--action-bg-active); transform: translateY(1px); }
-    button:focus-visible {
+    button[type="submit"]:active { background: var(--action-bg-active); transform: translateY(1px); }
+    button[type="submit"]:focus-visible {
       outline: var(--focus-ring) solid var(--accent);
       outline-offset: 2px;
     }
 
     @media (prefers-reduced-motion: reduce) {
-      button { transition: none; }
+      button[type="submit"],
+      .pw-toggle {
+        transition: none;
+      }
+      button[type="submit"]:active { transform: none; }
     }
 
-    @media (max-width: 640px) {
+    /* Tablets and phones: 16px fields keep iOS from zooming, and every control
+       keeps a 44px touch target. */
+    @media (max-width: 900px) {
       input { font-size: 16px; }
+      .pw-wrap input { min-height: 44px; }
       button[type="submit"] { min-height: 44px; }
       .pw-toggle { min-height: 44px; font-size: 12px; }
       .lang-select { min-height: 44px; }
