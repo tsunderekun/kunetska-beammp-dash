@@ -9,11 +9,13 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 RUN set -eu; export HTTP_PROXY HTTPS_PROXY NO_PROXY; \
     case "${TARGETARCH:-$(dpkg --print-architecture)}" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) echo 'Unsupported BeamMP architecture' >&2; exit 1 ;; esac; \
+    . /etc/os-release; \
+    case "${ID:-}" in ubuntu) os_asset="ubuntu.${VERSION_ID:-24.04}" ;; debian) os_asset="debian.${VERSION_ID:-12}" ;; *) echo 'Unsupported BeamMP Linux distribution' >&2; exit 1 ;; esac; \
     if [ "$BEAMMP_VERSION" = latest ]; then endpoint=latest; else endpoint="tags/$BEAMMP_VERSION"; fi; \
     curl -fsSL "https://api.github.com/repos/BeamMP/BeamMP-Server/releases/$endpoint" -o /tmp/release.json; \
-    url="$(jq -r --arg arch "$arch" '[.assets[] | select(.name | test("ubuntu.*\\." + $arch + "$")) | .browser_download_url][0] // empty' /tmp/release.json)"; \
-    if [ -z "$url" ]; then url="$(jq -r --arg arch "$arch" '[.assets[] | select(.name | test("BeamMP-Server.*linux.*" + $arch + "$")) | .browser_download_url][0] // empty' /tmp/release.json)"; fi; \
-    if [ -z "$url" ]; then echo "No official BeamMP Linux binary for $arch in release $BEAMMP_VERSION" >&2; exit 1; fi; \
+    url="$(jq -r --arg name "BeamMP-Server.${os_asset}.${arch}" '[.assets[] | select(.name == $name) | .browser_download_url][0] // empty' /tmp/release.json)"; \
+    if [ -z "$url" ]; then url="$(jq -r --arg arch "$arch" '[.assets[] | select(.name | test("^BeamMP-Server\\.(ubuntu|debian)\\.[0-9.]+\\." + $arch + "$")) | .browser_download_url][0] // empty' /tmp/release.json)"; fi; \
+    if [ -z "$url" ]; then echo "No official BeamMP Linux binary for ${os_asset}/${arch} in release $BEAMMP_VERSION" >&2; exit 1; fi; \
     mkdir -p /opt/beammp-seed; curl -fsSL "$url" -o /opt/beammp-seed/BeamMP-Server; chmod 755 /opt/beammp-seed/BeamMP-Server; rm /tmp/release.json
 COPY dashboard /opt/beammp-dashboard
 RUN export HTTP_PROXY HTTPS_PROXY NO_PROXY; python3 -m venv --system-site-packages /opt/beammp-dashboard/.venv && /opt/beammp-dashboard/.venv/bin/pip install --no-cache-dir -r /opt/beammp-dashboard/requirements.txt

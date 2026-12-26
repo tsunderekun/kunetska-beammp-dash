@@ -22,6 +22,9 @@ git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
 cd beammp-suite
 BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
   bash deploy/install_beammp_server.sh ~/beammp
+  # Скрипт сам выбирает Linux-бинарник под ОС/архитектуру: Ubuntu 22.04/24.04
+  # или Debian 12/13, x86_64/arm64 (BeamMP-Server.<os>.<version>.<arch>).
+  # Windows-бинарник (.exe) не поддерживается и лежит в планах.
 ```
 
 Скрипт скачивает последний релиз BeamMP Server, создаёт `ServerConfig.toml`, systemd-юнит и открывает порт в ufw, если тот активен. С `WITH_DASHBOARD=1` он затем вызывает `deploy/install.sh`, ставит панель с модами (открывая порт панели в ufw, если он активен) и перезапускает сервер, чтобы загрузился `KunetskaEvents`.

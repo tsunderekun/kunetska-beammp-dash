@@ -37,6 +37,20 @@ class DeployInstallTests(unittest.TestCase):
             'zip -rq /opt/beammp-seed/Resources/Client/KunetskaEvents.zip '
             'scripts lua art ui settings', dockerfile)
 
+    def test_linux_server_asset_selection_matches_os_and_arch(self):
+        text = BARE_SH.read_text(encoding='utf-8')
+        self.assertIn('/etc/os-release', text)
+        self.assertIn('BeamMP-Server.${OS_ASSET}.${ARCH_PAT}', text)
+        self.assertIn('ubuntu.${OS_VERSION}', text)
+        self.assertIn('debian.${OS_VERSION%%.*}', text)
+        self.assertIn('BeamMP-Server\\\\.(ubuntu|debian)', text)
+        self.assertNotIn('BeamMP-Server.exe', text)
+        dockerfile = DOCKERFILE.read_text(encoding='utf-8')
+        self.assertIn('. /etc/os-release', dockerfile)
+        self.assertIn('BeamMP-Server.${os_asset}.${arch}', dockerfile)
+        self.assertIn('BeamMP-Server\\\\.(ubuntu|debian)', dockerfile)
+        self.assertNotIn('BeamMP-Server.exe', dockerfile)
+
 
 if __name__ == '__main__':
     unittest.main()

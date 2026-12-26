@@ -22,6 +22,9 @@ git clone https://github.com/tsunderekun/kunetska-beammp-dash.git beammp-suite
 cd beammp-suite
 BEAMMP_AUTH_KEY="your_key_from_keymaster" WITH_DASHBOARD=1 \
   bash deploy/install_beammp_server.sh ~/beammp
+  # The script selects the Linux binary for this OS/architecture: Ubuntu
+  # 22.04/24.04 or Debian 12/13, x86_64/arm64 (BeamMP-Server.<os>.<version>.<arch>).
+  # The Windows binary (.exe) is unsupported and planned only.
 ```
 
 The script downloads the latest BeamMP Server release, creates `ServerConfig.toml`, a systemd unit, and opens the port in ufw if it is active. With `WITH_DASHBOARD=1` it then calls `deploy/install.sh`, installs the dashboard with mods (opening the dashboard port in ufw too when ufw is active) and restarts the server so `KunetskaEvents` is loaded.

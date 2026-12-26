@@ -39,26 +39,68 @@ if [ "$ARCH" = "x86_64" ]; then
 elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
   ARCH_PAT="arm64"
 else
-  echo "[!] Unsupported architecture: $ARCH"
+  echo "[!] Unsupported architecture: $ARCH (Linux x86_64/arm64 only)"
+  exit 1
+fi
+
+# BeamMP publishes OS/arch-specific Linux binaries, e.g.
+# BeamMP-Server.ubuntu.22.04.x86_64, BeamMP-Server.debian.12.arm64.
+# Pick the exact asset for this Linux host; Windows (.exe) is not supported.
+OS_ID=""
+OS_VERSION=""
+OS_LIKE=""
+if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  OS_ID="${ID:-}"
+  OS_VERSION="${VERSION_ID:-}"
+  OS_LIKE="${ID_LIKE:-}"
+fi
+OS_ASSET=""
+case "$OS_ID" in
+  ubuntu)
+    OS_ASSET="ubuntu.${OS_VERSION}"
+    ;;
+  debian)
+    OS_ASSET="debian.${OS_VERSION%%.*}"
+    ;;
+  *)
+    case "$OS_LIKE" in
+      *ubuntu*)
+        case "${UBUNTU_CODENAME:-}" in
+          jammy) OS_ASSET="ubuntu.22.04" ;;
+          noble) OS_ASSET="ubuntu.24.04" ;;
+        esac
+        ;;
+      *debian*)
+        if [ -n "$OS_VERSION" ]; then OS_ASSET="debian.${OS_VERSION%%.*}"; fi
+        ;;
+    esac
+    ;;
+esac
+if [ -z "$OS_ASSET" ]; then
+  echo "[!] Unsupported Linux distribution: ${OS_ID:-unknown} ${OS_VERSION:-}. Supported: Ubuntu 22.04/24.04, Debian 12/13."
   exit 1
 fi
 
 RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/BeamMP/BeamMP-Server/releases/latest)"
-# Prefer ubuntu.22.04 / ubuntu.24.04 binary matching arch
-DOWNLOAD_URL="$(echo "$RELEASE_JSON" | jq -r --arg arch "$ARCH_PAT" '
+ASSET_NAME="BeamMP-Server.${OS_ASSET}.${ARCH_PAT}"
+DOWNLOAD_URL="$(echo "$RELEASE_JSON" | jq -r --arg name "$ASSET_NAME" '
   .assets[]
-  | select(.name | test("ubuntu.*\\." + $arch + "$"))
+  | select(.name == $name)
   | .browser_download_url' | head -n 1)"
 
 if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
+  # Release may not have this exact distro version: use any Linux asset for
+  # the same architecture (never .exe/debuginfo).
   DOWNLOAD_URL="$(echo "$RELEASE_JSON" | jq -r --arg arch "$ARCH_PAT" '
     .assets[]
-    | select(.name | test("BeamMP-Server.*linux.*" + $arch + "$"))
+    | select(.name | test("^BeamMP-Server\\.(ubuntu|debian)\\.[0-9.]+\\." + $arch + "$"))
     | .browser_download_url' | head -n 1)"
 fi
 
 if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
-  echo "[!] Could not auto-detect BeamMP-Server Linux binary URL from GitHub API."
+  echo "[!] No Linux BeamMP-Server binary for ${OS_ASSET}/${ARCH_PAT} in the latest release."
   exit 1
 fi
 
