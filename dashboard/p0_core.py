@@ -228,7 +228,7 @@ def _set_setting(conn, key, value):
 
 
 def _ensure_bootstrap_roles(db_path, allowed_users):
-    owner = 'ladmin' if 'ladmin' in allowed_users else (allowed_users[0] if allowed_users else 'ladmin')
+    owner = allowed_users[0] if allowed_users else 'admin'
     with _DB_LOCK, _connect(db_path) as conn:
         if _setting(conn, 'rbac_bootstrapped') == '1':
             return

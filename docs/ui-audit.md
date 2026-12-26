@@ -12,7 +12,7 @@ python -m playwright install chromium
 
 DASH_PASS=твой_пароль python scripts/verify_ui.py \
   --url http://127.0.0.1:8080 \
-  --user ladmin \
+  --user youruser \
   --out artifacts/ui-audit
 ```
 
@@ -34,7 +34,7 @@ DASH_PASS=твой_пароль python scripts/verify_ui.py \
 | Флаг | Что делает |
 |---|---|
 | `--url` | Базовый адрес панели, по умолчанию `http://127.0.0.1:8080` |
-| `--user` | Логин, по умолчанию `ladmin` |
+| `--user` | Логин, по умолчанию `admin` |
 | `--password` | Пароль; если не указан, берётся из `DASH_PASS` |
 | `--out` | Папка для `report.json` и скриншотов |
 | `--timeout` | Таймаут Playwright в миллисекундах |

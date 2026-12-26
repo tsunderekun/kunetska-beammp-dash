@@ -12,7 +12,7 @@ python -m playwright install chromium
 
 DASH_PASS=your_password python scripts/verify_ui.py \
   --url http://127.0.0.1:8080 \
-  --user ladmin \
+  --user youruser \
   --out artifacts/ui-audit
 ```
 
@@ -34,7 +34,7 @@ The `--strict-a11y` flag turns accessibility warnings into errors.
 | Flag | What it does |
 |---|---|
 | `--url` | Dashboard base address, default `http://127.0.0.1:8080` |
-| `--user` | Login, default `ladmin` |
+| `--user` | Login, default `admin` |
 | `--password` | Password; if omitted, taken from `DASH_PASS` |
 | `--out` | Directory for `report.json` and screenshots |
 | `--timeout` | Playwright timeout in milliseconds |

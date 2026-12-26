@@ -15,6 +15,8 @@ def register_admin_routes(app, runtime):
     db_path = runtime.db_path
     allowed_users = runtime.allowed_users
 
+    owner_fallback = allowed_users[0] if allowed_users else 'admin'
+
     def users_error(message, status, code):
         return jsonify({'success': False, 'error': message, 'code': code}), status
 
@@ -89,7 +91,7 @@ def register_admin_routes(app, runtime):
     @runtime.p0_endpoint
     def p0_rbac():
         with core._connect(db_path) as conn:
-            owner = core._setting(conn, 'rbac_owner', 'ladmin')
+            owner = core._setting(conn, 'rbac_owner', owner_fallback)
             roles = {key[5:]: value for key, value in
                      ((row['key'], row['value']) for row in conn.execute("SELECT key,value FROM settings WHERE key LIKE 'role:%'"))}
             current_role = core._role(conn, session['user'])
@@ -112,7 +114,7 @@ def register_admin_routes(app, runtime):
             conn.execute('BEGIN IMMEDIATE')
             if conn.execute('SELECT 1 FROM dashboard_users WHERE username=?', (username,)).fetchone():
                 return core._response_error('Use the local users API for this account', 409)
-            owner = core._setting(conn, 'rbac_owner', 'ladmin')
+            owner = core._setting(conn, 'rbac_owner', owner_fallback)
             if username == owner and role != 'admin':
                 return core._response_error('The bootstrap owner must remain admin', 400)
             if role != 'admin' and core._role(conn, username) == 'admin':

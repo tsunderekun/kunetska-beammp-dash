@@ -1,5 +1,6 @@
 import os
 import re
+import getpass
 import stat
 import sys
 import json
@@ -191,9 +192,23 @@ app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024 * 1024  # 2 GB max upload
 # Authentication: Linux PAM (the dashboard is LAN-only, but still needs a gate)
 # ---------------------------------------------------------------------------
 DASHBOARD_PAM_SERVICE = os.environ.get('DASHBOARD_PAM_SERVICE', 'login')
-DASHBOARD_ALLOWED_USERS = {
-    u.strip() for u in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if u.strip()
-}
+
+
+def _default_dashboard_allowed_user():
+    try:
+        user = getpass.getuser().strip()
+    except Exception:
+        user = ''
+    return user or 'admin'
+
+
+_DEFAULT_DASHBOARD_ALLOWED_USER = _default_dashboard_allowed_user()
+_DASHBOARD_ALLOWED_USERS_RAW = (os.environ.get('DASHBOARD_ALLOWED_USERS') or '').strip()
+_DASHBOARD_ALLOWED_USERS_LIST = [
+    u.strip() for u in (_DASHBOARD_ALLOWED_USERS_RAW or _DEFAULT_DASHBOARD_ALLOWED_USER).split(',')
+    if u.strip()
+]
+DASHBOARD_ALLOWED_USERS = set(_DASHBOARD_ALLOWED_USERS_LIST)
 
 
 def _load_secret_key():
@@ -743,9 +758,7 @@ def admin_required():
                     'code': 'admin_required'}), 403
 
 
-_DASHBOARD_ALLOWED_USERS_ORDERED = [
-    item.strip() for item in os.environ.get('DASHBOARD_ALLOWED_USERS', 'ladmin').split(',') if item.strip()
-]
+_DASHBOARD_ALLOWED_USERS_ORDERED = list(_DASHBOARD_ALLOWED_USERS_LIST)
 try:
     from .notify import Notifier, event_payload
 except ImportError:

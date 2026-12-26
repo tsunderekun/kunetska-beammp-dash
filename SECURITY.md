@@ -20,7 +20,7 @@ Do not include real AuthKeys, passwords, tokens, private IP addresses or persona
 ## Security model and scope
 
 - The dashboard is designed for a trusted local network. It serves HTTP without TLS and must not be exposed to the internet without a TLS reverse proxy. Do not publish port `8080` directly.
-- Authentication uses Linux PAM accounts plus optional panel-only local users with roles. The default allowlist is intentionally narrow; configure `DASHBOARD_ALLOWED_USERS` and a secret for production use.
+- Authentication uses Linux PAM accounts plus optional panel-only local users with roles. The installer allows the user who ran it and the panel falls back to its own process user; set `DASHBOARD_ALLOWED_USERS` explicitly and configure a secret for production use.
 - Session secrets live in `.dashboard_secret` or `DASHBOARD_SECRET`/`DASHBOARD_SECRET_FILE`; runtime files use private directories and permissions. None of these files belong in git.
 - Notification webhook URLs, bot tokens and proxy credentials are bearer secrets. They are masked in the API and UI and must not be posted in issues, logs or screenshots.
 - Notification URLs are validated before sending; redirects are disabled. Report any bypass that allows requests to private or local addresses.

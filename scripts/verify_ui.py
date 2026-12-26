@@ -17,8 +17,8 @@ Fixes the usual pitfalls of the first Gemini draft:
 
 Run:
     python scripts/verify_ui.py --url http://192.168.1.10:8080
-    DASH_PASS=secret python scripts/verify_ui.py --user ladmin
-    DASH_PASS=secret python scripts/verify_ui.py --user ladmin --strict-a11y
+    DASH_PASS=secret python scripts/verify_ui.py --user admin
+    DASH_PASS=secret python scripts/verify_ui.py --user admin --strict-a11y
 
 Dependencies:
     pip install -r scripts/requirements-ui-audit.txt
@@ -1083,7 +1083,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--user",
-        default="ladmin",
+        default="admin",
         help="Dashboard username",
     )
     parser.add_argument(

@@ -90,10 +90,10 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 sudo apt install python3-pam
 ```
 
-По умолчанию разрешён только `ladmin`. Список пользователей задаётся в `beammp-dashboard.service`:
+Установщик `deploy/install.sh` по умолчанию разрешает пользователя, от которого запущена установка (`SUDO_USER` или текущий пользователь), и записывает его в `beammp-dashboard.service` как `DASHBOARD_ALLOWED_USERS`. Если переменная не задана, панель разрешает только пользователя, от которого запущен её процесс. Список можно переопределить в `beammp-dashboard.service` или при запуске установщика:
 
 ```ini
-Environment=DASHBOARD_ALLOWED_USERS=ladmin,otheruser
+Environment=DASHBOARD_ALLOWED_USERS=youruser,otheruser
 ```
 
 Дополнительные параметры:
@@ -101,7 +101,7 @@ Environment=DASHBOARD_ALLOWED_USERS=ladmin,otheruser
 ```ini
 Environment=DASHBOARD_PAM_SERVICE=login
 Environment=DASHBOARD_SECRET=<длинный_случайный_ключ>
-Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secret
+Environment=DASHBOARD_SECRET_FILE=/home/youruser/beammp-dashboard/.dashboard_secret
 ```
 
 Секрет сессии создаётся автоматически в `.dashboard_secret` в папке панели и не попадает в git.
@@ -122,7 +122,7 @@ Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secre
 | `DASHBOARD_HOST` | `0.0.0.0` | Хост панели |
 | `DASHBOARD_PORT` | `8080` | Порт панели |
 | `DASHBOARD_THREADS` | `8` | Число потоков Waitress |
-| `DASHBOARD_ALLOWED_USERS` | `ladmin` | Список PAM-пользователей |
+| `DASHBOARD_ALLOWED_USERS` | пользователь установки/процесса панели | Список PAM-пользователей |
 | `DASHBOARD_PAM_SERVICE` | `login` | PAM-сервис |
 | `DASHBOARD_SECRET` | нет | Секрет сессии, лучше хранить в файле |
 | `DASHBOARD_SECRET_FILE` | `.dashboard_secret` в папке панели | Путь к файлу секрета |

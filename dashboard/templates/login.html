@@ -379,7 +379,7 @@
 
       <details class="tech-details">
         <summary data-i18n="Технические детали">Технические детали</summary>
-        <div class="access-hint">Для входа через PAM пользователь должен быть указан в <code>DASHBOARD_ALLOWED_USERS</code>. По умолчанию разрешён только <code>ladmin</code>.</div>
+        <div class="access-hint">Для входа через PAM пользователь должен быть указан в <code>DASHBOARD_ALLOWED_USERS</code> (установщик добавляет туда пользователя, от которого запущена установка; без переменной разрешён только пользователь запуска панели).</div>
       </details>
 
       {% if error %}

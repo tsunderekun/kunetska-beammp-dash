@@ -12,7 +12,7 @@ The dashboard and plugin share temporary state, commands and the event log in `R
 
 System Linux accounts are checked through PAM. A session lives 12 hours. There is brute-force protection (behind a trusted proxy the limit keys on the right-most `X-Forwarded-For` hop), an `Origin`/`Sec-Fetch-Site` CSRF check and security headers, including phase 1 CSP (`script-src` and `style-src` still allow inline).
 
-Only the `ladmin` user is allowed by default. The list is set with `DASHBOARD_ALLOWED_USERS`. Details and PAM setup are in [installation.md](installation.md).
+By default the installer allows the user who ran the installation; if `DASHBOARD_ALLOWED_USERS` is unset, the dashboard allows only its own process user. The list is set with `DASHBOARD_ALLOWED_USERS`. Details and PAM setup are in [installation.md](installation.md).
 
 An admin can add panel-only users with roles at System → Access → Users. The roles are `admin`, `operator` and `viewer`. The password is stored as a hash in `kunetska.db`; these accounts are not Linux users. A local account does not need `DASHBOARD_ALLOWED_USERS`. If a local account has the same name as a PAM account, the local password wins.
 

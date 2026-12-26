@@ -90,10 +90,10 @@ The dashboard checks system Linux accounts through PAM. The module comes from th
 sudo apt install python3-pam
 ```
 
-Only `ladmin` is allowed by default. The user list is set in `beammp-dashboard.service`:
+By default `deploy/install.sh` allows the user who runs the installation (`SUDO_USER` or the current user) and writes that login to `beammp-dashboard.service` as `DASHBOARD_ALLOWED_USERS`. If the variable is not set, the dashboard allows only the user running its process. The list can be overridden in `beammp-dashboard.service` or through the installer environment:
 
 ```ini
-Environment=DASHBOARD_ALLOWED_USERS=ladmin,otheruser
+Environment=DASHBOARD_ALLOWED_USERS=youruser,otheruser
 ```
 
 Additional parameters:
@@ -101,7 +101,7 @@ Additional parameters:
 ```ini
 Environment=DASHBOARD_PAM_SERVICE=login
 Environment=DASHBOARD_SECRET=<long_random_key>
-Environment=DASHBOARD_SECRET_FILE=/home/ladmin/beammp-dashboard/.dashboard_secret
+Environment=DASHBOARD_SECRET_FILE=/home/youruser/beammp-dashboard/.dashboard_secret
 ```
 
 The session secret is created automatically in `.dashboard_secret` in the dashboard directory and is not committed to git.
@@ -122,7 +122,7 @@ Panel-only accounts are a second door, not a replacement for PAM. Keep the Linux
 | `DASHBOARD_HOST` | `0.0.0.0` | Dashboard host |
 | `DASHBOARD_PORT` | `8080` | Dashboard port |
 | `DASHBOARD_THREADS` | `8` | Waitress worker threads |
-| `DASHBOARD_ALLOWED_USERS` | `ladmin` | List of PAM users |
+| `DASHBOARD_ALLOWED_USERS` | installer/panel process user | List of PAM users |
 | `DASHBOARD_PAM_SERVICE` | `login` | PAM service |
 | `DASHBOARD_SECRET` | none | Session secret, better kept in a file |
 | `DASHBOARD_SECRET_FILE` | `.dashboard_secret` in the dashboard directory | Path to the secret file |

@@ -10,6 +10,7 @@ BEAMMP_DIR="${1:-$USER_HOME/beammp}"
 DASHBOARD_DIR="${2:-$USER_HOME/beammp-dashboard}"
 BEAMMP_SERVICE="${BEAMMP_SERVICE:-beammp}"
 DASHBOARD_PORT="${DASHBOARD_PORT:-8080}"
+DASHBOARD_ALLOWED_USERS="${DASHBOARD_ALLOWED_USERS:-$USER_NAME}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "=== BeamMP Dashboard & KunetskaEvents Installer ==="
@@ -186,6 +187,7 @@ Environment=BEAMMP_SERVICE=$BEAMMP_SERVICE
 Environment=BEAMMP_SCREEN=$BEAMMP_SERVICE
 Environment=DASHBOARD_HOST=0.0.0.0
 Environment=DASHBOARD_PORT=$DASHBOARD_PORT
+Environment=DASHBOARD_ALLOWED_USERS=$DASHBOARD_ALLOWED_USERS
 ExecStart=$DASHBOARD_DIR/.venv/bin/python $DASHBOARD_DIR/app.py
 Restart=always
 RestartSec=3

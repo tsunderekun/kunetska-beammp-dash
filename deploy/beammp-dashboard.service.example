@@ -11,6 +11,7 @@ Environment=BEAMMP_SERVICE=beammp
 Environment=BEAMMP_SCREEN=beammp
 Environment=DASHBOARD_HOST=0.0.0.0
 Environment=DASHBOARD_PORT=8080
+Environment=DASHBOARD_ALLOWED_USERS=YOUR_USER
 ExecStart=/home/YOUR_USER/beammp-dashboard/.venv/bin/python /home/YOUR_USER/beammp-dashboard/app.py
 Restart=always
 RestartSec=3

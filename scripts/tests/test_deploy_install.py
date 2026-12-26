@@ -37,6 +37,15 @@ class DeployInstallTests(unittest.TestCase):
             'zip -rq /opt/beammp-seed/Resources/Client/KunetskaEvents.zip '
             'scripts lua art ui settings', dockerfile)
 
+    def test_dashboard_service_allows_installer_user_by_default(self):
+        text = BARE_SH.read_text(encoding='utf-8')
+        install = INSTALL_SH.read_text(encoding='utf-8')
+        service = (ROOT / 'deploy' / 'beammp-dashboard.service.example').read_text(encoding='utf-8')
+        self.assertIn('DASHBOARD_ALLOWED_USERS="${DASHBOARD_ALLOWED_USERS:-$USER_NAME}"', install)
+        self.assertIn('Environment=DASHBOARD_ALLOWED_USERS=$DASHBOARD_ALLOWED_USERS', install)
+        self.assertIn('Environment=DASHBOARD_ALLOWED_USERS=YOUR_USER', service)
+        self.assertIn('SUDO_USER', text)
+
     def test_linux_server_asset_selection_matches_os_and_arch(self):
         text = BARE_SH.read_text(encoding='utf-8')
         self.assertIn('/etc/os-release', text)
