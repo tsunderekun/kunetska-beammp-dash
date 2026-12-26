@@ -47,7 +47,7 @@ class ProtocolContractsTests(unittest.TestCase):
             (plugin / 'finish_point.txt').write_text(
                 '0.00|0.00|0.00|15.0|Test Finish\n', encoding='utf-8')
             (plugin / 'active_pool.txt').write_text(
-                'covet|Ibishu Covet|cfg_a\nhopper|SBR Hopper|cfg_b\n',
+                'covet|Ibishu Covet|cfg_a|150\nhopper|SBR Hopper|cfg_b|300\n',
                 encoding='utf-8')
             (plugin / 'settings.txt').write_text(
                 'language=ru\nallow_repair=0\nrepair_mode=disq\nrace_format=sprint\n'
@@ -80,6 +80,7 @@ class ProtocolContractsTests(unittest.TestCase):
     def test_server_payload_field_counts(self):
         self._passes(
             'server_helpers_available',
+            'car_pool_hp_for_active_pool',
             'ke_prepare_has_26_fields',
             'wire_item_has_12_fields',
             'car_vote_payload_12_header_and_items',
@@ -100,6 +101,8 @@ class ProtocolContractsTests(unittest.TestCase):
     def test_client_accepts_generated_payloads(self):
         self._passes(
             'client_accepts_server_prepare',
+            'client_car_stats_override_intro_power',
+            'client_car_stats_ignores_malformed',
             'client_parses_golden_ring_prepare',
             'client_parses_golden_derby_prepare',
             'client_parses_golden_drag_prepare',

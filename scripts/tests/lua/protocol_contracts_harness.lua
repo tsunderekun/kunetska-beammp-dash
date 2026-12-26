@@ -206,6 +206,13 @@ local prepare, wire1, wire2, votePayload, votePayloadPid1, pickPayload, pickPayl
 local prepareFields, itemFields, voteHeader, voteItems, pickHeader, pickItems
 local goldenRing, goldenDerby, goldenDrag, goldenDuel
 if KE then
+  local hpCovet = KE.carPool.hpFor and KE.carPool.hpFor("covet", "cfg_a")
+  local hpHopper = KE.carPool.hpFor and KE.carPool.hpFor("hopper", "cfg_b")
+  local hpMissing = KE.carPool.hpFor and KE.carPool.hpFor("missing", "cfg_x")
+  report("car_pool_hp_for_active_pool",
+    hpCovet == 150 and hpHopper == 300 and hpMissing == nil,
+    string.format("covet=%s hopper=%s missing=%s", tostring(hpCovet),
+      tostring(hpHopper), tostring(hpMissing)))
   prepare = KE.racePreparePayload(0,
     { x = 1.5, y = 2.5, z = 3.5, dx = 0, dy = 1 },
     { model = "covet", name = "Ibishu Covet", config = "cfg_a", seed = 7 })
@@ -405,6 +412,31 @@ if KE and M then
       and M._preparedSlot == -777 and M._prepareSeed == 424242,
     "ok=" .. tostring(okTrunc) .. " slot=" .. tostring(M._preparedSlot)
       .. " seed=" .. tostring(M._prepareSeed))
+
+  -- Server-derived car stats feed the HUD race intro power class when BeamNG
+  -- has no Power field for the config (mods).
+  M.ke_race_format("sprint")
+  pcall(M.ke_car_stats, "covet|cfg_a|150")
+  local okStats = pcall(M.ke_prepare, prepare)
+  report("client_car_stats_override_intro_power",
+    okStats and M._race.raceIntro ~= nil
+      and M._race.raceIntro.hp == 150
+      and M._race.raceIntro.classKey == "c"
+      and M._race.raceIntro.classLabel == "C",
+    string.format("ok=%s intro=%s hp=%s class=%s", tostring(okStats),
+      tostring(M._race.raceIntro ~= nil),
+      tostring(M._race.raceIntro and M._race.raceIntro.hp),
+      tostring(M._race.raceIntro and M._race.raceIntro.classKey)))
+  local badStatsA = pcall(M.ke_car_stats, "covet|cfg_a|bad")
+  local badStatsB = pcall(M.ke_car_stats, "covet|cfg_a|150")
+    and pcall(M.ke_car_stats, "b|a|d|model|100")
+  local badStatsC = pcall(M.ke_car_stats, "bad|model|150")
+  local cachedStats = M._carStats and M._carStats["covet|cfg_a"]
+  report("client_car_stats_ignores_malformed",
+    badStatsA and badStatsB and badStatsC and cachedStats == 150
+      and M._carStats["b|a|d|model"] == nil,
+    string.format("cached=%s badA=%s badB=%s badC=%s", tostring(cachedStats),
+      tostring(badStatsA), tostring(badStatsB), tostring(badStatsC)))
 
   -- Valid vote payload roundtrip.
   clear_gui()

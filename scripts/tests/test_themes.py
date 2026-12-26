@@ -223,9 +223,9 @@ class ThemeStructureTests(unittest.TestCase):
         cls.p0 = read(P0_CSS)
         cls.style = inline_style(cls.index)
 
-    def test_default_theme_is_graphite_and_keeps_original_tokens(self):
-        self.assertIn('<html lang="ru" data-theme="graphite">', self.index)
-        self.assertIn('<html lang="ru" data-theme="graphite">', self.login)
+    def test_default_theme_is_beamng_classic_and_keeps_original_tokens(self):
+        self.assertIn('<html lang="ru" data-theme="beamng-classic">', self.index)
+        self.assertIn('<html lang="ru" data-theme="beamng-classic">', self.login)
         root = declarations(first_block(self.style, ':root'))
         for name, value in GRAPHITE_LEGACY.items():
             self.assertEqual(value, root.get(name), name)
@@ -505,7 +505,7 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
                 self.assertLess(boot_pos, head.index('<link rel="stylesheet"'))
                 boot = head[boot_pos:head.index('</script>', boot_pos)]
                 self.assertIn("localStorage.getItem('kunetska_theme')", boot)
-                self.assertIn("var theme = 'graphite';", boot)
+                self.assertIn("var theme = 'beamng-classic';", boot)
                 self.assertIn("document.documentElement.setAttribute('data-theme', theme)", boot)
                 for theme in THEMES:
                     self.assertIn("'%s'" % theme, boot)
@@ -544,7 +544,7 @@ class ThemeBootAndSelectorTests(unittest.TestCase):
         for marker in ("const THEME_STORAGE_KEY = 'kunetska_theme';",
                        "const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'beamng-legacy'];",
                        'function normalizeTheme(value)',
-                       "return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';",
+                       "return THEME_IDS.indexOf(theme) >= 0 ? theme : 'beamng-classic';",
                        'function applyTheme(value, persist)',
                        'document.documentElement.dataset.theme = theme;',
                        'localStorage.setItem(THEME_STORAGE_KEY, theme)',

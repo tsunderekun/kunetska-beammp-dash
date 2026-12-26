@@ -168,6 +168,20 @@ local function last_event(name, pid)
   return nil
 end
 
+local function stats_before_prepare(pid)
+  local data, statsIdx, prepIdx = nil, nil, nil
+  for i, ev in ipairs(events) do
+    if ev.pid == pid then
+      if ev.event == "ke_car_stats" then
+        data, statsIdx = tostring(ev.data or ""), i
+      elseif ev.event == "ke_prepare" then
+        prepIdx = i
+      end
+    end
+  end
+  return data, statsIdx, prepIdx
+end
+
 local function show_events(pid)
   local out = {}
   for _, ev in ipairs(events) do
@@ -619,6 +633,20 @@ report("picker_autogrants_single_remaining",
     tostring(metaP1 and metaP1[1]), tostring(metaP1 and metaP1[2]), tostring(metaP1 and metaP1[3]),
     tostring(metaP2 and metaP2[1]), tostring(metaP2 and metaP2[2]), tostring(metaP2 and metaP2[3]),
     tostring(metaSeedsSame), hide_count(metaAct)))
+
+local stats0, statsIdx0, prepIdx0 = stats_before_prepare(0)
+local stats1, statsIdx1, prepIdx1 = stats_before_prepare(1)
+local statsWant = "covet|" .. tostring(covetItem.config) .. "|"
+  .. string.format("%g", tonumber(covetItem.hp) or 0)
+report("car_stats_event_before_prepare",
+  stats0 == statsWant and stats1 == statsWant
+    and statsIdx0 and prepIdx0 and statsIdx0 < prepIdx0
+    and statsIdx1 and prepIdx1 and statsIdx1 < prepIdx1
+    and KE.carPool.hpFor("legacy", "cfg_legacy") == nil,
+  string.format("want=%s s0=%s s1=%s idx0=%s/%s idx1=%s/%s legacy=%s",
+    statsWant, tostring(stats0), tostring(stats1), tostring(statsIdx0),
+    tostring(prepIdx0), tostring(statsIdx1), tostring(prepIdx1),
+    tostring(KE.carPool.hpFor and KE.carPool.hpFor("legacy", "cfg_legacy"))))
 stop_all()
 
 end

@@ -304,7 +304,7 @@
     const THEME_IDS = ['graphite', 'ocean', 'emerald', 'motorsport', 'violet', 'liquid-glass', 'material', 'beamng-classic', 'beamng-modern', 'beamng-legacy'];
     function normalizeTheme(value) {
       const theme = String(value || '').toLowerCase();
-      return THEME_IDS.indexOf(theme) >= 0 ? theme : 'graphite';
+      return THEME_IDS.indexOf(theme) >= 0 ? theme : 'beamng-classic';
     }
     function applyTheme(value, persist) {
       const theme = normalizeTheme(value);
@@ -317,7 +317,7 @@
       return theme;
     }
     (function initThemeSelector() {
-      const current = normalizeTheme(document.documentElement.dataset.theme || 'graphite');
+      const current = normalizeTheme(document.documentElement.dataset.theme || 'beamng-classic');
       document.documentElement.dataset.theme = current;
       const select = document.getElementById('dashboard-theme');
       if (select) {

@@ -7547,6 +7547,12 @@ local function powerClassForHp(hp)
 end
 
 local function configPowerHp(model, cfg)
+    local key = tostring(model or "") .. "|" .. tostring(cfg or "")
+    local cached = M._carStats and M._carStats[key]
+    if not (cached and cached > 0) and M._carStats then
+        cached = M._carStats[tostring(model or "") .. "|*"]
+    end
+    if cached and cached > 0 then return cached end
     local ok, modelData = pcall(function()
         return core_vehicles and core_vehicles.getModel and core_vehicles.getModel(model)
     end)
@@ -11373,6 +11379,26 @@ function M.ke_race_track(raw)
     M._setRaceTrackLabel(raw)
 end
 
+-- Optional server-derived car stats for the HUD intro: model|config|hp.
+-- Covers mods whose info_*.json has no Power: the panel computes hp from
+-- .pc/jbeam and the server reads it from active_pool.txt before ke_prepare.
+function M.ke_car_stats(raw)
+    if type(raw) ~= "string" then return end
+    local model, cfg, hpRaw = raw:match("^([^|]*)|([^|]*)|([^|]*)$")
+    if not model or model == "" or #model > 64 or #cfg > 120 then return end
+    if model:find("[%c|~;\"'\\]") or cfg:find("[%c|]") then return end
+    local hp = tonumber(hpRaw)
+    if not hp or hp ~= hp or hp <= 0 or hp > 20000 then return end
+    if not M._carStats then M._carStats = {} end
+    local n = 0
+    for _ in pairs(M._carStats) do n = n + 1 end
+    if n > 256 then M._carStats = {} end
+    M._carStats[model .. "|" .. cfg] = hp
+    if cfg == "" or cfg == "__random__" then
+        M._carStats[model .. "|*"] = hp
+    end
+end
+
 M._emitRaceFormat = function(raw)
     local text = tostring(raw or ""):lower():match("^([^|%s]*)") or ""
     -- heat_final -> heatfinal, sprint -> sprint
@@ -12473,6 +12499,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_time_sync", M.ke_time_sync)
         addSafeHandler("ke_race_format", M.ke_race_format)
         addSafeHandler("ke_race_track", M.ke_race_track)
+        addSafeHandler("ke_car_stats", M.ke_car_stats)
         addSafeHandler("ke_rally_surface", M.ke_rally_surface)
         addSafeHandler("ke_track", M.ke_track)
         addSafeHandler("ke_lap", M.ke_lap)

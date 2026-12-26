@@ -45,6 +45,8 @@ The client accepts `ke_time_sync` and sets the time through `ge_utils.setTimeOfD
 
 The format arrives as the `ke_race_format` event and is shown in the HUD header title instead of the neutral "ЗАЕЗД"/"RACE" (derby stays "ДЕРБИ"). Labels: "СПРИНТ", "ХИТ+ФИНАЛ", "ДРАГ", "РАЛЛИ", "КОЛЬЦО", "ДЕРБИ" (sprint, heat+final, drag, rally, ring, derby). An unknown value keeps the mode title.
 
+Before `ke_prepare` the optional `ke_car_stats` `model|config|hp` arrives (power from the dashboard `active_pool.txt`, including mods estimated from `.pc`/`jbeam`); the client caches it and uses it in the race intro for power and class, falling back to BeamNG `core_vehicles` `Power` or `NNN HP` in the config name when the event is absent.
+
 The track name arrives as the `ke_race_track` event (a plain string). The server takes it from `state.finish.label`: the cached track name (`.trk` `NAME|…`, with a stage suffix for `heat_final`), the drag label, or an empty string for duels and the roulette. The client cleans the string (drops `|` and control characters, collapses spaces, caps at 80 characters), sends the HUD event `KunetskaRaceTrack` `{ name }` and duplicates the `track` field in `KunetskaRaceIntro` and every `KunetskaLeaderboard` packet. The HUD shows the name in the intro card (`.ki-track`), as a chip in the header (`.kl-track`, hidden during an active race, countdown and in compact mode) and as a line under the results table heading (`.kr-track`); an empty name hides all three. When the HUD mounts late, the client re-emits `KunetskaRaceTrack` on `ke_uiHudReady` and after auto-adding the HUD.
 
 The dashboard selects `sprint`, `rally`, `ring`, `drag`, `derby` and `heat_final`.

@@ -83,6 +83,7 @@ class CarPickServerHarnessTests(unittest.TestCase):
             'pool_limit_40_dedupe_sanitize',
             'metadata_and_legacy_parse',
             'picker_autogrants_single_remaining',
+            'car_stats_event_before_prepare',
             'winter_picker_only_winter_models',
             'winter_picker_prepare_configs',
             'single_choice_skips_picker',

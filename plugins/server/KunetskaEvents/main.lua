@@ -1665,6 +1665,31 @@ KE.carPool.metaForConfig = function(entry, cfg)
     return {}
 end
 
+-- Power displayed by the race intro: use the panel-derived active_pool
+-- metadata (covers mods whose info_*.json has no Power field).  Fall back to
+-- any positive hp of the same model when the exact config is absent.
+KE.carPool.hpFor = function(model, cfg)
+    local m = tostring(model or "")
+    if m == "" then return nil end
+    local c = tostring(cfg or "")
+    local pool = loadPool() or {}
+    local fallback = nil
+    for _, entry in ipairs(pool) do
+        if entry.model == m then
+            local meta = KE.carPool.metaForConfig(entry, c)
+            local hp = tonumber(meta and meta.hp)
+            if hp and hp > 0 then return hp end
+            if not fallback then
+                for _, item in ipairs(entry.meta or {}) do
+                    local v = tonumber(item and item.hp)
+                    if v and v > 0 then fallback = v; break end
+                end
+            end
+        end
+    end
+    return fallback
+end
+
 KE.carPool.buildWireItem = function(opt)
     local S = KE.carPool.sanitizeText
     return table.concat({
@@ -2160,6 +2185,19 @@ end
 
 local function sendRaceTrack(playerID, forceRace)
     MP.TriggerClientEvent(playerID or -1, "ke_race_track", raceTrackHudLabel(forceRace))
+end
+
+-- Optional car stats for the HUD race intro (model|config|hp), sent before
+-- ke_prepare without changing the 26-field prepare wire format.  The client
+-- caches it and falls back to BeamNG core_vehicles when no event arrives.
+local function sendPrepareCarStats(playerID, payload)
+    local model, cfg = tostring(payload or ""):match("^([^|]*)|([^|]*)")
+    if not model or model == "" or not KE.carPool or not KE.carPool.hpFor then return end
+    local hp = KE.carPool.hpFor(model, cfg)
+    if not hp or hp <= 0 then return end
+    local S = KE.carPool.sanitizeText
+    MP.TriggerClientEvent(playerID or -1, "ke_car_stats",
+        S(model, 64) .. "|" .. S(cfg or "", 120) .. "|" .. KE.carPool.numberText(hp))
 end
 
 -- Deterministic picker order: selected participants first, then all online
@@ -4220,6 +4258,8 @@ function ke_onDuelFinish(playerID, data)
     MP.TriggerClientEvent(KE.duelState.p2, "ke_race_format", "duel")
     sendRaceTrack(KE.duelState.p1)
     sendRaceTrack(KE.duelState.p2)
+    sendPrepareCarStats(KE.duelState.p1, p1Payload)
+    sendPrepareCarStats(KE.duelState.p2, p2Payload)
     MP.TriggerClientEvent(KE.duelState.p1, "ke_prepare", p1Payload)
     MP.TriggerClientEvent(KE.duelState.p2, "ke_prepare", p2Payload)
 
@@ -4461,6 +4501,7 @@ KE.addCountdownParticipant = function(playerID)
     sendRallySurface(playerID)
     MP.TriggerClientEvent(playerID, "ke_race_format", state.race_format or "sprint")
     sendRaceTrack(playerID)
+    sendPrepareCarStats(playerID, payload)
     if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(playerID, state.race_id) end
     MP.TriggerClientEvent(playerID, "ke_prepare", payload)
     state.prepare_payloads[playerID] = payload
@@ -4540,6 +4581,7 @@ local function startRollOnly()
     KE.trackVote.hide()
     sendLanguage(-1)
     sendRaceTrack(-1)
+    sendPrepareCarStats(-1, payload)
     MP.TriggerClientEvent(-1, "ke_prepare", payload)
     broadcast(T("Рулетка крутанулась! Всем выпало ведро: ", "Roulette spun! Everyone gets the same car: ") .. name .. (cfg ~= "__random__" and (" (" .. cfg .. ")") or ""))
     loadSettings()
@@ -5466,6 +5508,7 @@ KE.startPendingReadyRace = function()
         sendLanguage(pid)
         MP.TriggerClientEvent(pid, "ke_race_format", state.race_format or "sprint")
         sendRaceTrack(pid)
+        sendPrepareCarStats(pid, payload)
         if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
         MP.TriggerClientEvent(pid, "ke_prepare", payload)
         state.prepare_payloads[pid] = payload
@@ -11985,6 +12028,7 @@ function ke_onTick(playerID)
                             MP.TriggerClientEvent(pid, "ke_roulette", "||0")
                         end
                         sendRaceTrack(pid)
+                        sendPrepareCarStats(pid, payload)
                         if KE_TRACK and KE_TRACK.sendPrepareTrack then KE_TRACK.sendPrepareTrack(pid, state.race_id) end
                         MP.TriggerClientEvent(pid, "ke_prepare", payload)
                         MP.SendChatMessage(pid, T("[Кунецка] Поздний старт: машина выдана, поехали через 2 сек!", "[Kunetska] Late start: car granted, go in 2 sec!"))
