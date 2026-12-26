@@ -1,5 +1,7 @@
 [English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (BR)](README.pt-BR.md) | [Français](README.fr.md) | [Polski](README.pl.md)
 
+<p align="center"><img src="docs/logo.svg" alt="Kunetska logo" width="128" height="128"></p>
+
 # Kunetska BeamMP Dashboard & KunetskaEvents
 
 [![Version](https://img.shields.io/badge/version-v1.8.6-3B82F6)](docs/en/releases/v1.8.6.md)

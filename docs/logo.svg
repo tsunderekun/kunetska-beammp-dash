@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg7" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1B1E28"/>
+      <stop offset="100%" stop-color="#0D0F14"/>
+    </linearGradient>
+    <linearGradient id="acc7" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF9500"/>
+      <stop offset="100%" stop-color="#FF3D00"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="url(#bg7)" stroke="#2A2F3D" stroke-width="12"/>
+  <!-- Slanted dynamic K-Track -->
+  <g transform="skewX(-6) translate(28, 0)">
+    <path d="M126 112 H198 V400 H126 Z" fill="#F4F6FA"/>
+    <path d="M214 252 L344 112 H430 L278 272 Z" fill="url(#acc7)"/>
+    <path d="M214 268 L272 224 L424 400 H336 L214 268 Z" fill="#F4F6FA"/>
+    <!-- Speed lines -->
+    <rect x="74" y="148" width="38" height="14" rx="4" fill="url(#acc7)"/>
+    <rect x="62" y="176" width="50" height="14" rx="4" fill="#3B4358"/>
+  </g>
+</svg>
