@@ -18,7 +18,7 @@ An admin can add panel-only users with roles at System → Access → Users. The
 
 ## Status
 
-The main page shows whether the process is alive, the current state with port and uptime, power controls, and the CPU, RAM and disk summary. Current players are in the Players card; the map and race phase stay on their own tabs (the Races nav item carries the race phase badge).
+The main page shows whether the process is alive, the current state and uptime, power controls, and the CPU, RAM and disk summary. Current players are in the Players card; the map and race phase stay on their own tabs (the Races nav item carries the race phase badge).
 
 A separate “Load” card draws CPU, RAM and player sparklines for the last 30 minutes; all three lines use one theme accent colour. The sampler writes one point every 10 seconds to `dashboard/data/metrics.db` and keeps 24 hours; the API is `GET /api/p0/metrics?minutes=30`, available to viewers. There is no external chart library: the lines are inline SVG. CPU percentages are per core: 100% is one core, and the card shows the share of all cores next to the number.
 

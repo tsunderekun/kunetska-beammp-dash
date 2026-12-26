@@ -165,7 +165,7 @@
         <div class="mobile-topbar-title" id="mobile-topbar-name">Статус сервера</div>
         <span class="p0-role-badge mobile-role-badge" id="mobile-role-badge" data-role="{{ current_role }}" data-i18n-skip>{{ current_role }}</span>
         <span class="badge-status badge-offline mobile-topbar-status" id="mobile-status-badge">
-          <span class="status-led"></span> <span id="mobile-status-text">Не в сети</span>
+          <span id="mobile-status-text">Не в сети</span>
         </span>
       </header>
 
@@ -176,8 +176,6 @@
           <div class="status-hero">
             <h2 class="status-hero-state" id="status-state-text">Остановлен</h2>
             <p class="status-hero-note">
-              <span id="status-hero-addr">порт 30814</span>
-              <span class="sep" aria-hidden="true">·</span>
               <span id="status-hero-uptime">сервер не запущен</span>
             </p>
             <div class="status-power-actions" data-admin-only>
@@ -253,7 +251,7 @@
               <div class="panel-sub">server.log · <span id="statusLogUpdated">обновляется автоматически</span></div>
             </div>
             <div class="log-tools">
-              <span class="log-live-badge" id="statusLogState"><span class="log-live-dot"></span><span id="statusLogStateText">LIVE</span></span>
+              <span class="log-live-badge" id="statusLogState"><span id="statusLogStateText">LIVE</span></span>
               <button class="btn btn-sm" onclick="switchNavTab('logs')">Открыть консоль</button>
             </div>
           </div>

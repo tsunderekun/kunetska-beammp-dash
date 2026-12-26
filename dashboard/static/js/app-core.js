@@ -586,12 +586,10 @@
         // Server name
         document.getElementById('header-server-name').innerText = d.server_name;
 
-        const addrEl = document.getElementById('status-hero-addr');
-        if (addrEl) addrEl.innerText = `порт ${d.port}`;
         const upEl = document.getElementById('status-hero-uptime');
         if (upEl) {
           const up = String(d.uptime || '0m').replace('h', ' ч').replace('m', ' мин');
-          upEl.innerText = d.online ? (window.ki18n ? window.ki18n.t('работает {value}') : 'работает {value}').replace('{value}', window.ki18n && document.documentElement.lang !== 'ru' ? String(d.uptime || '0m').replace('h', ' h ').replace('m', ' min') : up) : 'сервер не запущен';
+          upEl.innerText = d.online ? (window.ki18n ? window.ki18n.t('аптайм {value}') : 'аптайм {value}').replace('{value}', window.ki18n && document.documentElement.lang !== 'ru' ? String(d.uptime || '0m').replace('h', ' h ').replace('m', ' min') : up) : 'сервер не запущен';
         }
 
         // Time of day is owned by the sidebar badge and the Time screen.

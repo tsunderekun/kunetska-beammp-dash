@@ -53,7 +53,7 @@
   "Скачать": "Télécharger",
   "Файлы": "Fichiers",
   "Только чтение": "Lecture seule",
-  "работает {value}": "actif depuis {value}",
+  "аптайм {value}": "temps actif {value}",
   "{count} модов · {size}": "{count} mods · {size}",
   "мод": "mod",
   "Данные актуальны": "Données à jour",

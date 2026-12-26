@@ -70,7 +70,7 @@
   "Скачать": "Download",
   "Файлы": "Files",
   "Только чтение": "Read only",
-  "работает {value}": "running {value}",
+  "аптайм {value}": "uptime {value}",
   "{count} модов · {size}": "{count} mods · {size}",
   "мод": "mod",
   "Данные актуальны": "Data is current",

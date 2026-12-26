@@ -626,7 +626,7 @@
   "Скачать": "Descargar",
   "Файлы": "Archivos",
   "Только чтение": "Solo lectura",
-  "работает {value}": "activo desde hace {value}",
+  "аптайм {value}": "tiempo activo {value}",
   "{count} модов · {size}": "{count} mods · {size}",
   "мод": "mod",
   "Данные актуальны": "Datos al día",

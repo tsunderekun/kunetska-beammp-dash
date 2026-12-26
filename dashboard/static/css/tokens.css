@@ -3407,7 +3407,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
 :where(.toast) {
   border-radius: var(--radius-toast);
 }
-:where(.vital-bar, .vital-fill, .status-led, .mod-state-dot, .log-live-dot, .ev-preset-dot) {
+:where(.vital-bar, .vital-fill, .mod-state-dot, .log-live-dot, .ev-preset-dot) {
   border-radius: var(--radius-pill);
 }
 :where(.p0-card-state)::before {

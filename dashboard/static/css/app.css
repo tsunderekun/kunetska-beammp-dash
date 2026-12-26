@@ -657,8 +657,6 @@
     .badge-offline { background: var(--danger-soft-12); color: var(--danger-text); border-color: var(--danger-border-30); }
     .badge-stale { background: var(--warning-soft); color: var(--warning-text); border-color: var(--warning-border); }
 
-    .status-led { width: 6px; height: 6px; background: currentColor; }
-
     /* ===== Status: one status rail, then a flat action strip ===== */
     .status-rail {
       display: grid;
@@ -688,31 +686,22 @@
       font-weight: 700;
       letter-spacing: -0.7px;
     }
-    .status-hero-state::before {
-      content: "";
-      width: 10px;
-      height: 10px;
-      background: var(--danger-text);
-      flex-shrink: 0;
-    }
     .status-rail[data-state="online"] .status-hero-state { color: var(--success-text); }
-    .status-rail[data-state="online"] .status-hero-state::before { background: var(--success-text); }
     .status-rail[data-state="offline"] .status-hero-state { color: var(--danger-text); }
     .status-rail[data-state="stale"] .status-hero-state { color: var(--warning-text); }
-    .status-rail[data-state="stale"] .status-hero-state::before { background: var(--warning-text); }
 
     .status-hero-note {
       display: flex;
-      flex: 1 1 220px;
+      flex: 0 1 auto;
       flex-wrap: wrap;
-      align-items: baseline;
+      align-items: center;
       gap: 3px 8px;
       min-width: 0;
       font-family: var(--mono);
       font-size: 12px;
+      line-height: 1;
       color: var(--text-muted);
     }
-    .status-hero-note .sep { color: var(--text-dim); }
 
     .status-hero .status-power-actions {
       margin-left: auto;

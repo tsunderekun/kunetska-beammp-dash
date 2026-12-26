@@ -626,7 +626,7 @@
   "Скачать": "Herunterladen",
   "Файлы": "Dateien",
   "Только чтение": "Nur Lesen",
-  "работает {value}": "läuft {value}",
+  "аптайм {value}": "Uptime {value}",
   "{count} модов · {size}": "{count} Mods · {size}",
   "мод": "Mod",
   "Данные актуальны": "Daten sind aktuell",
