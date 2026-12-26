@@ -11,12 +11,19 @@
       padding: 0;
     }
 
+    html {
+      height: 100%;
+      overflow: hidden;
+    }
+
     body {
       background-color: var(--bg);
       color: var(--text);
       font-family: var(--font);
-      min-height: 100vh;
-      min-height: 100dvh;
+      height: 100vh;
+      height: 100dvh;
+      min-height: 0;
+      overflow: hidden;
       line-height: 1.4;
       -webkit-font-smoothing: antialiased;
       display: flex;
@@ -552,6 +559,7 @@
 
     /* MAIN CONTENT */
     .content-area {
+      position: relative;
       flex: 1;
       /* Desktop keeps a right gutter for the floating chat button so it never
          sits on top of buttons, table actions or form fields. */
@@ -2130,8 +2138,16 @@
     body.drawer-open { overflow: hidden; }
 
     @media (max-width: 900px) {
+      html {
+        height: auto;
+        overflow: visible;
+      }
       body {
         display: block;
+        height: auto;
+        min-height: 100vh;
+        min-height: 100dvh;
+        overflow: visible;
         overflow-x: hidden;
         overflow-x: clip;
       }

@@ -78,6 +78,26 @@ class ThemeLayoutFixTests(unittest.TestCase):
         self.assertIn('.ev-pool-card)', layer)
         self.assertIn('border-radius: var(--radius-small);', layer)
 
+    def test_desktop_uses_a_single_scroll_container(self):
+        # The page itself must not scroll on desktop: only .content-area does.
+        # Absolute .sr-only labels inside panes would otherwise escape clipping
+        # and stretch the root document, producing a second scrollbar.
+        self.assertRegex(self.app, r'html\s*\{\s*height:\s*100%;\s*overflow:\s*hidden;\s*\}')
+        body = re.search(r'body\s*\{([^}]*)\}', self.app)
+        self.assertIsNotNone(body)
+        self.assertIn('height: 100dvh;', body.group(1))
+        self.assertIn('overflow: hidden;', body.group(1))
+        content = re.search(r'\.content-area\s*\{([^}]*)\}', self.app)
+        self.assertIsNotNone(content)
+        self.assertIn('position: relative;', content.group(1))
+        self.assertIn('overflow-y: auto;', content.group(1))
+        self.assertIn('height: 100dvh;', content.group(1))
+        # Below 900px the document scrolls again, as one column.
+        mobile = self.app[self.app.index('@media (max-width: 900px)'):]
+        mobile = mobile[:mobile.index('.app-layout {')]
+        self.assertIn('height: auto;', mobile)
+        self.assertIn('overflow: visible;', mobile)
+
     def test_sidebar_hides_native_scrollbar_and_fits_collapsed_rail(self):
         self.assertIn('.sidebar,\n    .sidebar-nav {\n      scrollbar-width: none;', self.index)
         self.assertIn('.sidebar::-webkit-scrollbar,\n    .sidebar-nav::-webkit-scrollbar {', self.index)
