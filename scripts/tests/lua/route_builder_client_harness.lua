@@ -408,6 +408,25 @@ report("ring_rejects_out_and_back_parallel_branches",
   rOutBack == nil and badTrackOk == false and badReason == "ring_overlap",
   string.format("build=%s valid=%s reason=%s", tostring(rOutBack),
     tostring(badTrackOk), tostring(badReason)))
+
+-- BeamNG vec3 is a userdata struct: reading a missing member like .pos
+-- throws instead of returning nil. _ringOverlapIssue must accept raw vec3
+-- points without crashing the ring picker.
+local strictVecMeta = {}
+strictVecMeta.__index = function(_, key)
+  if key == "pos" then error("'struct __luaVec3_t' has no member named 'pos'") end
+  return nil
+end
+local strictPts = {}
+for i = 0, 39 do
+  local a = (i / 40) * math.pi * 2
+  strictPts[#strictPts + 1] = setmetatable(
+    { x = math.cos(a) * 400, y = math.sin(a) * 400, z = 0 }, strictVecMeta)
+end
+local strictOk, strictErr = pcall(M._ringOverlapIssue, strictPts)
+report("ring_overlap_accepts_userdata_like_points",
+  strictOk and strictErr == nil,
+  string.format("ok=%s result=%s", tostring(strictOk), tostring(strictErr)))
 end
 
 do

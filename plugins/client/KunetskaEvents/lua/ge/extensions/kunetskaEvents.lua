@@ -4381,7 +4381,13 @@ M._ringOverlapIssue = function(points)
     local prev = nil
     for i = 1, #points do
         local item = points[i]
-        local p = item and (item.pos or item) or nil
+        local p = item
+        -- BeamNG vec3 is a userdata struct: reading .pos on it throws instead
+        -- of returning nil, so only unwrap {pos=...} route entries in tables.
+        if type(item) == "table" then
+            local ok, inner = pcall(function() return item.pos end)
+            if ok and inner then p = inner end
+        end
         if p and p.x and p.y and p.z then
             if prev then
                 local dx, dy, dz = p.x - prev.x, p.y - prev.y, p.z - prev.z

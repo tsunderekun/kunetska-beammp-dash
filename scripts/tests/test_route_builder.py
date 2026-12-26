@@ -52,6 +52,7 @@ class RouteBuilderClientHarnessTests(unittest.TestCase):
             'ring_rejects_dead_end_out_and_back',
             'ring_accepts_parallel_track_branches',
             'ring_rejects_out_and_back_parallel_branches',
+            'ring_overlap_accepts_userdata_like_points',
             'ring_accepts_long_optimized_edges',
             'ring_accepts_single_sided_map_links',
             'blocked_graph_uses_single_sided_links',
