@@ -6,7 +6,7 @@
 [![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
 [![Licence](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-Un tableau de bord web auto-hébergé et une suite de mods d'événements de course pour un serveur BeamMP privé dans BeamNG.drive : état et alimentation du serveur, logs et chat, cartes et heure du jour, configurations de course et calendrier, bibliothèque de tracés, RBAC et notifications, ainsi que les mods serveur et client `KunetskaEvents` pour les courses, le derby, les sphères et les duels.
+Un tableau de bord web auto-hébergé et une suite de mods d'événements de course pour des serveurs BeamMP dans BeamNG.drive : état et alimentation du serveur, logs et chat, cartes et heure du jour, configurations de course et calendrier, bibliothèque de tracés, RBAC et notifications, ainsi que les mods serveur et client `KunetskaEvents` pour les courses, le derby, les sphères et les duels.
 
 Le tableau de bord est prévu pour un réseau local et protégé par connexion : comptes Linux via PAM et utilisateurs locaux optionnels avec rôles. Ne publiez pas le port `8080` sur Internet sans TLS et proxy inverse.
 

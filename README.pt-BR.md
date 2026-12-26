@@ -6,7 +6,7 @@
 [![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
 [![Licença](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-Um painel web auto-hospedado e uma suíte de mods de eventos de corrida para um servidor BeamMP privado no BeamNG.drive: status e energia do servidor, logs e chat, mapas e hora do dia, configurações de corrida e calendário, biblioteca de pistas, RBAC e notificações, além dos mods de servidor e cliente `KunetskaEvents` para corridas, derby, esferas e duelos.
+Um painel web auto-hospedado e uma suíte de mods de eventos de corrida para servidores BeamMP no BeamNG.drive: status e energia do servidor, logs e chat, mapas e hora do dia, configurações de corrida e calendário, biblioteca de pistas, RBAC e notificações, além dos mods de servidor e cliente `KunetskaEvents` para corridas, derby, esferas e duelos.
 
 O painel é feito para rede local e protegido por login: contas Linux via PAM e usuários locais opcionais do painel com funções. Não publique a porta `8080` na internet sem TLS e proxy reverso.
 

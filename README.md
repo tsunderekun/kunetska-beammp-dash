@@ -11,7 +11,7 @@
 ![LuaJIT](https://img.shields.io/badge/Lua-LuaJIT-2C2D72)
 ![SQLite](https://img.shields.io/badge/Database-SQLite%20WAL-003B57)
 
-A self-hosted web dashboard and race-event mod suite for a private BeamMP server in BeamNG.drive: server status and power, logs and chat, maps and time of day, race configs and calendar, track library, RBAC, notifications, plus the `KunetskaEvents` server and client mods for races, derby, spheres and duels.
+A self-hosted web dashboard and race-event mod suite for BeamMP servers in BeamNG.drive: server status and power, logs and chat, maps and time of day, race configs and calendar, track library, RBAC, notifications, plus the `KunetskaEvents` server and client mods for races, derby, spheres and duels.
 
 The dashboard is built for a local network and protected by login: Linux PAM accounts and optional panel-only users with roles. Do not publish port `8080` to the internet without TLS and a reverse proxy.
 

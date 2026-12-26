@@ -6,7 +6,7 @@
 [![CI](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml/badge.svg)](https://github.com/tsunderekun/kunetska-beammp-dash/actions/workflows/checks.yml)
 [![License](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-Ein selbst gehostetes Web-Dashboard und eine Renn-Event-Mod-Suite für einen privaten BeamMP-Server in BeamNG.drive: Serverstatus und Energie, Logs und Chat, Karten und Tageszeit, Rennkonfigurationen und Kalender, Streckenbibliothek, RBAC und Benachrichtigungen sowie die Server- und Client-Mods `KunetskaEvents` für Rennen, Derby, Sphären und Duelle.
+Ein selbst gehostetes Web-Dashboard und eine Renn-Event-Mod-Suite für BeamMP-Server in BeamNG.drive: Serverstatus und Energie, Logs und Chat, Karten und Tageszeit, Rennkonfigurationen und Kalender, Streckenbibliothek, RBAC und Benachrichtigungen sowie die Server- und Client-Mods `KunetskaEvents` für Rennen, Derby, Sphären und Duelle.
 
 Das Dashboard ist für ein lokales Netz gedacht und durch Login geschützt: Linux-PAM-Konten und optionale lokale Dashboard-Benutzer mit Rollen. Port `8080` sollte nicht ohne TLS und Reverse-Proxy ins Internet veröffentlicht werden.
 
