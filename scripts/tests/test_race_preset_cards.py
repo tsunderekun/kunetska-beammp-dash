@@ -272,6 +272,11 @@ class RacePresetStylesTests(unittest.TestCase):
             self.assertIn(fragment, css)
         self.assertNotIn('.ev-preset-card', css)
         self.assertNotIn('.ev-preset-panel', css)
+        head = re.search(r'\.race-preset-card-head\s*\{([^}]*)\}', css)
+        self.assertIsNotNone(head)
+        # Source/applied tags sit right next to the config name, not at the far edge.
+        self.assertIn('justify-content: flex-start', head.group(1))
+        self.assertNotIn('justify-content: space-between', head.group(1))
 
 
 class PresetI18nTests(unittest.TestCase):
