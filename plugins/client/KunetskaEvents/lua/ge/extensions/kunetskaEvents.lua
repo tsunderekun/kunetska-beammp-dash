@@ -7359,6 +7359,7 @@ local hudAuto = {
     timer = 0,
     done = false,
     failed = false,
+    failedAt = 0,
 }
 
 local function ensureLeaderboardHud()
@@ -7370,7 +7371,8 @@ local function ensureLeaderboardHud()
     local current = api.getCurrentLayout and api.getCurrentLayout() or nil
     local filename = (type(current) == "table") and current.filename or nil
     -- never write outside the per-user layouts folder
-    if type(filename) ~= "string" or not filename:startswith("/settings/ui_apps/layouts/") then
+    if type(filename) ~= "string"
+        or filename:sub(1, #"/settings/ui_apps/layouts/") ~= "/settings/ui_apps/layouts/" then
         return false
     end
 
@@ -7410,6 +7412,13 @@ local function queueLeaderboardHud(isNewRace)
     if isNewRace then
         hudAuto.failed = false
         hudAuto.tries = 0
+    elseif hudAuto.failed then
+        -- The layout API may not be ready at extension load (or the player
+        -- joins a server while already in a map). Retry slowly instead of
+        -- giving up for the rest of the session.
+        if os.clock() - (hudAuto.failedAt or 0) < 30 then return end
+        hudAuto.failed = false
+        hudAuto.tries = 0
     end
     if hudAuto.done or hudAuto.failed then return end
     hudAuto.pending = true
@@ -7430,7 +7439,8 @@ local function updateLeaderboardHud(dt)
         if M._emitRaceTrack then M._emitRaceTrack() end
     elseif hudAuto.tries >= 12 then
         hudAuto.pending = false
-        hudAuto.failed = true -- ~6 s max, then stop scanning layouts this race
+        hudAuto.failed = true -- ~6 s max, then retry at the next event/cooldown
+        hudAuto.failedAt = os.clock()
         print("[KunetskaEvents] HUD auto-add gave up after 12 tries")
     end
 end
@@ -7466,7 +7476,7 @@ function M.ke_ui_command(raw)
     -- compact/reset wait in the queue, the language stays in pendingLang and
     -- the popover state lives in M.ui.settingsOpen. ke_uiHudReady replays all
     -- three exactly once.
-    if action == "open" then queueLeaderboardHud(true) end
+    queueLeaderboardHud(true)
     if not M.ui.hudReady then
         if action == "compact" or action == "reset" then
             M._queueUiCommand(action)
@@ -7526,6 +7536,11 @@ M.ke_uiHudReady = ke_uiHudReady
 -- written into an empty event. A remount calls ke_uiHudReady.
 function ke_uiHudGone()
     M.ui.hudReady = false
+    -- Let the next HUD event re-check the layout: the app may have been
+    -- removed during the session, and ready-check/car pick must still show.
+    hudAuto.done = false
+    hudAuto.failed = false
+    hudAuto.tries = 0
 end
 M.ke_uiHudGone = ke_uiHudGone
 
@@ -9205,10 +9220,10 @@ local function onStandings(rawData)
         end
     end
 
-    -- Safety net for players who joined mid-race and never got ke_prepare.
-    if data.phase == "countdown" or data.phase == "racing" then
-        queueLeaderboardHud()
-    end
+    -- The HUD carries lobby actions (propose/map/duel) and /ke, so it must be
+    -- present between races too. Safety net for late joiners and for sessions
+    -- where the layout API was not ready at extension load.
+    queueLeaderboardHud()
     data.track = M._raceTrackLabel or ""
     if data.phase == "racing" or data.phase == "finished" then
         hideRaceIntro()
@@ -11288,6 +11303,7 @@ function M.onClientStartMission()
         M._recoverReqAt = nil
         M._recoverUntil = nil
         if M._requestFairnessConfig then M._requestFairnessConfig() end
+        queueLeaderboardHud(true)
         local st = M._timeState
         if not st then return end
         st.synced, st.retries, st.retryAt = false, 0, 0
@@ -11687,6 +11703,10 @@ function M.ke_ready_check(raw)
     state.required = tonumber(parts[5]) or 0
     state.show = raceId ~= "-1" and state.deadline > 0
         and state.total > 0 and state.required > 0
+    -- Ready-check runs before ke_prepare, so on the very first race the HUD
+    -- app may not be in the player's layout yet. Queue the auto-add now; a
+    -- late-mounting HUD asks for the stored state via ke_readyCheckHudReady.
+    if state.show then queueLeaderboardHud(true) end
     M._emitReadyCheck(state)
 end
 
@@ -11786,6 +11806,7 @@ function M.ke_track_vote(raw)
     st.seconds = seconds
     st.deadline = os.time() + seconds
     st.nextCheck = 0
+    queueLeaderboardHud(true)
     M._emitTrackVote(st)
 end
 
@@ -12083,6 +12104,9 @@ function M.ke_car_pick(raw)
     end
     st.models = entries
     st.nextCheck = 0
+    -- Car pick happens before ke_prepare; make sure the HUD exists even on
+    -- the first race of the session.
+    queueLeaderboardHud(true)
     M._emitCarPick(st)
 end
 
@@ -12397,6 +12421,7 @@ function M.ke_car_vote(raw)
     st.counts = counts
     st.models = entries
     st.nextCheck = 0
+    queueLeaderboardHud(true)
     M._emitCarVote(st)
 end
 
@@ -12450,6 +12475,9 @@ function M.ke_modules(raw)
             M.modulesTime = value ~= "0"
         end
     end
+    -- The modules handshake arrives when the player joins a server; make
+    -- sure the HUD app is in the layout for the lobby, ready-check and /ke.
+    if M.modulesHud then queueLeaderboardHud(true) end
 end
 
 function M.onExtensionLoaded()
@@ -12527,6 +12555,9 @@ function M.onExtensionLoaded()
     -- A HUD mounted before this extension finished loading may still hold the
     -- no-op stubs; let it re-send the local language now.
     M._emitUiSync()
+    -- Add the HUD app as soon as the mod loads, not only when the first race
+    -- starts: ready-check, car pick/vote and the lobby actions all live in it.
+    queueLeaderboardHud(true)
 end
 
 M.ke_prepare = onPrepare
@@ -12568,6 +12599,10 @@ function M.onExtensionUnloaded()
     end
     M._handlers = nil
     M._loaded = false
+    hudAuto.pending = false
+    hudAuto.done = false
+    hudAuto.failed = false
+    hudAuto.tries = 0
     pcall(function() M._clearMarkers() end)
     pcall(M._audio.stopRaceMusic)
 end

@@ -692,6 +692,45 @@ report("ready_vote_dashed_id", voted == true and sent[1] ~= nil
 local cancelled = M.ke_ready_vote("-1|1")
 report("ready_vote_rejects_cancel", cancelled == false and #sent == 1, "sent=" .. #sent)
 
+-- 17b. Ready-check runs before ke_prepare. On the first race of a session the
+-- HUD app is not in the layout yet; the event must queue the auto-add so the
+-- panel mounts and picks up the stored ready-check state.
+local hudTest = {
+  added = 0,
+  notified = 0,
+  layout = { filename = "/settings/ui_apps/layouts/default.uilayout.json", apps = {} },
+}
+local prevExtensions = extensions
+extensions = {
+  ui_appLayouts = {
+    getCurrentLayout = function() return { filename = hudTest.layout.filename } end,
+    getAvailableLayouts = function() return { hudTest.layout } end,
+    addApp = function(filename, appName, placement)
+      hudTest.added = hudTest.added + 1
+      hudTest.layout.apps[#hudTest.layout.apps + 1] = { appName = appName, placement = placement }
+      return true
+    end,
+  },
+  ui_apps = { notifyLayoutsChanged = function() hudTest.notified = hudTest.notified + 1 end },
+}
+readyChecks = {}
+M.ke_ready_check("1797186278-9|" .. tostring(os.time() + 25) .. "|0|2|2")
+report("ready_check_queues_hud", hudTest.added == 0,
+  "added=" .. hudTest.added)
+M.onUpdate(0.5)
+report("ready_check_autoadds_hud",
+  hudTest.added == 1 and hudTest.notified == 1
+    and hudTest.layout.apps[1] ~= nil
+    and hudTest.layout.apps[1].appName == "kunetskaLeaderboard",
+  "added=" .. hudTest.added .. " notified=" .. hudTest.notified)
+readyChecks = {}
+M.ke_readyCheckHudReady()
+local lateReady = readyChecks[#readyChecks]
+report("ready_check_late_hud_replayed",
+  lateReady ~= nil and lateReady.show == true and lateReady.race_id == "1797186278-9",
+  lateReady and tostring(lateReady.race_id))
+extensions = prevExtensions
+
 -- 18. Native BeamNG markers: the HUD toggle round-trips, and a game without
 -- scenario/race_marker falls back to the debug beams instead of erroring.
 reset()

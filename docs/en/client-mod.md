@@ -21,7 +21,7 @@ The HUD is split inside the app folder: `app.vue` keeps the template and imports
 
 The header title with the race format, the ready-check window and the reset counter live in it too. These are separate `Kunetska*` events inside one app; there is no separate app per badge.
 
-The HUD is added through the game HUD app menu in the Gameplay category. At the race start the mod adds it to the player's current layout if the app is not there yet.
+The HUD is added through the game HUD app menu in the Gameplay category. The mod also adds it to the player's current layout automatically if the app is missing: on extension load, on the server modules handshake, on mission start and on `ke_ready_check`, car pick/vote, track rating and `/ke` events. If the layout API is not ready yet, attempts are retried (up to 12 times at 0.5 s, then at most once every 30 s on new events/standings); if the app is removed from the layout, the next HUD event adds it again. A late-mounting HUD receives the stored state via `ke_uiHudReady`/`ke_readyCheckHudReady`.
 
 `/ke` opens the HUD settings grouped into sections: "Show" (leaderboard, boost, music, intro/results, BeamNG markers), "Layout" (compact mode, 100/120% scale, 85–100% opacity, abilities panel position) and "Language" (AUTO/EN/RU). Settings persist locally under the same keys; saved 80% and opacity below 85% are raised to 100% and 85% on load. Resetting from `/ke` takes two steps: the first click shows "Confirm reset?" and "Cancel", and closing the panel or cancelling clears the confirmation; `/ke reset` still resets immediately. `/ke compact`, `/ke reset` and `/ke en|ru` are shortcuts. The HUD language is English by default; server `ke_language=ru` switches it to Russian, and a local HUD choice overrides only the HUD.
 
@@ -67,7 +67,7 @@ Ready-check is a separate phase before `ke_prepare`. It is off by default and en
 
 The server sends `ke_ready_check` with the payload `race_id|deadline_epoch|ready_count|total|required`. The HUD shows a large `N/N` counter, a "Need X more" or "Ready to start" line, a remaining-time bar, a secondary timer and "Готов" / "Не готов" (ready / not ready) buttons (the latter stays neutral until selected). The vote goes out as the `ke_ready` event (`race_id|1` or `race_id|0`), and it can be changed until the deadline. The server counts the result: everyone ready means an immediate start, on timeout those not ready are dropped, and with fewer than two ready the race is cancelled.
 
-The HUD only mirrors state. If the client did not understand the event or the HUD is not installed, it simply does not vote and drops on timeout. The overlay closes on `ke_stop` and `ke_prepare`.
+Ready-check runs before `ke_prepare` and queues the HUD auto-add, so the window is visible in the first race of a session too: after mounting, the app requests the stored state via `ke_readyCheckHudReady`. The HUD only mirrors state. If the client did not understand the event or the HUD is not installed, it simply does not vote and drops on timeout. The overlay closes on `ke_stop` and `ke_prepare`.
 
 ## Car choice
 
