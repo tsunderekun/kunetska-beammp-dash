@@ -119,7 +119,7 @@ export function createMissions(core) {
       x: Number(o.x) || 0, y: Number(o.y) || 0, z: Number(o.z) || 0,
     }))
     offersOpen.value = offersList.value.length > 0
-    missionActive.value = false
+    if (offersOpen.value) missionActive.value = false
   }
 
   function acceptOffer(index) {
@@ -130,6 +130,7 @@ export function createMissions(core) {
   function declineOffers() {
     offersOpen.value = false
     offersList.value = []
+    cancelMission()
   }
 
   function applyMissionProfile(payload) {

@@ -71,6 +71,15 @@ def _init_db(db_path):
               PRIMARY KEY (race_id, pid)
             );
             CREATE INDEX IF NOT EXISTS race_participants_race_idx ON race_participants(race_id);
+            CREATE TABLE IF NOT EXISTS mission_results (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+              format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+              distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+              season_id INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS mission_results_pid_idx ON mission_results(pid);
+            CREATE INDEX IF NOT EXISTS mission_results_season_idx ON mission_results(season_id);
+            CREATE INDEX IF NOT EXISTS mission_results_ts_idx ON mission_results(ts);
             CREATE TABLE IF NOT EXISTS players (
               pid INTEGER PRIMARY KEY, name TEXT, first_seen INTEGER, last_seen INTEGER,
               races INTEGER DEFAULT 0, wins INTEGER DEFAULT 0, podiums INTEGER DEFAULT 0,

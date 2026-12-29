@@ -330,5 +330,127 @@ report("large_damage_abandons_taxi",
   found_abandoned and endEv ~= nil and tostring(endEv.data):find("^end|0|") ~= nil,
   tostring(endEv and endEv.data))
 
+-- =====================================================================
+-- 11. CLASS FILTER: taxi needs passenger, delivery needs pickup_van.
+-- =====================================================================
+ke_onMissionStart(0, "taxi|150|covet")
+local taxiCovetEv = last_mission_event()
+report("taxi_passenger_class_starts",
+  taxiCovetEv ~= nil and tostring(taxiCovetEv.data):find("^request_point|pickup|") ~= nil,
+  tostring(taxiCovetEv and taxiCovetEv.data))
+
+-- Cancelling before accepting an offer must not touch mission_stats.
+ke_onMissionProfileRequest(0, "")
+local profBeforeCancel = split_payload(last_mission_event())
+local beforeCancelEvents = #mission_events()
+ke_onMissionAbandon(0, "")
+local cancelMsgs = mission_events()
+local sawCancelAbandoned, sawCancelEnd = false, false
+for i = beforeCancelEvents + 1, #cancelMsgs do
+  if cancelMsgs[i] == "abandoned|abandoned" then sawCancelAbandoned = true end
+  if cancelMsgs[i]:find("^end|") then sawCancelEnd = true end
+end
+ke_onMissionProfileRequest(0, "")
+local profAfterCancel = split_payload(last_mission_event())
+report("cancel_before_accept_no_failure_stats",
+  sawCancelAbandoned and not sawCancelEnd
+    and profBeforeCancel[2] ~= nil and profBeforeCancel[2] == profAfterCancel[2]
+    and profBeforeCancel[6] ~= nil and profBeforeCancel[6] == profAfterCancel[6],
+  "total " .. tostring(profBeforeCancel[2]) .. "->" .. tostring(profAfterCancel[2])
+    .. " failures " .. tostring(profBeforeCancel[6]) .. "->" .. tostring(profAfterCancel[6]))
+
+local sentBeforeTaxi = #sent
+local eventsBeforeTaxi = #mission_events()
+ke_onMissionStart(0, "taxi|150|pickup")
+local taxiRejectChat = false
+for i = sentBeforeTaxi + 1, #sent do
+  if tostring(sent[i]):find("passenger car is required for taxi", 1, true) then
+    taxiRejectChat = true
+  end
+end
+report("taxi_wrong_class_rejected",
+  #mission_events() == eventsBeforeTaxi and taxiRejectChat,
+  "events=" .. #mission_events() .. "/" .. eventsBeforeTaxi .. " chat=" .. tostring(taxiRejectChat))
+
+-- Free pid 1's earlier delivery mission, then check delivery class rules.
+ke_onMissionAbandon(1, "")
+local eventsBeforeDelivery = #mission_events()
+ke_onMissionStart(1, "delivery|400|pickup")
+local deliveryPickupEv = last_mission_event()
+report("delivery_pickup_class_starts",
+  #mission_events() > eventsBeforeDelivery
+    and deliveryPickupEv ~= nil
+    and tostring(deliveryPickupEv.data):find("^request_point|pickup|") ~= nil,
+  tostring(deliveryPickupEv and deliveryPickupEv.data))
+ke_onMissionAbandon(1, "")
+local sentBeforeDelivery = #sent
+local eventsBeforeBadDelivery = #mission_events()
+ke_onMissionStart(1, "delivery|400|covet")
+local deliveryRejectChat = false
+for i = sentBeforeDelivery + 1, #sent do
+  if tostring(sent[i]):find("pickup or van is required for delivery", 1, true) then
+    deliveryRejectChat = true
+  end
+end
+report("delivery_wrong_class_rejected",
+  #mission_events() == eventsBeforeBadDelivery and deliveryRejectChat,
+  "events=" .. #mission_events() .. "/" .. eventsBeforeBadDelivery
+    .. " chat=" .. tostring(deliveryRejectChat))
+
+-- =====================================================================
+-- 12. TIMEOUTS: unaccepted offers expire after 90 s without stats, while
+-- an active mission ends after 20 minutes with a zero-score timeout.
+-- =====================================================================
+ke_onMissionProfileRequest(0, "")
+local profBeforeOfferTimeout = split_payload(last_mission_event())
+local eventsBeforeOfferTimeoutSetup = #mission_events()
+ke_onMissionStart(0, "taxi|150|covet")
+local offerTimeoutStartOk = #mission_events() > eventsBeforeOfferTimeoutSetup
+  and tostring(last_mission_event() and last_mission_event().data or ""):find("^request_point|pickup|") ~= nil
+local beforeOfferTimeout = #mission_events()
+advance(91)
+ke_onTick()
+local offerTimeoutMsgs = mission_events()
+local sawOfferTimeout, sawOfferEnd = false, false
+for i = beforeOfferTimeout + 1, #offerTimeoutMsgs do
+  if offerTimeoutMsgs[i] == "abandoned|timeout" then sawOfferTimeout = true end
+  if offerTimeoutMsgs[i]:find("^end|") then sawOfferEnd = true end
+end
+ke_onMissionProfileRequest(0, "")
+local profAfterOfferTimeout = split_payload(last_mission_event())
+report("offer_timeout_abandons_without_stats",
+  offerTimeoutStartOk and sawOfferTimeout and not sawOfferEnd
+    and profBeforeOfferTimeout[2] ~= nil
+    and profBeforeOfferTimeout[2] == profAfterOfferTimeout[2]
+    and profBeforeOfferTimeout[6] ~= nil
+    and profBeforeOfferTimeout[6] == profAfterOfferTimeout[6],
+  "timeout=" .. tostring(sawOfferTimeout) .. " end=" .. tostring(sawOfferEnd)
+    .. " total " .. tostring(profBeforeOfferTimeout[2]) .. "->" .. tostring(profAfterOfferTimeout[2]))
+
+local activeStartCheck = #mission_events()
+ke_onMissionStart(0, "taxi|150|covet")
+ke_onMissionPoint(0, "250.00|200.00|5.00")
+ke_onMissionPoint(0, "600.00|200.00|5.00")
+ke_onMissionPoint(0, "1400.00|200.00|5.00")
+ke_onMissionAccept(0, "1")
+local activeStarted = #mission_events() > activeStartCheck
+  and tostring(last_mission_event() and last_mission_event().data or ""):find("^start|") ~= nil
+ke_onMissionProfileRequest(0, "")
+local profBeforeActiveTimeout = split_payload(last_mission_event())
+advance(1201)
+ke_onTick()
+local activeEndEv = last_mission_event()
+local activeEndParts = split_payload(activeEndEv)
+ke_onMissionProfileRequest(0, "")
+local profAfterActiveTimeout = split_payload(last_mission_event())
+report("active_mission_timeout_finishes_zero_score",
+  activeStarted and activeEndEv ~= nil and activeEndEv.pid == 0
+    and activeEndParts[1] == "end" and activeEndParts[2] == "0"
+    and activeEndParts[3] == "0" and activeEndParts[6] == "timeout"
+    and tonumber(profAfterActiveTimeout[2]) == tonumber(profBeforeActiveTimeout[2]) + 1
+    and tonumber(profAfterActiveTimeout[6]) == tonumber(profBeforeActiveTimeout[6]) + 1,
+  tostring(activeEndEv and activeEndEv.data) .. " total "
+    .. tostring(profBeforeActiveTimeout[2]) .. "->" .. tostring(profAfterActiveTimeout[2]))
+
 results_text = table.concat(lines, "\n")
 results_fail = failures

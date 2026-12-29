@@ -22,9 +22,13 @@ A config stores rules and pool characteristics: format, spheres/abilities, repai
 
 ## Solo missions: Taxi and Delivery
 
-A player starts a mission from the HUD (Taxi/Delivery buttons in the lobby) or chat. A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time.
+A player starts a mission from the HUD (Taxi/Delivery buttons on the Work screen). A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time. Taxi is available only in passenger cars (`passenger`); delivery is available only in pickups and vans (`pickup_van`).
 
-The cycle: drive to the pickup point (marker and distance in the HUD), stop (speed below 1 m/s within 10 m), open the door, wait for boarding ~1.5 s, close the door. Then drive to the dropoff point (500-3000 m from the pickup) and repeat the stop-and-door sequence.
+At start the client picks three pickup points on the road network — near (200–500 m), mid (500–1200 m) and far (1200–3000 m) — and the server sends three offers with different passengers or cargo. The driver chooses a suitable card; before choosing, the order can be cancelled. If no offer is chosen before the offers timeout, the server drops the order.
+
+The cycle: drive to the pickup point (GPS route and target marker), stop (speed below 1 m/s within 10 m). The mod opens and closes the doors and trunk itself on an automatic cycle (~1.5 s after stopping); the driver only has to stop and wait for boarding or unloading. Then drive to the dropoff point (500–3000 m from the pickup) and stop again.
+
+During a mission the GPS leads to the current target, a marker stands above the point (yellow for taxi, blue for delivery), and the HUD card panel shows distance to target, estimated fare, a star rating and a Cancel order button.
 
 Tariffs follow taxi-app classes, based on the car's power:
 
@@ -36,9 +40,9 @@ Tariffs follow taxi-app classes, based on the car's power:
 | Business | above 300 hp | 200 | 100 |
 | Cargo (delivery) | — | 80 | 40 |
 
-A 5-star rating: start at 5, minus one star per collision, half a star for harsh driving. Above 30% damage the passenger leaves — the mission fails with zero pay. Delivery scoring multiplies the fare by cargo condition (100 minus damage); above 80% damage the cargo is destroyed.
+A 5-star rating: start at 5, minus one star per collision (damage tick >3%), half a star for harsh driving (acceleration >18 m/s², reported at most once every 2 s). Above 50% damage the passenger leaves — the mission fails with zero pay. Delivery scoring multiplies the fare by cargo condition (100 minus damage); above 80% damage the cargo is destroyed.
 
-Each mission writes `mission_complete` to `events.ndjson` and feeds the leaderboard (season and overall profile). The driver profile window in the HUD shows average rating, mission count, earnings, best streak and failures. The protocol is in [contracts/missions.md](../contracts/missions.md) (Russian).
+Each mission writes `mission_complete` to `events.ndjson` and feeds the leaderboard (active season and overall standings). The driver profile window in the HUD shows average rating, mission count, earnings, best streak and failures. The protocol is in [contracts/missions.md](../contracts/missions.md) (Russian).
 
 Use the Calendar tab to schedule races, free roam or custom events. Set a description, start time, announcement lead time and optional end time. A race stores a snapshot of a built-in or custom config. Editing or deleting the config later leaves that snapshot intact.
 

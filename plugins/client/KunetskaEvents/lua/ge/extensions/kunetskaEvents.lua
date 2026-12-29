@@ -9768,13 +9768,36 @@ M._resetMission()
 -- one point in the requested ring. When the map has no drivable road in a ring
 -- (or the graph is unavailable), fall back to a random point in that ring so
 -- the mission never stalls.
+M._missionPoiName = function(px, py, pz)
+    local name = ""
+    pcall(function()
+        if not (gameplay_rawPois and gameplay_rawPois.getRawPoiListByLevel
+                and getCurrentLevelIdentifier) then return end
+        local list = gameplay_rawPois.getRawPoiListByLevel(getCurrentLevelIdentifier()) or {}
+        local bestD = 150 * 150
+        for _, poi in ipairs(list) do
+            local bm = poi and poi.markerInfo and poi.markerInfo.bigmapMarker
+            if bm and bm.pos and bm.name and tostring(bm.name) ~= "" then
+                local dx, dy = bm.pos.x - px, bm.pos.y - py
+                local d = dx * dx + dy * dy
+                if d < bestD then
+                    bestD = d
+                    name = tostring(bm.name)
+                end
+            end
+        end
+    end)
+    return (name:gsub("[|\r\n]", " ")):sub(1, 60)
+end
+
 M._missionPickRoadPoint = function(pointType, minDist, maxDist, ox, oy, oz)
     local kind = tostring(pointType or "pickup"):lower()
     local x0, y0, z0 = tonumber(ox) or 0, tonumber(oy) or 0, tonumber(oz) or 0
     local origin = vec3(x0, y0, z0)
     local function send(px, py, pz)
+        local label = M._missionPoiName and M._missionPoiName(px, py, pz) or ""
         pcall(TriggerServerEvent, "ke_mission_point",
-            string.format("%.2f|%.2f|%.2f", px, py, pz))
+            string.format("%.2f|%.2f|%.2f|%s", px, py, pz, label))
     end
     local function pick(mn, mx)
         local sentOk = false
@@ -9889,6 +9912,7 @@ function M.onMission(raw)
         m.destination = p[5] or m.destination
         m.target = m.dropoff
         m.stage = "to_dropoff"
+        m.prompt = nil
         m.arriveSent = false
         m.doorStartedAt = nil
         m.doorOpenSent = false
@@ -9974,6 +9998,13 @@ M._missionTick = function(dt)
         local ddx, ddy = pos.x - m.target.x, pos.y - m.target.y
         m.distance_to_target = math.sqrt(ddx * ddx + ddy * ddy)
     end
+    -- Push the updated distance to the HUD twice a second; the HUD only
+    -- receives KunetskaMission on state changes, so without this the
+    -- distance readout stays at its initial 0.
+    if now - (m.lastHudEmitAt or 0) >= 0.5 then
+        m.lastHudEmitAt = now
+        if M._emitMissionHud then M._emitMissionHud() end
+    end
 
     -- 1. Arrival check every 0.5 s.
     if (m.stage == "to_pickup" or m.stage == "to_dropoff") and m.target and not m.arriveSent
@@ -10039,21 +10070,28 @@ M._missionTick = function(dt)
         m.damage = dmg
     end
 
-    -- 4. Door events while loading/unloading.
-    -- shortcut: door events on a timer, replace with real door state after in-game verification
+    -- 4. Door cycle while loading/unloading: physically open the latches
+    -- (BeamNG's latchesOpen/latchesClose actions) and tell the server.
     if m.stage == "loading" or m.stage == "unloading" then
         if not m.doorStartedAt then
             m.doorStartedAt = now
             m.doorOpenSent = false
             m.doorCloseSent = false
-        end
-        local elapsed = now - m.doorStartedAt
-        if not m.doorOpenSent and elapsed >= 1.0 then
-            m.doorOpenSent = true
+            pcall(function()
+                if core_vehicleBridge and core_vehicleBridge.executeAction then
+                    core_vehicleBridge.executeAction(veh, "latchesOpen")
+                end
+            end)
             pcall(TriggerServerEvent, "ke_mission_door", "open")
         end
-        if m.doorCloseSent ~= true and elapsed >= 2.5 then
+        local elapsed = now - m.doorStartedAt
+        if not m.doorCloseSent and elapsed >= 1.8 then
             m.doorCloseSent = true
+            pcall(function()
+                if core_vehicleBridge and core_vehicleBridge.executeAction then
+                    core_vehicleBridge.executeAction(veh, "latchesClose")
+                end
+            end)
             pcall(TriggerServerEvent, "ke_mission_door", "close")
         end
     end
@@ -10069,8 +10107,19 @@ function ke_mission_start(format)
             hp = tonumber(veh.luaElectrics.values.engineHz) or hp
         end
     end)
+    local model = ""
+    pcall(function()
+        if veh.getJBeamFilename then
+            model = tostring(veh:getJBeamFilename() or "")
+        elseif veh.getModelName then
+            model = tostring(veh:getModelName() or "")
+        end
+    end)
+    model = model:gsub("^%s+", ""):gsub("%s+$", "")
+    if #model > 64 or model:find("[%c|]") then model = "" end
     if TriggerServerEvent then
-        pcall(TriggerServerEvent, "ke_mission_start", tostring(format or "") .. "|" .. tostring(hp))
+        pcall(TriggerServerEvent, "ke_mission_start",
+            tostring(format or "") .. "|" .. tostring(hp) .. "|" .. model)
         return true
     end
     return false

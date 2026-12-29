@@ -39,6 +39,13 @@ REQUIRED_PASSES = (
     'completed_taxi_pays_full_comfort_score',
     'new_mission_after_completion',
     'large_damage_abandons_taxi',
+    'taxi_passenger_class_starts',
+    'cancel_before_accept_no_failure_stats',
+    'taxi_wrong_class_rejected',
+    'delivery_pickup_class_starts',
+    'delivery_wrong_class_rejected',
+    'offer_timeout_abandons_without_stats',
+    'active_mission_timeout_finishes_zero_score',
 )
 
 
@@ -65,6 +72,8 @@ class MissionServerLuaTests(unittest.TestCase):
         server.mkdir(parents=True)
         runtime_dir = server / 'runtime'
         runtime_dir.mkdir()
+        (runtime_dir / 'vehicle_classes.txt').write_text(
+            'covet|passenger\npickup|pickup_van\n', encoding='utf-8')
         shutil.copy2(SERVER_PLUGIN, server / 'main.lua')
         (server / 'admins.txt').write_text('', encoding='utf-8')
         (server / 'active_pool.txt').write_text(

@@ -165,6 +165,8 @@ KE.const.MISSION_DESTINATIONS = { "ТЦ Меркурий", "Аэропорт", "
 KE.const.MISSION_CARGO = { "Мебель", "Продукты", "Электроника", "Стройматериалы", "Запчасти", "Одежда" }
 KE.const.MISSION_ARRIVE_RADIUS = 10
 KE.const.MISSION_DOOR_SECONDS = 1.5
+KE.const.MISSION_OFFER_TIMEOUT = 90
+KE.const.MISSION_ACTIVE_TIMEOUT = 1200
 
 local function clampFinishTimeout(value)
     return math.max(KE.const.FINISH_TIMEOUT_MIN, math.min(KE.const.FINISH_TIMEOUT_MAX, tonumber(value) or KE.const.FINISH_TIMEOUT_DEFAULT))
@@ -282,6 +284,7 @@ local state = {
     track_vote = nil,           -- active post-race track rating prompt snapshot
     track_assemblies = {},      -- [race_id] = incoming ke_track_submit chunks
     track_submit_done = {},     -- [race_id] = one submission attempt accepted
+    missions_enabled = true,
     missions = {},      -- [pid] = active solo mission
     mission_stats = {}, -- [pid] = { total=0, score=0, stars_sum=0, best_streak=0, streak=0, failures=0 }
 }
@@ -1343,6 +1346,7 @@ local function loadSettings()
             elseif k == "language" then
                 -- Missing key keeps the English default; anything but "ru" is en.
                 state.language = (v == "ru") and "ru" or "en"
+            elseif k == "missions_enabled" then state.missions_enabled = (v ~= "0")
             elseif k == "finish_radius" then state.finish_radius = tonumber(v) or state.finish_radius
             elseif k == "powerup_mode" then
                 if not powerupModeLocked() then
@@ -11844,6 +11848,7 @@ function ke_onTick(playerID)
     -- legacy rename protocol for older dashboards/harness fixtures.
     KE.io.cmdTick(processCommandLine)
 
+    if KE.mission and KE.mission.tick then KE.mission.tick() end
 
     KE.duel.duelTickInvites()
 
@@ -12182,6 +12187,48 @@ function KE.mission.send(pid, payload)
     MP.TriggerClientEvent(pid, "ke_mission", payload)
 end
 
+function KE.mission.vehicleClassOf(model)
+    local wanted = tostring(model or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+    if wanted == "" then return nil end
+    local f = io.open(KE_VEHICLE_CLASSES_FILE, "r")
+    if not f then return nil end
+    local found = nil
+    for line in f:lines() do
+        line = line:gsub("\r", "")
+        local key, cls = line:match("^([^|]+)|([^|]+)")
+        if key and cls then
+            key = key:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+            cls = cls:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+            if key == wanted then
+                found = cls
+                break
+            end
+        end
+    end
+    f:close()
+    if found and found ~= "" then return found end
+    return nil
+end
+
+function KE.mission.checkVehicleClass(playerID, format, model)
+    local required = nil
+    if format == "taxi" then
+        required = "passenger"
+    elseif format == "delivery" then
+        required = "pickup_van"
+    end
+    if not required then return true end
+    local cls = KE.mission.vehicleClassOf(model)
+    -- Unknown model or missing classes file: fail open so mods still work.
+    if not cls or cls == required then return true end
+    if format == "taxi" then
+        MP.SendChatMessage(playerID, T("Для такси нужен легковой автомобиль.", "A passenger car is required for taxi."))
+    else
+        MP.SendChatMessage(playerID, T("Для доставки нужен пикап или фургон.", "A pickup or van is required for delivery."))
+    end
+    return false
+end
+
 function KE.mission.finish(pid, reason, zero)
     local m = state.missions[pid]
     if not m then return end
@@ -12227,8 +12274,38 @@ function KE.mission.finish(pid, reason, zero)
     state.missions[pid] = nil
 end
 
+function KE.mission.tick()
+    local now = os.time()
+    local offerTimeouts, activeTimeouts = {}, {}
+    for pid, m in pairs(state.missions or {}) do
+        if type(m) == "table" then
+            local startedAt = tonumber(m.started_at) or now
+            local elapsed = now - startedAt
+            if m.stage == "awaiting_offers" then
+                if elapsed > (KE.const.MISSION_OFFER_TIMEOUT or 90) then
+                    offerTimeouts[#offerTimeouts + 1] = pid
+                end
+            elseif elapsed > (KE.const.MISSION_ACTIVE_TIMEOUT or 1200) then
+                activeTimeouts[#activeTimeouts + 1] = pid
+            end
+        end
+    end
+    -- Before the offer is accepted nothing was earned or failed: drop quietly.
+    for _, pid in ipairs(offerTimeouts) do
+        if state.missions[pid] then
+            state.missions[pid] = nil
+            KE.mission.send(pid, "abandoned|timeout")
+        end
+    end
+    for _, pid in ipairs(activeTimeouts) do
+        if state.missions[pid] then
+            KE.mission.finish(pid, "timeout", true)
+        end
+    end
+end
+
 function ke_onMissionStart(playerID, data)
-    if not moduleFlags.missions then return end
+    if not moduleFlags.missions or state.missions_enabled == false then return end
     local players = MP.GetPlayers() or {}
     if not players[playerID] then return end
     local parts = KE.mission.split(data)
@@ -12240,6 +12317,7 @@ function ke_onMissionStart(playerID, data)
         MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
         return
     end
+    if not KE.mission.checkVehicleClass(playerID, format, parts[3]) then return end
     local tariff
     if format == "delivery" then
         tariff = "cargo"
@@ -12253,7 +12331,7 @@ function ke_onMissionStart(playerID, data)
         tariff = "business"
     end
     local origin = KE.mission.playerPos(playerID)
-    local destination = KE.mission.pick(KE.const.MISSION_DESTINATIONS)
+    local destination = ""
     state.missions[playerID] = {
         format = format,
         tariff = tariff,
@@ -12299,6 +12377,9 @@ function ke_onMissionPoint(playerID, data)
         end
     else
         m.dropoff = point
+        local label = tostring(parts[4] or ""):gsub("[|\r\n]", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        m.destination = (label ~= "" and label:sub(1, 60))
+            or T("Точка на карте", "Map point")
         m.distance = KE.mission.distance(m.pickup or { x = 0, y = 0, z = 0 }, point)
         m.stage = "to_dropoff"
         KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s",
@@ -12410,6 +12491,11 @@ end
 function ke_onMissionAbandon(playerID, data)
     local m = state.missions[playerID]
     if not m then return end
+    if m.stage == "awaiting_offers" then
+        state.missions[playerID] = nil
+        KE.mission.send(playerID, "abandoned|abandoned")
+        return
+    end
     KE.mission.send(playerID, "abandoned|abandoned")
     KE.mission.finish(playerID, "abandoned", true)
 end

@@ -2,13 +2,13 @@
   <div v-if="modulesHud" class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`, `kl-format-${raceFormat || 'none'}`, `kl-zoom-${hudPrefs.scale}`, { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen }]" :style="hudStyleVars">
     <header class="kl-header">
       <div class="kl-head-main">
-        <div class="kl-head-left">
+        <div v-if="hudScreen === 'races'" class="kl-head-left">
           <span class="kl-mode">{{ headerTitle }}</span>
           <span class="kl-phase">{{ phaseLabel }}</span>
         </div>
         <div class="kl-head-right">
-          <ElapsedClock :source="elapsedSource" />
-          <button v-if="resultReopenVisible" type="button" class="kl-reopen" :title="t('Показать итоги заезда', 'Show race results')" @click="reopenResult">{{ t('Итоги', 'Results') }}</button>
+          <ElapsedClock v-if="hudScreen === 'races'" :source="elapsedSource" />
+          <template v-if="hudScreen === 'races'"><button v-if="resultReopenVisible" type="button" class="kl-reopen" :title="t('Показать итоги заезда', 'Show race results')" @click="reopenResult">{{ t('Итоги', 'Results') }}</button></template>
           <button type="button" class="kl-gear" :class="{ 'kl-gear-on': settingsOpen }" :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'" :aria-label="t('Настройки HUD', 'HUD settings')" :aria-expanded="settingsOpen" @click="toggleSettings"
           ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zm7.6 4.7v-2.2l-2-.5a5.8 5.8 0 0 0-.7-1.6l1.1-1.8-1.6-1.6-1.8 1.1a5.8 5.8 0 0 0-1.6-.7l-.5-2H9.3l-.5 2a5.8 5.8 0 0 0-1.6.7L5.4 7 3.8 8.6 4.9 10.4a5.8 5.8 0 0 0-.7 1.6l-2 .5v2.2l2 .5c.2.6.4 1.1.7 1.6l-1.1 1.8 1.6 1.6 1.8-1.1c.5.3 1 .5 1.6.7l.5 2h2.2l.5-2c.6-.2 1.1-.4 1.6-.7l1.8 1.1 1.6-1.6-1.1-1.8c.3-.5.5-1 .7-1.6l2-.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
           <div class="kl-screen-switch" role="tablist">
@@ -18,7 +18,7 @@
           </div>
         </div>
       </div>
-      <div v-if="phase === 'racing' || (!isCompact && (trackName || fairnessLimit > 0 || fairnessViolationText))" class="kl-head-extra">
+      <div v-if="hudScreen === 'races' && (phase === 'racing' || (!isCompact && (trackName || fairnessLimit > 0 || fairnessViolationText)))" class="kl-head-extra">
         <div class="kl-chips">
           <span v-if="trackName" v-show="!isCompact && phase !== 'racing' && phase !== 'countdown'" class="kl-track" :title="t(`Трасса: ${trackName}`, `Track: ${trackName}`)">{{ trackName }}</span>
           <span v-if="fairnessLimit > 0" class="kl-resets" :class="{ 'kl-resets-hot': fairnessResets >= fairnessLimit }" :title="t(`Fairness: ресетов ${fairnessResets} из ${fairnessLimit}`, `Fairness: resets ${fairnessResets} of ${fairnessLimit}`)">{{ t('ресеты', 'resets') }} {{ fairnessResets }}/{{ fairnessLimit }}</span>

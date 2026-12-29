@@ -107,9 +107,15 @@ def _update_suspicion(conn, race_id):
 def _rebuild_season_points(conn, season_id):
     conn.execute('DELETE FROM season_points WHERE season_id=?', (season_id,))
     conn.execute('''INSERT INTO season_points(season_id,pid,points)
-        SELECT ?,rr.pid,COALESCE(SUM(rr.score),0)
-        FROM race_results rr JOIN races r ON r.id=rr.race_id
-        WHERE r.season_id=? AND rr.pid IS NOT NULL GROUP BY rr.pid''', (season_id, season_id))
+        SELECT ?,pid,COALESCE(SUM(score),0) FROM (
+            SELECT rr.pid AS pid,rr.score AS score
+              FROM race_results rr JOIN races r ON r.id=rr.race_id
+             WHERE r.season_id=? AND rr.pid IS NOT NULL
+            UNION ALL
+            SELECT mr.pid AS pid,mr.score AS score
+              FROM mission_results mr
+             WHERE mr.season_id=? AND mr.pid IS NOT NULL
+        ) GROUP BY pid''', (season_id, season_id, season_id))
 
 
 def _touch_player(conn, pid, name, ts):
@@ -215,6 +221,24 @@ def _process_event(conn, event):
         pid = core._pid(data.get('pid'))
         if pid is not None:
             _touch_player(conn, pid, data.get('name'), ts)
+    elif kind == 'mission_complete':
+        pid = core._pid(data.get('pid'))
+        if pid is None:
+            return
+        active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
+        season_id = active['id'] if active else None
+        conn.execute('''INSERT INTO mission_results(pid,name,format,tariff,score,stars,
+                distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+            (pid, core._name(data.get('name'), str(pid)),
+             core._name(data.get('format')), core._name(data.get('tariff')),
+             core._number(data.get('score'), 0, True) or 0,
+             core._number(data.get('stars'), 0, True) or 0,
+             core._number(data.get('distance'), 0) or 0,
+             core._number(data.get('time'), 0) or 0,
+             core._name(data.get('reason')), ts, season_id))
+        _touch_player(conn, pid, data.get('name'), ts)
+        if season_id is not None:
+            _rebuild_season_points(conn, season_id)
     elif kind in ('player_join', 'player_leave'):
         pid = core._pid(data.get('pid'))
         if pid is not None:
@@ -287,7 +311,15 @@ def register_history_routes(app, runtime):
                 active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
                 season_id = active['id'] if active else None
             if season_id is None:
-                rows = conn.execute('SELECT pid,name,score AS points FROM players JOIN (SELECT pid,SUM(score) score FROM race_results GROUP BY pid) USING(pid) ORDER BY points DESC LIMIT 500')
+                rows = conn.execute('''SELECT p.pid,p.name,SUM(s.score) AS points
+                    FROM players p JOIN (
+                        SELECT pid,SUM(score) AS score FROM race_results
+                         WHERE pid IS NOT NULL GROUP BY pid
+                        UNION ALL
+                        SELECT pid,SUM(score) AS score FROM mission_results
+                         WHERE pid IS NOT NULL GROUP BY pid
+                    ) s ON s.pid=p.pid
+                    GROUP BY p.pid,p.name ORDER BY points DESC LIMIT 500''')
             else:
                 rows = conn.execute('''SELECT sp.pid,p.name,sp.points FROM season_points sp
                     LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=? ORDER BY sp.points DESC,p.name LIMIT 500''', (season_id,))
