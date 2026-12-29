@@ -83,6 +83,10 @@ class GhostServerTests(unittest.TestCase):
         self.assertIn('PASS checkpoint_edit_broadcasts_ke_ghost_and_ignores_hit', self.text)
         self.assertIn('PASS checkpoint_reset_broadcasts_ke_ghost', self.text)
 
+    def test_two_recoveries_and_reconnect_reset_ghost(self):
+        self.assertIn('PASS two_recoveries_ghost_independently', self.text)
+        self.assertIn('PASS ghost_reset_on_reconnect_and_stop', self.text)
+
     def test_derby_ghost_ignores_attacker_and_target(self):
         self.assertIn('PASS derby_ghost_ignores_attacker_and_target', self.text)
 

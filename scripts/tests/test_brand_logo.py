@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from scripts.dashboard_assets import (
     app_script_files,
     bootstrap_script,

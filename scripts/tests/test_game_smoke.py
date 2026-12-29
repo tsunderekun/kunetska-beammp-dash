@@ -86,15 +86,22 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("Private = true", text)
 
     def test_build_client_zip_layout(self):
+        import zipfile
+        modules_path = Path(game_smoke.ROOT) / "plugins/server/KunetskaEvents/modules.json"
+        bundle_version = json.loads(modules_path.read_text(encoding="utf-8"))["bundle_version"]
         with tempfile.TemporaryDirectory() as directory:
             archive = game_smoke.build_client_zip(Path(directory) / "KunetskaEvents.zip")
-            import zipfile
             with zipfile.ZipFile(archive) as zf:
                 names = set(zf.namelist())
+                metadata = json.loads(zf.read("info.json").decode("utf-8"))
+        self.assertEqual(metadata, {"name": "KunetskaEvents", "version": bundle_version})
+        self.assertIn("info.json", names)
         self.assertIn("lua/ge/extensions/kunetskaEvents.lua", names)
         self.assertIn("ui/modules/apps/KunetskaLeaderboard/app.vue", names)
         self.assertIn("settings/inputmaps/keyboard_kunetska.diff", names)
         self.assertFalse(any(name.endswith(".wav") and "music" in name for name in names))
+        self.assertFalse(
+            (Path(game_smoke.ROOT) / "plugins/client/KunetskaEvents/info.json").exists())
 
     def test_read_user_folder_from_ini(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -2,6 +2,21 @@
 
 All notable changes to Kunetska BeamMP Dashboard & KunetskaEvents are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the repository tags. Detailed notes for recent releases are in `docs/releases/` and `docs/en/releases/`.
 
+## [Unreleased]
+
+### Added
+
+- Solo missions: Beam.Taxi and Beam.Delivery. Players start a mission from the HUD or chat, drive to a pickup point on the road network, stop while the mod handles the door cycle automatically, then deliver to a destination. Scoring uses Yandex.Taxi-style tariffs (Economy through Business for taxis, Cargo for delivery) with a 5-star rating that drops on collisions and rough driving. A taxi passenger leaves and the mission pays zero after 30% damage; delivery cargo scales the fee by condition. Mission points are picked by the client on the road graph. Each mission writes `mission_complete` to the event journal and feeds the leaderboard. A driver profile window shows total missions, earnings, average stars, best streak and failures.
+- The HUD is split into two switchable screens: "Races" (leaderboard, proposals, duels) and "Work" (solo missions). `‹` and `›` buttons in the header toggle between them. The screen auto-switches to Races when the player joins a race and to Work when a mission starts.
+
+### Fixed
+
+- With the HUD disabled, players can still confirm readiness, choose a car and vote on their first race. Cars spawn without waiting for the hidden roulette animation.
+- Calendar races with auto-start off now wait for the organizer to click Start. Check existing events after upgrading: enable auto-start for races that should run unattended with two or more players. Chat reminders state the start mode.
+- New `KunetskaEvents.zip` builds record their version in `info.json`. The mod list warns when client and server versions differ and shows a dash for older archives without metadata.
+- Dashboard tests use temporary storage and skip background workers to keep test writes out of server files.
+- A drag race's finish label no longer leaks into the next derby or heat-final race record, and the saved finish point file never stores the ephemeral drag label.
+
 ## [v1.8.6] - 2026-12-26
 
 Detailed notes: [English](docs/en/releases/v1.8.6.md) · [Russian](docs/releases/v1.8.6.md).

@@ -1961,6 +1961,77 @@
   flex: 0 0 auto;
 }
 
+/* Screen switcher: manual races / work tabs in the header. */
+.kl-screen-switch {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.kl-screen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  padding: 0 0.3rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.8);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.kl-screen-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.kl-screen-btn:focus-visible {
+  outline: 2px solid #ffa64d;
+  outline-offset: 2px;
+}
+.kl-screen-label {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
+}
+
+/* Screens: each fills the space below the shared header. */
+.kl-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.kl-screen--work {
+  gap: 0.4rem;
+  overflow-y: auto;
+}
+.kl-work-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.35rem 0.2rem;
+  min-height: 0;
+}
+.kl-work-idle {
+  text-align: center;
+  padding: 1rem 0.5rem;
+}
+.kl-work-hint {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 0.78rem;
+  margin-bottom: 0.6rem;
+}
+.kl-work-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 /* Second header row: format/fairness chips + recovery button. Wraps on
    narrow panels so recover drops below the chips instead of overlapping. */
 .kl-head-extra {
@@ -2656,5 +2727,187 @@
   .kst-reset,
   .kr-count {
     transition: none !important;
+  }
+}
+
+/* ===== Solo missions: Beam.Taxi / Beam.Delivery ===== */
+.kl-lobby-actions .kl-action-btn,
+.kl-work-actions .kl-action-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid rgba(245, 197, 24, 0.55);
+  border-radius: 6px;
+  background: rgba(245, 197, 24, 0.14);
+  color: #f5c518;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.kl-work-actions .kl-action-btn {
+  flex: 0 1 auto;
+  min-width: 5rem;
+}
+.kl-lobby-actions .kl-action-btn:hover,
+.kl-work-actions .kl-action-btn:hover {
+  background: rgba(245, 197, 24, 0.26);
+}
+.kl-lobby-actions .kl-action-btn:active,
+.kl-work-actions .kl-action-btn:active {
+  transform: scale(0.97);
+}
+/* Mission panel inlined into the Work screen (profile overlay reuses km-panel). */
+.km-panel--inline {
+  min-width: 0;
+  max-width: none;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.km-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8690;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 1rem;
+  pointer-events: none;
+}
+.km-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 13rem;
+  max-width: min(18rem, 86vw);
+  padding: 0.65rem 0.8rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgb(0 0 0 / calc(0.96 * var(--kl-hud-opacity, 1)));
+  color: #f0f0f0;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  font-size: 0.78rem;
+  pointer-events: auto;
+  user-select: none;
+}
+.km-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.84);
+}
+.km-dot {
+  flex: 0 0 auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #f5c518;
+}
+.km-dot--delivery {
+  background: #3b82f6;
+}
+.km-title {
+  flex: 1 1 auto;
+  font-weight: 800;
+}
+.km-tariff {
+  flex: 0 0 auto;
+  padding: 0.05rem 0.3rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.8);
+}
+.km-stage {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #fff;
+}
+.km-passenger,
+.km-dest {
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.86);
+  overflow-wrap: anywhere;
+}
+.km-stars {
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  color: #f5c518;
+}
+.km-prompt {
+  padding: 0.25rem 0.4rem;
+  border: 1px solid rgba(245, 197, 24, 0.5);
+  border-radius: 5px;
+  background: rgba(245, 197, 24, 0.14);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #ffd95a;
+}
+.km-profile {
+  width: min(22rem, 88vw);
+}
+.km-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.km-profile-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.km-profile-value {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.km-profile-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.62);
+}
+.km-close {
+  flex: 0 0 auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  line-height: 1;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0f0f0;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.km-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.km-close:focus-visible,
+.kl-lobby-actions .kl-action-btn:focus-visible,
+.kl-work-actions .kl-action-btn:focus-visible {
+  outline: 2px solid #ffa64d;
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .km-panel {
+    max-width: 94vw;
+  }
+  .km-profile-grid {
+    grid-template-columns: 1fr;
   }
 }

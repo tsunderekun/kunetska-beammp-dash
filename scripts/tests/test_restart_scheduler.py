@@ -1,6 +1,5 @@
 """Restart scheduler, token-bound cancel and KE language source tests."""
 
-import importlib
 import json
 import os
 import tempfile
@@ -8,10 +7,8 @@ import time
 import unittest
 from unittest import mock
 
-with mock.patch('threading.Thread.start'):
-    dashboard = importlib.import_module('dashboard.app')
-    p0_backend = importlib.import_module('dashboard.p0_backend')
-    server_control = importlib.import_module('dashboard.server_control')
+from scripts.tests.dashboard_fixture import app as dashboard
+from dashboard import p0_backend, server_control
 
 
 class FakeTimer:

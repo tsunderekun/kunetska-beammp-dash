@@ -603,7 +603,10 @@ for _ke_dir in [BACKUP_DIR, MODS_DIR, DISABLED_MODS_DIR, SERVER_MODS_DIR, DISABL
 
 # ----------------- IMAGE PREVIEWS (MODS & MAPS) ----------------- #
 _DASHBOARD_DIR = os.path.dirname(os.path.abspath(__file__))
-PREVIEW_CACHE_DIR = os.path.join(_DASHBOARD_DIR, 'cache', 'previews')
+_TEST_ROOT = os.environ.get('KUNETSKA_TEST_ROOT')
+_DATA_ROOT = _TEST_ROOT or _DASHBOARD_DIR
+_DATA_DIR = os.path.join(_DATA_ROOT, 'data')
+PREVIEW_CACHE_DIR = os.path.join(_DATA_ROOT, 'cache', 'previews')
 MAP_PREVIEW_STATIC_DIR = os.path.join(_DASHBOARD_DIR, 'static', 'map-previews')
 
 
@@ -764,8 +767,9 @@ try:
 except ImportError:
     from notify import Notifier, event_payload
 
-notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DASHBOARD_DIR, 'data', 'notify.json')),
-                    server={'name': 'Kunetska', 'version': mod_versions.bundle_version(SERVER_MODS_DIR) or 'dev'})
+notifier = Notifier(os.environ.get('KUNETSKA_NOTIFY_PATH', os.path.join(_DATA_DIR, 'notify.json')),
+                    server={'name': 'Kunetska', 'version': mod_versions.bundle_version(SERVER_MODS_DIR) or 'dev'},
+                    start=not _TEST_ROOT)
 
 
 # Domain routes and helpers live in separate modules; tests and p0/notify/audio
@@ -845,7 +849,7 @@ def _notify_watch():
             # generations that both sides have passed.
             db_path = os.environ.get(
                 'KUNETSKA_DB_PATH',
-                os.path.join(_DASHBOARD_DIR, 'data', 'kunetska.db'))
+                os.path.join(_DATA_DIR, 'kunetska.db'))
             history_enabled = True
             try:
                 try:
@@ -876,16 +880,18 @@ register_p0_routes(app, BEAMMP_DIR, EVENTS_SETTINGS_PATH, run_beammp_service,
                     process_state=get_server_process,
                     snapshots_dir=os.environ.get(
                         'KUNETSKA_CRASH_SNAPSHOTS_DIR',
-                        os.path.join(_DASHBOARD_DIR, 'data', 'crash_snapshots')),
+                        os.path.join(_DATA_DIR, 'crash_snapshots')),
                     start_event_action=start_race_event_action,
                     send_events_cmd=send_events_cmd,
                     events_state_path=EVENTS_STATE_PATH,
                     events_path=EVENTS_NDJSON,
                     restart_scheduler=_scheduled_restart_snapshot,
                     announce_event=announce_calendar_event, notify_emit=notifier.emit,
-                    online_count=_fresh_online_count)
+                    online_count=_fresh_online_count,
+                    start_background=not _TEST_ROOT)
 # Start after P0 storage is initialised so the first journal pump can ingest.
-_background.start_thread('notify-watcher', _notify_watch)
+if not _TEST_ROOT:
+    _background.start_thread('notify-watcher', _notify_watch)
 
 try:
     from .moderation import register_moderation_routes
@@ -896,10 +902,12 @@ except ImportError:
 
 register_moderation_routes(app, os.path.join(EVENTS_DIR, 'moderation.json'),
                            lambda: _read_players_file(include_identifiers=True), lambda: user_role(session.get('user')),
-                           lambda line: send_events_cmd(line), audit_action, emit=notifier.emit)
+                           lambda line: send_events_cmd(line), audit_action, emit=notifier.emit,
+                           start_sweeper=not _TEST_ROOT)
 
 
-_start_map_vote_watcher()
+if not _TEST_ROOT:
+    _start_map_vote_watcher()
 
 AUDIO_MODULE_ENABLED = False
 try:
@@ -915,7 +923,7 @@ if _audio_module is not None:
     if _audio_module.audio_module_enabled():
         _audio_module.register_audio_module(
             app,
-            dashboard_dir=_DASHBOARD_DIR,
+            dashboard_dir=_DATA_ROOT,
             mods_dir=MODS_DIR,
             role_allows=lambda minimum: role_allows(minimum),
             begin_interactive_restart=lambda reason: _begin_interactive_restart(reason),
@@ -931,7 +939,7 @@ try:
 except ImportError:
     from metrics import MetricsStore
 
-metrics_store = MetricsStore(os.path.join(_DASHBOARD_DIR, 'data', 'metrics.db'))
+metrics_store = MetricsStore(os.path.join(_DATA_DIR, 'metrics.db'))
 
 
 @app.get('/api/p0/metrics')
@@ -975,7 +983,8 @@ def _start_metrics_sampler():
             _metrics_thread = _background.find_thread('metrics-sampler')
 
 
-_start_metrics_sampler()
+if not _TEST_ROOT:
+    _start_metrics_sampler()
 
 
 if __name__ == '__main__':

@@ -461,6 +461,68 @@ report("derby_ghost_suppresses_hit_until_expiry",
     .. " during=" .. tostring(derbyDuring) .. " after=" .. tostring(derbyAfter))
 M.ke_stop("")
 
+-- 7. Two participants ghosted at once via ke_ghost keep independent windows:
+-- the short one unghosts while the other stays ghosted, and bystanders/own car
+-- are never touched.
+local prepTwoOk = prepareRace("race", "allow")
+M.ke_countdown("GO")
+tick(12.5)
+addRemote(200, 7, 5000, 5000, 0)
+addRemote(201, 8, 6000, 5000, 0)
+addRemote(202, 9, 7000, 5000, 0)
+resetGhostLog()
+M.ke_ghost("7|3")
+M.ke_ghost("8|12")
+local twoStart = ghostState[200] == true and ghostState[201] == true
+  and ghostState[202] ~= true and ghostState[100] ~= true
+tick(2.5)
+local twoBeforeSplit = ghostState[200] == true and ghostState[201] == true
+tick(1.0)
+local twoSplit = ghostState[200] == false and ghostState[201] == true
+  and ghostState[202] ~= true and ghostState[100] ~= true
+tick(7.5)
+local twoStillLong = ghostState[200] == false and ghostState[201] == true
+tick(1.2)
+local twoExpired = ghostState[200] == false and ghostState[201] == false
+report("two_ghost_targets_expire_independently",
+  prepTwoOk and twoStart and twoBeforeSplit and twoSplit and twoStillLong and twoExpired,
+  "start=" .. tostring(twoStart) .. " before=" .. tostring(twoBeforeSplit)
+    .. " split=" .. tostring(twoSplit) .. " long=" .. tostring(twoStillLong)
+    .. " expired=" .. tostring(twoExpired))
+M.ke_stop("")
+
+-- 8. Stop, reconnect/endMission and a fresh prepare clear both active ghost
+-- targets immediately.
+local function twoTargetsActive()
+  local ok = prepareRace("race", "allow")
+  M.ke_countdown("GO")
+  tick(12.5)
+  addRemote(200, 7, 5000, 5000, 0)
+  addRemote(201, 8, 6000, 5000, 0)
+  resetGhostLog()
+  M.ke_ghost("7|12")
+  M.ke_ghost("8|12")
+  return ok and ghostState[200] == true and ghostState[201] == true
+end
+local twoStopPrep = twoTargetsActive()
+M.ke_stop("")
+local twoStopCleared = ghostState[200] == false and ghostState[201] == false
+  and next(M._ghostTargets) == nil and next(M._ghostApplied) == nil
+local twoEndPrep = twoTargetsActive()
+M.onClientEndMission()
+local twoEndCleared = ghostState[200] == false and ghostState[201] == false
+  and next(M._ghostTargets) == nil and next(M._ghostApplied) == nil
+local twoNewPrep = twoTargetsActive()
+M.ke_prepare("covet|base|1|Covet|0|1000|0|15|1|race|1|0|0|0|0|1|0|1|penalty|off|0|1|allow|10|1|3")
+local twoNewPrepCleared = ghostState[200] == false and ghostState[201] == false
+  and next(M._ghostTargets) == nil and next(M._ghostApplied) == nil
+report("two_ghost_targets_cleared_on_stop_reconnect_prepare",
+  twoStopPrep and twoStopCleared and twoEndPrep and twoEndCleared
+    and twoNewPrep and twoNewPrepCleared,
+  string.format("stop=%s/%s end=%s/%s prepare=%s/%s",
+    tostring(twoStopPrep), tostring(twoStopCleared), tostring(twoEndPrep),
+    tostring(twoEndCleared), tostring(twoNewPrep), tostring(twoNewPrepCleared)))
+
 _G.results_text = table.concat(results, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(logs, "\n")

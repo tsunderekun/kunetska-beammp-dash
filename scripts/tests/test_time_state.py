@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 
 
 class TimeStateTests(unittest.TestCase):

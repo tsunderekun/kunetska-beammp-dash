@@ -133,13 +133,13 @@ class NotifyClearTests(unittest.TestCase):
             self.notifier.save({'clear_proxy': 'yes'})
 
     def test_api_accepts_null_clear(self):
+        from scripts.tests.dashboard_fixture import app as module
         with tempfile.TemporaryDirectory() as directory:
             env = {'DASHBOARD_SECRET': 'test-key',
                    'KUNETSKA_DB_PATH': os.path.join(directory, 'test.db'),
                    'KUNETSKA_NOTIFY_PATH': os.path.join(directory, 'notify.json'),
                    'BEAMMP_DIR': directory}
             with mock.patch.dict(os.environ, env):
-                from dashboard import app as module
                 local_notifier = notify.Notifier(os.path.join(directory, 'notify.json'), start=False)
                 local_notifier.save({
                     'proxy': 'socks5h://user:pass@example.test:1080',

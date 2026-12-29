@@ -19,9 +19,15 @@ RUN set -eu; export HTTP_PROXY HTTPS_PROXY NO_PROXY; \
     mkdir -p /opt/beammp-seed; curl -fsSL "$url" -o /opt/beammp-seed/BeamMP-Server; chmod 755 /opt/beammp-seed/BeamMP-Server; rm /tmp/release.json
 COPY dashboard /opt/beammp-dashboard
 RUN export HTTP_PROXY HTTPS_PROXY NO_PROXY; python3 -m venv --system-site-packages /opt/beammp-dashboard/.venv && /opt/beammp-dashboard/.venv/bin/pip install --no-cache-dir -r /opt/beammp-dashboard/requirements.txt
+COPY scripts/build_client_zip.py /tmp/build_client_zip.py
 COPY plugins/client/KunetskaEvents /tmp/client
 COPY plugins/server/KunetskaEvents/main.lua plugins/server/KunetskaEvents/modules.json /opt/beammp-seed/Resources/Server/KunetskaEvents/
-RUN mkdir -p /opt/beammp-seed/Resources/Client /opt/beammp && cd /tmp/client && zip -rq /opt/beammp-seed/Resources/Client/KunetskaEvents.zip scripts lua art ui settings && rm -rf /tmp/client
+RUN mkdir -p /opt/beammp-seed/Resources/Client /opt/beammp \
+    && python3 /tmp/build_client_zip.py \
+        --source /tmp/client \
+        --modules /opt/beammp-seed/Resources/Server/KunetskaEvents/modules.json \
+        /opt/beammp-seed/Resources/Client/KunetskaEvents.zip \
+    && rm -rf /tmp/client /tmp/build_client_zip.py
 COPY plugins/client/winter/ /tmp/winter/
 RUN for z in /tmp/winter/*.zip; do if [ -f "$z" ]; then cp "$z" /opt/beammp-seed/Resources/Client/; fi; done; rm -rf /tmp/winter
 COPY deploy/docker/supervisord.conf /etc/supervisor/conf.d/beammp.conf

@@ -1030,6 +1030,8 @@
   "Авто-старт: выкл": "Início automático: desligado",
   "Авто-старт включён.": "Início automático ativado.",
   "Авто-старт выключен.": "Início automático desativado.",
+  "Заезд запускается только вручную": "A corrida só inicia manualmente",
+  "Без галочки заезд запускается только вручную кнопкой «Запустить».": "Sem esta opção, a corrida só inicia manualmente pelo botão «Iniciar».",
   "Логи": "Logs",
   "Ещё": "Mais",
   "Закрыть меню": "Fechar menu",
@@ -1545,5 +1547,7 @@
   "Анонс: рестарт через 1 мин": "Aviso: reinício em 1 min",
   "Система": "Sistema",
   "Включить или выключить всю группу": "Ativar ou desativar o grupo inteiro",
-  "Включено {value} из 15": "Ativados {value} de 15"
+  "Включено {value} из 15": "Ativados {value} de 15",
+  "Такси": "Táxi",
+  "Доставка": "Entrega"
 }

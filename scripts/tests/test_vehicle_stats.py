@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from dashboard import events_api
 from scripts import generate_vanilla_stats as gen
 

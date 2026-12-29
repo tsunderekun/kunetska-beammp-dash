@@ -8,7 +8,7 @@ import re
 import unittest
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from scripts.dashboard_assets import bootstrap_script, inline_style
 
 ROLES = {'admin1': 'admin', 'operator1': 'operator', 'viewer1': 'viewer'}

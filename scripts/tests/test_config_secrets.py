@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from dashboard import app as dashboard
-from dashboard.app import tomllib
+from scripts.tests.dashboard_fixture import app as dashboard
+tomllib = dashboard.tomllib
 
 CONFIG_TEMPLATE = (
     '[General]\n'

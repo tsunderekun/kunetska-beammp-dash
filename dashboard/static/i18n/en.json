@@ -1030,6 +1030,8 @@
   "Авто-старт: выкл": "Auto-start: off",
   "Авто-старт включён.": "Auto-start enabled.",
   "Авто-старт выключен.": "Auto-start disabled.",
+  "Заезд запускается только вручную": "Manual start only",
+  "Без галочки заезд запускается только вручную кнопкой «Запустить».": "If unchecked, the race waits until you click Start.",
   "Логи": "Logs",
   "Ещё": "More",
   "Закрыть меню": "Close menu",
@@ -1545,5 +1547,7 @@
   "Анонс: рестарт через 1 мин": "Announce: restart in 1 min",
   "Система": "System",
   "Включить или выключить всю группу": "Enable or disable the whole group",
-  "Включено {value} из 15": "Enabled {value} of 15"
+  "Включено {value} из 15": "Enabled {value} of 15",
+  "Такси": "Taxi",
+  "Доставка": "Delivery"
 }

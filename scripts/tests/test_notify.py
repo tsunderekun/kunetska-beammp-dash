@@ -651,12 +651,12 @@ class NotifyTests(unittest.TestCase):
 
 class NotifyApiTests(unittest.TestCase):
     def test_admin_and_audit(self):
+        from scripts.tests.dashboard_fixture import app as module
         with tempfile.TemporaryDirectory() as directory:
             env = {'DASHBOARD_SECRET': 'test-key', 'KUNETSKA_DB_PATH': os.path.join(directory, 'test.db'),
                    'KUNETSKA_NOTIFY_PATH': os.path.join(directory, 'notify.json'),
                    'BEAMMP_DIR': directory}
             with patch.dict(os.environ, env):
-                from dashboard import app as module
                 client = module.app.test_client()
                 with client.session_transaction() as session:
                     session['user'] = 'tester'

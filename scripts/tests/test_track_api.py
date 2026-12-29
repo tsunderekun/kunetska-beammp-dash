@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from dashboard import p0_backend, track_api as track_api_mod, track_library as tl
 
 MAP = '/levels/utah/info.json'
@@ -742,7 +742,10 @@ class CurrentMapFilesTests(unittest.TestCase):
             self.assertEqual(50, third['tracks_max'])
 
     def test_track_runtime_fallback_is_private_and_not_predictable(self):
-        with mock.patch.object(dashboard, 'EVENTS_RUNTIME_DIR', None):
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(tempfile, 'tempdir', temp), \
+                mock.patch.object(track_api_mod, '_TRACK_RUNTIME_FALLBACK', None), \
+                mock.patch.object(dashboard, 'EVENTS_RUNTIME_DIR', None):
             path = dashboard._track_runtime_dir()
             self.assertTrue(os.path.isdir(path))
             normalized = path.replace('\\', '/')

@@ -101,6 +101,10 @@ local uiCommands = {}
 local uiLangs = {}
 local readyChecks = {}
 local fairnessViolations = {}
+local modulesEvents = {}
+local carPicks = {}
+local carVotes = {}
+local trackVotes = {}
 _G.guihooks = {
   trigger = function(name, payload)
     if name == "KunetskaUiCommand" then
@@ -110,6 +114,14 @@ _G.guihooks = {
       readyChecks[#readyChecks + 1] = payload
     elseif name == "KunetskaFairnessViolation" then
       fairnessViolations[#fairnessViolations + 1] = payload
+    elseif name == "KunetskaModules" then
+      modulesEvents[#modulesEvents + 1] = payload
+    elseif name == "KunetskaCarPick" then
+      carPicks[#carPicks + 1] = payload
+    elseif name == "KunetskaCarVote" then
+      carVotes[#carVotes + 1] = payload
+    elseif name == "KunetskaTrackVote" then
+      trackVotes[#trackVotes + 1] = payload
     end
   end,
 }
@@ -729,6 +741,138 @@ local lateReady = readyChecks[#readyChecks]
 report("ready_check_late_hud_replayed",
   lateReady ~= nil and lateReady.show == true and lateReady.race_id == "1797186278-9",
   lateReady and tostring(lateReady.race_id))
+
+-- 17c. hud=0 hides the leaderboard and extra panels, does not auto-add the
+-- app in the lobby or outside the three required windows, but still pulls it
+-- in for ready-check, car pick and car vote (first race + late mount).
+M._hideReadyCheck()
+M._hideCarPick()
+M._hideCarVote()
+hudTest.added = 0
+hudTest.notified = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+modulesEvents = {}
+M.ke_modules("hud=0;time=1")
+report("hud0_module_flag_emitted",
+  #modulesEvents > 0 and modulesEvents[#modulesEvents].hud == false,
+  #modulesEvents > 0 and tostring(modulesEvents[#modulesEvents].hud))
+M.ke_ui_command("/ke")
+M.onUpdate(0.5)
+report("hud0_no_lobby_autoadd", hudTest.added == 0,
+  "added=" .. hudTest.added)
+
+hudTest.added = 0
+hudTest.notified = 0
+hudTest.layout.apps = {}
+readyChecks = {}
+M.ke_ready_check("1797186278-10|" .. tostring(os.time() + 25) .. "|0|1|1")
+report("hud0_ready_check_queues_hud", hudTest.added == 0 and #readyChecks == 1,
+  "added=" .. hudTest.added)
+M.onUpdate(0.25)
+M.ke_modules("hud=0;time=1")
+M.onUpdate(0.25)
+report("hud0_ready_check_autoadds_hud",
+  hudTest.added == 1 and hudTest.notified == 1,
+  "added=" .. hudTest.added .. " notified=" .. hudTest.notified)
+modulesEvents = {}
+readyChecks = {}
+M.ke_uiHudReady()
+M.ke_readyCheckHudReady()
+report("hud0_late_mount_gets_module_state",
+  #modulesEvents > 0 and modulesEvents[#modulesEvents].hud == false
+    and #readyChecks == 1 and readyChecks[1].show and readyChecks[1].race_id == "1797186278-10",
+  #modulesEvents > 0 and tostring(modulesEvents[#modulesEvents].hud))
+
+M._hideReadyCheck()
+hudTest.added = 0
+hudTest.notified = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+carPicks = {}
+M.ke_car_pick("show|1|30|covet|Covet")
+M.onUpdate(0.5)
+report("hud0_car_pick_autoadds_hud",
+  hudTest.added == 1 and #carPicks > 0 and carPicks[#carPicks].show == true,
+  "added=" .. hudTest.added .. " picks=" .. #carPicks)
+carPicks = {}
+M.ke_uiHudReady()
+report("hud0_car_pick_late_hud_replayed",
+  #carPicks > 0 and carPicks[#carPicks].show == true,
+  "picks=" .. #carPicks)
+
+M._hideCarPick()
+M._hideReadyCheck()
+M._hideCarVote()
+hudTest.added = 0
+hudTest.notified = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+M.ke_ready_check("1797186278-11|" .. tostring(os.time() + 25) .. "|0|1|1")
+M.ke_ready_check("-1|0|0|0|0")
+M.onUpdate(0.5)
+report("hud0_window_closed_cancels_autoadd", hudTest.added == 0,
+  "added=" .. hudTest.added)
+M.ke_ready_check("1797186278-12|" .. tostring(os.time() - 1) .. "|0|1|1")
+M.onUpdate(0.5)
+report("hud0_expired_ready_skips_autoadd", hudTest.added == 0,
+  "added=" .. hudTest.added)
+M._hideReadyCheck()
+
+hudTest.added = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+trackVotes = {}
+M.ke_track_vote("show|track-1|30")
+M.ke_ui_command("/ke")
+M.onUpdate(0.5)
+report("hud0_no_autoadd_outside_window",
+  hudTest.added == 0 and #trackVotes == 0,
+  "added=" .. hudTest.added .. " votes=" .. #trackVotes)
+
+M._hideReadyCheck()
+M._hideCarPick()
+M._hideCarVote()
+hudTest.added = 0
+hudTest.notified = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+carVotes = {}
+M.ke_car_vote("show|1|seq1|1|1|30|0|0|1|-|-|covet|Covet|c|100|1000|AWD|AT|200|5|200|NA|")
+M.onUpdate(0.5)
+report("hud0_car_vote_autoadds_hud",
+  hudTest.added == 1 and #carVotes > 0 and carVotes[#carVotes].show == true,
+  "added=" .. hudTest.added .. " votes=" .. #carVotes)
+carVotes = {}
+M.ke_uiHudReady()
+report("hud0_car_vote_late_hud_replayed",
+  #carVotes > 0 and carVotes[#carVotes].show == true,
+  "votes=" .. #carVotes)
+
+M._hideCarVote()
+M._hideReadyCheck()
+M._hideCarPick()
+hudTest.added = 0
+hudTest.notified = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+modulesEvents = {}
+M.ke_modules("hud=1;time=1")
+M.onUpdate(0.5)
+report("hud1_restores_autoadd",
+  hudTest.added == 1
+    and #modulesEvents > 0 and modulesEvents[#modulesEvents].hud == true,
+  "added=" .. hudTest.added .. " modules=" .. #modulesEvents)
+
+hudTest.added = 0
+hudTest.layout.apps = {}
+M.ke_uiHudGone()
+M.ke_modules("hud=1;time=1")
+M.ke_modules("hud=0;time=1")
+M.onUpdate(0.5)
+report("hud0_toggle_cancels_pending_autoadd", hudTest.added == 0,
+  "added=" .. hudTest.added)
+M.modulesHud = true
 extensions = prevExtensions
 
 -- 18. Native BeamNG markers: the HUD toggle round-trips, and a game without
@@ -954,6 +1098,22 @@ local function countSent(name)
     if item.name == name then n = n + 1 end
   end
   return n
+end
+
+do
+  local original, spawned = M._spawnOrReplaceCar, {}
+  M._spawnOrReplaceCar = function(model) spawned[#spawned + 1] = model end
+  M.ke_modules("hud=0")
+  M.ke_roulette("Covet;Pessima|base|10")
+  local ok, err = prepareFairnessRace()
+  local queued = M._pendingSpawn ~= nil
+  M.onUpdate(0.05)
+  M.onUpdate(0.05)
+  report("hud0_roulette_spawns_without_ack", ok and queued and M._rouletteHud == nil
+    and M._pendingSpawn == nil and #spawned == 1 and spawned[1] == "covet", tostring(err))
+  M._spawnOrReplaceCar = original
+  M.ke_stop("")
+  M.ke_modules("hud=1")
 end
 
 local prepOk, prepErr = prepareFairnessRace()

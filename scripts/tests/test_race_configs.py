@@ -775,7 +775,7 @@ class RaceConfigsApiTests(unittest.TestCase):
 
 class ApplyPreservesPoolSelectionTests(unittest.TestCase):
     def setUp(self):
-        from dashboard import app as dashboard
+        from scripts.tests.dashboard_fixture import app as dashboard
         self.dashboard = dashboard
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

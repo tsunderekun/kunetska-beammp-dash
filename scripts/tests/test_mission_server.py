@@ -1,0 +1,95 @@
+"""Solo mission server lifecycle: start, arrive, doors, damage and scoring.
+
+Loads the real main.lua through lupa with a mock BeamMP API and verifies the
+mission pipeline: tariff selection, point generation, door sequencing, damage
+thresholds and the zero-score abandonment path.
+"""
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+try:
+    import lupa
+    LuaRuntime = lupa.LuaRuntime
+except Exception:  # pragma: no cover
+    LuaRuntime = None
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVER_PLUGIN = ROOT / 'plugins' / 'server' / 'KunetskaEvents' / 'main.lua'
+HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'mission_server_harness.lua'
+
+REQUIRED_PASSES = (
+    'taxi_start_requests_pickup_point',
+    'taxi_start_sends_mission_event',
+    'taxi_start_comfort_tariff_for_150hp',
+    'taxi_duplicate_start_rejected',
+    'delivery_start_requests_pickup_point',
+    'mission_point_rejects_bad_coords',
+    'delivery_start_cargo_tariff',
+    'arrive_at_pickup_starts_loading',
+    'door_close_requests_dropoff_point',
+    'door_close_after_delay_generates_dropoff',
+    'arrive_at_dropoff_starts_unloading',
+    'door_close_at_dropoff_completes_mission',
+    'completed_taxi_pays_full_comfort_score',
+    'new_mission_after_completion',
+    'large_damage_abandons_taxi',
+)
+
+
+def _lua_runtime():
+    import importlib
+    for name in ('lua53', 'lua54'):
+        try:
+            module = importlib.import_module('lupa.' + name)
+            return module.LuaRuntime(unpack_returned_tuples=True)
+        except Exception:
+            continue
+    return None
+
+
+class MissionServerLuaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        runtime = _lua_runtime()
+        if runtime is None:
+            raise unittest.SkipTest('lupa with Lua 5.3 or 5.4 is required')
+        cls.temp = tempfile.TemporaryDirectory()
+        base = Path(cls.temp.name)
+        server = base / 'Resources' / 'Server' / 'KunetskaEvents'
+        server.mkdir(parents=True)
+        runtime_dir = server / 'runtime'
+        runtime_dir.mkdir()
+        shutil.copy2(SERVER_PLUGIN, server / 'main.lua')
+        (server / 'admins.txt').write_text('', encoding='utf-8')
+        (server / 'active_pool.txt').write_text(
+            'covet|Ibishu Covet|race\n', encoding='utf-8')
+        (server / 'settings.txt').write_text(
+            'language=en\nrace_format=sprint\npowerup_mode=off\n', encoding='utf-8')
+        previous = os.getcwd()
+        try:
+            os.chdir(base)
+            runtime.execute(HARNESS.read_text(encoding='utf-8'))
+            cls.text = str(runtime.globals().results_text)
+            cls.failures = int(runtime.globals().results_fail)
+        finally:
+            os.chdir(previous)
+
+    @classmethod
+    def tearDownClass(cls):
+        if hasattr(cls, 'temp'):
+            cls.temp.cleanup()
+
+    def test_required_passes(self):
+        for name in REQUIRED_PASSES:
+            with self.subTest(name=name):
+                self.assertIn('PASS ' + name, self.text)
+
+    def test_harness_has_no_failures(self):
+        self.assertEqual(0, self.failures, self.text)
+
+
+if __name__ == '__main__':
+    unittest.main()

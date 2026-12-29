@@ -1030,6 +1030,8 @@
   "Авто-старт: выкл": "Auto-Start: aus",
   "Авто-старт включён.": "Auto-Start aktiviert.",
   "Авто-старт выключен.": "Auto-Start deaktiviert.",
+  "Заезд запускается только вручную": "Rennen startet nur manuell",
+  "Без галочки заезд запускается только вручную кнопкой «Запустить».": "Ohne diese Option startet das Rennen nur manuell über die Schaltfläche „Starten“.",
   "Логи": "Logs",
   "Ещё": "Mehr",
   "Закрыть меню": "Menü schließen",
@@ -1545,5 +1547,7 @@
   "Анонс: рестарт через 1 мин": "Ankündigung: Neustart in 1 Min.",
   "Система": "System",
   "Включить или выключить всю группу": "Gesamte Gruppe aktivieren oder deaktivieren",
-  "Включено {value} из 15": "{value} von 15 aktiviert"
+  "Включено {value} из 15": "{value} von 15 aktiviert",
+  "Такси": "Taxifahrt",
+  "Доставка": "Lieferung"
 }

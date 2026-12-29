@@ -1030,6 +1030,8 @@
   "Авто-старт: выкл": "Démarrage auto : non",
   "Авто-старт включён.": "Démarrage auto activé.",
   "Авто-старт выключен.": "Démarrage auto désactivé.",
+  "Заезд запускается только вручную": "La course ne démarre que manuellement",
+  "Без галочки заезд запускается только вручную кнопкой «Запустить».": "Sans cette option, la course ne démarre que manuellement via le bouton « Démarrer ».",
   "Логи": "Journaux",
   "Ещё": "Plus",
   "Закрыть меню": "Fermer le menu",
@@ -1545,5 +1547,7 @@
   "Анонс: рестарт через 1 мин": "Annonce : redémarrage dans 1 min",
   "Система": "Système",
   "Включить или выключить всю группу": "Activer ou désactiver tout le groupe",
-  "Включено {value} из 15": "{value} sur 15 activés"
+  "Включено {value} из 15": "{value} sur 15 activés",
+  "Такси": "Trajet taxi",
+  "Доставка": "Livraison"
 }

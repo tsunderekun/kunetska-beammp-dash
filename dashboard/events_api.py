@@ -3533,7 +3533,11 @@ def start_race_event_action(action):
 def announce_calendar_event(event):
     title = re.sub(r'[\x00-\x1f\x7f|]', ' ', str(event.get('title') or 'Ивент'))
     title = re.sub(r'\s{2,}', ' ', title).strip()[:120]
-    message = 'Ивент «%s» начинается сейчас.' % title
+    if event.get('kind') == 'race':
+        start = 'Авто-старт при двух и более игроках.' if event.get('auto_start') else 'Старт даст организатор.'
+        message = f'Запланирован заезд «{title}». {start}'
+    else:
+        message = 'Ивент «%s» начинается сейчас.' % title
     if not _dep.send_screen_command('say ' + message):
         raise OSError('Could not queue calendar announcement')
 

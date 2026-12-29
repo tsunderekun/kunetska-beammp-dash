@@ -62,6 +62,15 @@ def _incident(race_id, kind='cut', detail='x'):
     }}
 
 
+class CalendarAnnouncementTests(unittest.TestCase):
+    def test_race_reminder_describes_start_mode(self):
+        for auto, text in ((False, 'Старт даст организатор.'),
+                           (True, 'Авто-старт при двух и более игроках.')):
+            with self.subTest(auto_start=auto), mock.patch.object(events_api, '_dep') as deps:
+                events_api.announce_calendar_event({'kind': 'race', 'title': 'Спринт', 'auto_start': auto})
+                deps.send_screen_command.assert_called_once_with(f'say Запланирован заезд «Спринт». {text}')
+
+
 class EventsStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -368,7 +377,7 @@ class ProposalFreshnessTests(unittest.TestCase):
 
 class CommandQueueTests(unittest.TestCase):
     def setUp(self):
-        from dashboard import app as dashboard
+        from scripts.tests.dashboard_fixture import app as dashboard
         self.dashboard = dashboard
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

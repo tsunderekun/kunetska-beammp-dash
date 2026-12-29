@@ -27,6 +27,9 @@ NEW_I18N_KEYS = {
     'Авто-старт: выкл': 'Auto-start: off',
     'Авто-старт включён.': 'Auto-start enabled.',
     'Авто-старт выключен.': 'Auto-start disabled.',
+    'Заезд запускается только вручную': 'Manual start only',
+    'Без галочки заезд запускается только вручную кнопкой «Запустить».':
+        'If unchecked, the race waits until you click Start.',
 }
 
 OLD_RACE_EVENTS_SQL = '''
@@ -82,9 +85,11 @@ class CalendarAutoStartApiTests(unittest.TestCase):
         self.settings_path = os.path.join(self.temp.name, 'settings.txt')
         self.online = 2
         self.online_error = None
+        self.online_hook = None
         self.applied = []
         self.started_actions = []
         self.announced = []
+        self.announce_hook = None
         self.patch = mock.patch.dict(os.environ, {'KUNETSKA_DB_PATH': self.db_path})
         self.patch.start()
         self.addCleanup(self.patch.stop)
@@ -98,9 +103,13 @@ class CalendarAutoStartApiTests(unittest.TestCase):
             return {'success': True, 'action': action}, 200
 
         def fake_announce(event):
+            if self.announce_hook:
+                self.announce_hook(event)
             self.announced.append(dict(event))
 
         def fake_online():
+            if self.online_hook:
+                self.online_hook()
             if self.online_error:
                 raise self.online_error
             return self.online
@@ -315,17 +324,171 @@ class CalendarAutoStartApiTests(unittest.TestCase):
         self.app.extensions['p0_calendar_tick'](now + 60)
         self.assertEqual('started', self._event(event['id'])['status'])
 
-    def test_tick_non_auto_event_keeps_old_behavior(self):
+    def test_tick_manual_race_stays_pending_until_manual_run(self):
         self._set_phase('idle')
         now = int(time.time())
-        self.online = 0
+        self.online = 5
         event = self._create(title='Manual', format='sprint',
                              starts_at=now - 30, auto_start=False).json['event']
         self.app.extensions['p0_calendar_tick'](now)
+        self.app.extensions['p0_calendar_tick'](now + 120)
+        row = self._event(event['id'])
+        self.assertEqual('pending', row['status'])
+        self.assertIsNone(row['error'])
+        self.assertEqual([], self.applied)
+        self.assertEqual([], self.started_actions)
+        self.assertEqual([], self._audit('calendar.start'))
+        self.assertEqual([], self._audit('calendar.missed'))
+        self.assertEqual([], self._audit('calendar.wait_players'))
+        self.assertEqual([], self._audit('calendar.wait_server'))
+
+        run = self.client.post('/api/p0/calendar/%d/run' % event['id'])
+        self.assertEqual(200, run.status_code, run.json)
         self.assertEqual('started', self._event(event['id'])['status'])
         self.assertEqual(1, len(self.applied))
+        self.assertEqual(['start_race'], self.started_actions)
+        runs = self._audit('calendar.run')
+        self.assertEqual(1, len(runs))
+        self.assertIs(False, runs[-1]['detail']['auto'])
+
+    def test_tick_manual_due_event_does_not_block_due_auto_event(self):
+        self._set_phase('idle')
+        now = int(time.time())
+        self.online = 2
+        manual = self._create(title='Manual first', format='sprint',
+                              starts_at=now - 40, auto_start=False).json['event']
+        auto = self._create(title='Auto second', format='sprint',
+                            starts_at=now - 30, auto_start=True).json['event']
+        self.app.extensions['p0_calendar_tick'](now)
+        self.assertEqual('pending', self._event(manual['id'])['status'])
+        self.assertEqual('started', self._event(auto['id'])['status'])
+        self.assertEqual(1, len(self.applied))
         starts = self._audit('calendar.start')
-        self.assertIs(False, starts[-1]['detail']['auto'])
+        self.assertEqual(1, len(starts))
+        self.assertEqual(auto['id'], starts[0]['detail']['id'])
+        self.assertIs(True, starts[0]['detail']['auto'])
+
+        self._reset_pending()
+        self.app.extensions['p0_calendar_tick'](now + 30)
+        self.assertEqual('pending', self._event(manual['id'])['status'])
+        self.assertEqual(1, len(self.applied))
+
+    def test_tick_skips_auto_event_toggled_off_mid_tick(self):
+        self._set_phase('idle')
+        now = int(time.time())
+        self.online = 2
+        event = self._create(title='Toggle mid tick', format='sprint',
+                             starts_at=now - 30, announce_min=10,
+                             auto_start=True).json['event']
+        statuses = []
+
+        def toggle_off(_event):
+            response = self.client.post(
+                '/api/p0/calendar/%d/auto-start' % event['id'],
+                json={'auto_start': False})
+            statuses.append(response.status_code)
+
+        self.announce_hook = toggle_off
+        self.app.extensions['p0_calendar_tick'](now)
+        self.assertEqual([200], statuses)
+        row = self._event(event['id'])
+        self.assertEqual('pending', row['status'])
+        self.assertEqual(0, row['auto_start'])
+        self.assertIsNone(row['error'])
+        self.assertEqual([], self.applied)
+        self.assertEqual([], self.started_actions)
+        self.assertEqual([], self._audit('calendar.start'))
+
+    def test_tick_skips_auto_event_toggled_off_during_online_check(self):
+        self._set_phase('idle')
+        now = int(time.time())
+        self.online = 1
+        event = self._create(title='Toggle on players', format='sprint',
+                             starts_at=now - 30, auto_start=True).json['event']
+        statuses = []
+
+        def toggle_off():
+            response = self.client.post(
+                '/api/p0/calendar/%d/auto-start' % event['id'],
+                json={'auto_start': False})
+            statuses.append(response.status_code)
+
+        self.online_hook = toggle_off
+        self.app.extensions['p0_calendar_tick'](now)
+        self.assertEqual([200], statuses)
+        row = self._event(event['id'])
+        self.assertEqual('pending', row['status'])
+        self.assertEqual(0, row['auto_start'])
+        self.assertEqual([], self.applied)
+        self.assertEqual([], self._audit('calendar.start'))
+        self.assertEqual([], self._audit('calendar.missed'))
+        self.assertEqual([], self._audit('calendar.wait_players'))
+
+    def test_tick_busy_toggled_off_mid_tick_is_not_missed(self):
+        self._set_phase('racing')
+        now = int(time.time())
+        event = self._create(title='Toggle busy', format='sprint',
+                             starts_at=now - 30, announce_min=10,
+                             auto_start=True).json['event']
+        statuses = []
+
+        def toggle_off(_event):
+            response = self.client.post(
+                '/api/p0/calendar/%d/auto-start' % event['id'],
+                json={'auto_start': False})
+            statuses.append(response.status_code)
+
+        self.announce_hook = toggle_off
+        self.app.extensions['p0_calendar_tick'](now)
+        self.assertEqual([200], statuses)
+        row = self._event(event['id'])
+        self.assertEqual('pending', row['status'])
+        self.assertEqual(0, row['auto_start'])
+        self.assertIsNone(row['error'])
+        self.assertEqual([], self.applied)
+        self.assertEqual([], self._audit('calendar.missed'))
+
+    def test_toggle_does_not_block_on_calendar_run_lock(self):
+        event = self._create(title='Toggle lock', format='sprint',
+                             auto_start=True).json['event']
+        acquired = backend._CALENDAR_RUN_LOCK.acquire(blocking=False)
+        self.assertTrue(acquired)
+        try:
+            response = self.client.post(
+                '/api/p0/calendar/%d/auto-start' % event['id'],
+                json={'auto_start': False})
+        finally:
+            backend._CALENDAR_RUN_LOCK.release()
+        self.assertEqual(200, response.status_code, response.json)
+        self.assertEqual(0, self._event(event['id'])['auto_start'])
+
+    def test_tick_busy_phase_skips_manual_and_marks_due_auto_missed(self):
+        self._set_phase('racing')
+        now = int(time.time())
+        manual = self._create(title='Manual busy', format='sprint',
+                              starts_at=now - 40, auto_start=False).json['event']
+        auto = self._create(title='Auto busy', format='sprint',
+                            starts_at=now - 30, auto_start=True).json['event']
+        self.app.extensions['p0_calendar_tick'](now)
+        self.assertEqual('pending', self._event(manual['id'])['status'])
+        self.assertIsNone(self._event(manual['id'])['error'])
+        self.assertEqual('missed', self._event(auto['id'])['status'])
+        missed = self._audit('calendar.missed')
+        self.assertEqual(1, len(missed))
+        self.assertEqual(auto['id'], missed[0]['detail']['id'])
+        self.assertEqual([], self.applied)
+
+    def test_tick_due_manual_event_still_preannounces_once(self):
+        self._set_phase('idle')
+        now = int(time.time())
+        event = self._create(title='Manual soon', format='sprint',
+                             starts_at=now + 300, announce_min=10,
+                             auto_start=False).json['event']
+        self.app.extensions['p0_calendar_tick'](now)
+        self.app.extensions['p0_calendar_tick'](now)
+        self.assertEqual(1, len(self.announced))
+        self.assertEqual(event['id'], self.announced[0]['id'])
+        self.assertEqual('pending', self._event(event['id'])['status'])
 
     def test_tick_busy_phase_marks_due_auto_event_missed(self):
         self._set_phase('racing')
@@ -439,6 +602,9 @@ class CalendarAutoStartIntegrationTests(unittest.TestCase):
         self.assertIn('id="p0-calendar-auto-start"', race_fields)
         self.assertIn('type="checkbox"', race_fields)
         self.assertIn('Запускать автоматически при ≥2 игроках', race_fields)
+        self.assertIn('id="p0-calendar-auto-start-hint"', race_fields)
+        self.assertIn('Без галочки заезд запускается только вручную кнопкой «Запустить».',
+                      race_fields)
         self.assertIn('onchange="p0CalendarKindChanged()"', pane)
 
     def test_js_wires_auto_start_payload_toggle_and_badge(self):
@@ -463,6 +629,9 @@ class CalendarAutoStartIntegrationTests(unittest.TestCase):
         self.assertNotIn('p0-calendar-auto-badge', card_body)
         self.assertIn("'Авто-старт: вкл'", card_body)
         self.assertIn("'Авто-старт: выкл'", card_body)
+        self.assertIn("'Заезд запускается только вручную'", card_body)
+        self.assertIn("'Запускать автоматически при ≥2 игроках'", card_body)
+        self.assertIn('autoStartTitle', card_body)
 
         self.assertIn('function p0CalendarToggleAutoStart(id, button)', script)
         toggle_start = script.index('function p0CalendarToggleAutoStart(id, button)')

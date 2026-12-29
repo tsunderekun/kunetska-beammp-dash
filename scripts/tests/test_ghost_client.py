@@ -45,6 +45,13 @@ class GhostClientTests(unittest.TestCase):
         ):
             self.assertIn('PASS ' + name, self.text)
 
+    def test_two_ghost_targets_expire_and_clear_independently(self):
+        for name in (
+            'two_ghost_targets_expire_independently',
+            'two_ghost_targets_cleared_on_stop_reconnect_prepare',
+        ):
+            self.assertIn('PASS ' + name, self.text)
+
     def test_server_ghost_event_targets_pid(self):
         self.assertIn('PASS ke_ghost_targets_pid_for_12s', self.text)
         self.assertIn('PASS ke_ghost_uses_payload_duration', self.text)

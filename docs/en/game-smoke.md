@@ -106,6 +106,20 @@ The `settings.txt` fixture is built for the selected format: `race_format`, `che
 
 The built-in BeamNG MCP server (`enableMcp`, port `29292`) opens the port and answers `GET /` in the tested build 0.41.0.0, but `GET/POST /mcp` requests hang (the HTTP handler is not picked up by the `mcp_server` extension). The transport is therefore `-luastdin`; when MCP is fixed it can be added as a separate transport without changing checks and fixture. Do not use `Ctrl+L` in the game: reloading Lua breaks the BeamMP session and kicks you from the server.
 
+## Checks with multiple participants
+
+Run these local tests from the repository root to simulate BeamMP events:
+
+```bash
+python -m unittest scripts.tests.test_client_pick scripts.tests.test_car_vote_server scripts.tests.test_ghost_client scripts.tests.test_ghost_server scripts.tests.test_heat_final -v
+```
+
+Use a disposable server to verify rendering and physics. Run these scenarios separately from the single-client script:
+
+1. Connect two players with `hud=0` and ready-check enabled. Start with an empty layout on one client and an existing HUD on the other. Check that the lobby has no leaderboard and `/ke` leaves settings closed. Confirm readiness on both clients on the first race. Try `car_pick_mode=player`, then reconnect and try `vote`. Check that the prompts close on cancellation or start. In roulette mode the car should spawn without waiting for the animation. Repeat with `hud=1` and check the leaderboard.
+2. From both clients, check that cars pass through each other for 12 seconds after the start and after recovery. Collisions should resume once the window expires. Stop a race during ghosting and check that the effect clears.
+3. Run `heat_final` with three players. After qualifying and the break, the two best finishers should enter the final. Check that both stages have separate results in history.
+
 ## Limitations
 
 The script checks the protocol and client logic of formats/checkpoints/finish, not driving physics. Teleports between CP create `route jump`, so the test `settings.txt` always has `cut_mode=off`, `repair_mode=allow`, `cut_limit=0`; the live server keeps its normal rules.

@@ -1,5 +1,5 @@
 ﻿<template>
-  <div class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`, `kl-format-${raceFormat || 'none'}`, `kl-zoom-${hudPrefs.scale}`, { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen }]" :style="hudStyleVars">
+  <div v-if="modulesHud" class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`, `kl-format-${raceFormat || 'none'}`, `kl-zoom-${hudPrefs.scale}`, { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen }]" :style="hudStyleVars">
     <header class="kl-header">
       <div class="kl-head-main">
         <div class="kl-head-left">
@@ -11,6 +11,11 @@
           <button v-if="resultReopenVisible" type="button" class="kl-reopen" :title="t('Показать итоги заезда', 'Show race results')" @click="reopenResult">{{ t('Итоги', 'Results') }}</button>
           <button type="button" class="kl-gear" :class="{ 'kl-gear-on': settingsOpen }" :title="t('Настройки HUD', 'HUD settings') + ' (/ke)'" :aria-label="t('Настройки HUD', 'HUD settings')" :aria-expanded="settingsOpen" @click="toggleSettings"
           ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zm7.6 4.7v-2.2l-2-.5a5.8 5.8 0 0 0-.7-1.6l1.1-1.8-1.6-1.6-1.8 1.1a5.8 5.8 0 0 0-1.6-.7l-.5-2H9.3l-.5 2a5.8 5.8 0 0 0-1.6.7L5.4 7 3.8 8.6 4.9 10.4a5.8 5.8 0 0 0-.7 1.6l-2 .5v2.2l2 .5c.2.6.4 1.1.7 1.6l-1.1 1.8 1.6 1.6 1.8-1.1c.5.3 1 .5 1.6.7l.5 2h2.2l.5-2c.6-.2 1.1-.4 1.6-.7l1.8 1.1 1.6-1.6-1.1-1.8c.3-.5.5-1 .7-1.6l2-.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
+          <div class="kl-screen-switch" role="tablist">
+            <button type="button" class="kl-screen-btn" @click="prevScreen" :aria-label="t('Предыдущий экран', 'Previous screen')">‹</button>
+            <span class="kl-screen-label">{{ hudScreenLabel }}</span>
+            <button type="button" class="kl-screen-btn" @click="nextScreen" :aria-label="t('Следующий экран', 'Next screen')">›</button>
+          </div>
         </div>
       </div>
       <div v-if="phase === 'racing' || (!isCompact && (trackName || fairnessLimit > 0 || fairnessViolationText))" class="kl-head-extra">
@@ -23,6 +28,8 @@
       </div>
     </header>
 
+    <!-- Screen: Races (leaderboard, lobby actions, race soundtrack). -->
+    <div v-if="hudScreen === 'races'" class="kl-screen kl-screen--races">
     <!-- Ring format: lap counter, current lap clock and best lap. In-flow under
          the header, so it never covers the table, abilities or speedometer.
          Lua pushes KunetskaRing on prepare/GO/laps/finish/stop. -->
@@ -120,8 +127,41 @@
       <button v-if="musicHintVisible" type="button" class="kl-music-hint" @click="onMusicHintClick">{{ t('нажми, чтобы включить музыку', 'click to start the music') }}</button>
     </div>
     <div v-else-if="hudPrefs.showMusic && !isCompact && musicNoTracks" class="kl-music kl-music-empty" :title="t('Локальный плейлист не найден: добавь треки в art/sound/race', 'No local playlist: add tracks to art/sound/race')">{{ t('нет треков', 'no tracks') }}</div>
+    </div>
+
+    <!-- Screen: Work (solo taxi/delivery missions). -->
+    <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
+      <div class="kl-work-content">
+        <template v-if="missionActive">
+          <div class="km-panel km-panel--inline" role="region" :aria-label="t('Миссия', 'Mission')">
+            <header class="km-head">
+              <span class="km-dot" :class="`km-dot--${missionFormat}`"></span>
+              <span class="km-title">{{ missionFormat === 'taxi' ? t('ТАКСИ', 'TAXI') : t('ДОСТАВКА', 'DELIVERY') }}</span>
+              <span class="km-tariff">{{ missionTariffLabel }}</span>
+            </header>
+            <div class="km-stage">{{ stageLabel }}</div>
+            <div v-if="missionPassenger" class="km-passenger">{{ missionFormat === 'taxi' ? t('Пассажир: ', 'Passenger: ') : t('Груз: ', 'Cargo: ') }}{{ missionPassenger }}</div>
+            <div v-if="missionDestination && missionStage !== 'to_pickup'" class="km-dest">{{ t('До: ', 'To: ') }}{{ missionDestination }}</div>
+            <div class="km-stars">{{ starsDisplay }}</div>
+            <div v-if="promptLabel" class="km-prompt" role="status">{{ promptLabel }}</div>
+          </div>
+        </template>
+        <template v-else>
+          <div class="kl-work-idle">
+            <p class="kl-work-hint">{{ t('Нет активной миссии', 'No active mission') }}</p>
+            <div class="kl-work-actions">
+              <button type="button" class="kl-action-btn" @click="startMission('taxi')">{{ t('Такси', 'Taxi') }}</button>
+              <button type="button" class="kl-action-btn" @click="startMission('delivery')">{{ t('Доставка', 'Delivery') }}</button>
+              <button type="button" class="kl-action-btn" @click="requestProfile()">{{ t('Профиль', 'Profile') }}</button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
   </div>
 
+  <!-- Everything outside the server-required windows is hidden at hud=0. -->
+  <template v-if="modulesHud">
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
   <Teleport to="body">
     <Transition name="ki-fade">
@@ -635,6 +675,7 @@
       </div>
     </Transition>
   </Teleport>
+  </template>
 
   <!-- Player car pick / car vote: shared overlay on the .kcp-* card grid. -->
   <Teleport to="body">
@@ -741,6 +782,27 @@
     </Transition>
   </Teleport>
 
+  <Teleport to="body">
+    <Transition name="krc-fade">
+      <div v-if="profileOpen && profileData" class="km-overlay" @click.self="closeProfile">
+        <div class="km-panel km-profile" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Профиль таксиста', 'Driver profile')">
+          <header class="km-head">
+            <span class="km-dot"></span>
+            <span class="km-title">{{ t('ПРОФИЛЬ ТАКСИСТА', 'DRIVER PROFILE') }}</span>
+            <button type="button" class="km-close" @click="closeProfile" :aria-label="t('Закрыть', 'Close')">×</button>
+          </header>
+          <div class="km-profile-grid">
+            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.avgStars.toFixed(1) }}★</span><span class="km-profile-label">{{ t('Рейтинг', 'Rating') }}</span></div>
+            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.total }}</span><span class="km-profile-label">{{ t('Миссий', 'Missions') }}</span></div>
+            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.score }}</span><span class="km-profile-label">{{ t('Заработано', 'Earned') }}</span></div>
+            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.bestStreak }}</span><span class="km-profile-label">{{ t('Лучшая серия', 'Best streak') }}</span></div>
+            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.failures }}</span><span class="km-profile-label">{{ t('Провалов', 'Failures') }}</span></div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
   <!-- Ready-check before the start: countdown, "Готовы N/M" and the local vote.
        The overlay is pointer-transparent; only the panel takes clicks, so the
        prompt never blocks driving input. The server owns the actual result. -->
@@ -779,6 +841,7 @@
   <!-- Settings popover: opened by the header gear or /ke. It is teleported so
        the small HUD app never clips it. Panel-only pointer events, like the
        ready/proposal dialogs, so it never blocks game input. -->
+  <template v-if="modulesHud">
   <Teleport to="body">
     <Transition name="kst-fade">
       <div v-if="settingsOpen" class="kst-overlay">
@@ -857,6 +920,7 @@
       </div>
     </Transition>
   </Teleport>
+  </template>
 </template>
 
 <script setup>
@@ -879,6 +943,7 @@ import { createCarPick } from './hud/carPick.js'
 import { createCarVote } from './hud/carVote.js'
 import { createRace } from './hud/race.js'
 import { createClocks } from './hud/clock.js'
+import { createMissions } from './hud/missions.js'
 
 const events = useEvents()
 const { api: bridgeApi } = useBridge()
@@ -898,14 +963,16 @@ const result = createResult(core, state, effects, lobby)
 const carPick = createCarPick(core)
 const carVote = createCarVote(core)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
+const missions = createMissions(core)
 
-const { hudPrefs, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
+const { hudScreen, hudScreenLabel, prevScreen, nextScreen, setScreen,
+  hudPrefs, modulesHud, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
   applyHudOpacity, loadHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
   onOpacityInput, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs, resetHudPrefs,
-  toggleSettings, closeSettings, applyLanguage,
+  toggleSettings, closeSettings, applyLanguage, applyModuleState,
   applyUiCommand, applyUiSync, localizeModeLabel, engineLua } = core
 
-const { mode, phase, elapsed, players, recoverCooldown, intro, introVisible, countdown,
+const { mode, phase, raceFormat, elapsed, players, recoverCooldown, intro, introVisible, countdown,
   countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, headerTitle, trackName, phaseLabel,
   emptyLabel, proposeVisible, isCountdownGo, dragCountdown, resultFooter, applyRaceFormat,
   applyRaceTrack, fmtTime, fmtDist, fmtScore, fmtPenalty, rowClass } = state
@@ -919,10 +986,10 @@ const { sphereVolume, loadSphereVolume, reloadSphereVolume, onSphereVolumeInput,
 
 const { rouletteVisible, rouletteStage, rouletteDone, rouletteModel, rouletteConfig, rouletteColor,
   mysteryVisible, mysteryLabel, mysteryDurationMs, mysteryRunId, rouletteColorLabel,
-  clearRouletteTimers, applyRoulette, clearMysteryTimers, applyMystery } = effects
+  clearRouletteTimers, hideRoulette, applyRoulette, clearMysteryTimers, hideMystery, applyMystery } = effects
 
 const { boostVisible, boostCharges, boostMax, boostLevel, boostBarPct, applyBoost, useBoost,
-  clearRecoverTimer, useRecover } = boost
+  clearRecoverTimer, resetBoostPanel, clearRecoverCooldown, useRecover } = boost
 
 const { abilityList, abilitiesVisible, abilityTone, abilityCoolPct, abilityTitle, hideAbilities,
   applyAbilities, useAbility } = abilities
@@ -932,7 +999,7 @@ const { fairnessResets, fairnessLimit, fairnessNotice, fairnessViolation, fairne
   applyFairnessReset } = fairness
 
 const { readyOpen, readySeconds, readyCount, readyTotal, readyRequired, readyVote, readyBarPct,
-  readyBarPercent, readyRemaining, hideReadyCheck, voteReady, applyReadyCheck } = ready
+  readyBarPercent, readyRemaining, readyReached, hideReadyCheck, voteReady, applyReadyCheck } = ready
 
 const { ringLap, ringTotal, ringLastLap, ringBestLap, ringFinished, ringPanelVisible, ringTimeValue,
   ringAriaLabel, fmtLapTime, hideRing, applyRing } = ring
@@ -948,7 +1015,7 @@ const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, propos
   mapVoteChoice, duelPlayers, duelPickerOpen, duelPickerSelection, duelWaitingOpen, duelTargetName,
   duelWaitSeconds, duelWaitPct, duelInviteOpen, duelInviteFromName, duelInviteSeconds, duelInvitePct,
   clearProposalTimer, clearProposalConfigsTimer, clearMapOptionsTimer, clearDuelLoadTimer,
-  duelPlayersLoading, duelPlayersError,
+  duelPlayersLoading, duelPlayersError, hideProposal,
   openProposalPicker, closeProposalPicker, retryProposalConfigs, selectProposalConfig,
   setProposalFilter, applyProposalConfigs, applyProposal, proposeRace, voteRace,
   mapOptionMeta, selectMapOption, setMapFilter, applyMapOptions, openMapPicker, closeMapPicker,
@@ -977,6 +1044,60 @@ const ringClockSource = { time: ringTimeValue, fmt: fmtLapTime }
 const elapsedSource = { time: elapsed, fmt: fmtTime }
 
 const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
+
+const { missionActive, missionFormat, missionTariff, missionStage,
+  missionPassenger, missionDestination, missionStars, missionScore,
+  missionPrompt, profileOpen, profileData,
+  missionTariffLabel, stageLabel, starsDisplay, promptLabel,
+  applyMission, applyMissionProfile,
+  startMission, requestProfile, closeProfile } = missions
+
+// Auto-switch screens: joining a race flips to the leaderboard, starting a
+// solo mission flips to the work panel, so the relevant content is always
+// in view without a manual toggle.
+watch(phase, (val, old) => {
+  if ((val === 'countdown' || val === 'racing') && val !== old) {
+    setScreen('races')
+  }
+})
+watch(missionActive, (val) => {
+  if (val) setScreen('work')
+})
+
+// hud=0 hides the leaderboard and every extra panel but keeps ready-check,
+// car pick and car vote. Drop the hidden UI and its timers on disable so a
+// later hud=1 starts clean instead of reviving stale overlays.
+function applyModules(payload) {
+  const next = applyModuleState(payload)
+  if (next) return
+  applyIntro({ show: false })
+  applyCountdown({ show: false })
+  if (rouletteVisible.value) hideRoulette()
+  else clearRouletteTimers()
+  hideMystery()
+  resetBoostPanel()
+  clearRecoverCooldown()
+  hideAbilities()
+  hideRing()
+  resetFairnessHud()
+  resetFairnessViolation()
+  hideProposal()
+  closeProposalPicker()
+  clearProposalConfigsTimer()
+  closeMapPicker()
+  clearMapOptionsTimer()
+  hideMapVote()
+  closeDuelOverlays()
+  clearDuelLoadTimer()
+  dismissResult()
+  hideTrackVote()
+  players.value = []
+  phase.value = 'idle'
+  elapsed.value = 0
+  raceFormat.value = ''
+  trackName.value = ''
+  intro.value = null
+}
 
 // Settings toggles are grouped and data-driven so the template stays inside
 // its budget and `/ke` reads as one short list of labelled sections.
@@ -1144,7 +1265,10 @@ onMounted(() => {
   events.on('KunetskaTrackVote', applyTrackVote)
   events.on('KunetskaCarPick', applyCarPick)
   events.on('KunetskaCarVote', applyCarVote)
+  events.on('KunetskaMission', applyMission)
+  events.on('KunetskaMissionProfile', applyMissionProfile)
   events.on('KunetskaLanguage', applyLanguage)
+  events.on('KunetskaModules', applyModules)
   events.on('KunetskaUiCommand', applyUiCommand)
   events.on('KunetskaUiSync', applyUiSync)
   // Smooth the on-screen timer between the 1 Hz server packets.
@@ -1187,6 +1311,8 @@ onMounted(() => {
   engineLua('ke_duelHudReady()')
   // A HUD mounted mid-race asks Lua for the current class ability roster.
   engineLua('ke_ability_request()')
+  // A late-mounted HUD restores the active solo mission and its profile prompt.
+  engineLua('ke_mission_hud_ready()')
   // Restore the local language override and announce this HUD to Lua. The
   // language event is the default (server) language until a local choice wins.
   pushLanguageToLua('init')
@@ -1258,7 +1384,10 @@ onUnmounted(() => {
   events.off('KunetskaTrackVote', applyTrackVote)
   events.off('KunetskaCarPick', applyCarPick)
   events.off('KunetskaCarVote', applyCarVote)
+  events.off('KunetskaMission', applyMission)
+  events.off('KunetskaMissionProfile', applyMissionProfile)
   events.off('KunetskaLanguage', applyLanguage)
+  events.off('KunetskaModules', applyModules)
   events.off('KunetskaUiCommand', applyUiCommand)
   events.off('KunetskaUiSync', applyUiSync)
   if (hudKeydownHandler) {

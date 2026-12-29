@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from scripts.dashboard_assets import bundle_index
 from scripts.hud_assets import hud_assets
 

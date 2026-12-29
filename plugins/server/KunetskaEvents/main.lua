@@ -150,6 +150,21 @@ KE.const.CAR_VOTE_MAX_ROUNDS = 2
 KE.const.CAR_VOTE_MAX_CHOICES = 9
 KE.const.CAR_VOTE_TIEBREAK = "rerun"
 
+-- Solo missions (Beam.Taxi / Beam.Delivery)
+KE.const.MISSION_TARIFFS = {
+    econom      = { maxHp = 100, base = 50,  perKm = 25,  ru = "Эконом",   en = "Economy" },
+    comfort     = { maxHp = 200, base = 80,  perKm = 40,  ru = "Комфорт",  en = "Comfort" },
+    comfortPlus = { maxHp = 300, base = 120, perKm = 60,  ru = "Комфорт+", en = "Comfort+" },
+    business    = { maxHp = 1e9, base = 200, perKm = 100, ru = "Бизнес",   en = "Business" },
+    cargo       = { maxHp = 1e9, base = 80,  perKm = 40,  ru = "Груз",     en = "Cargo" },
+}
+KE.const.MISSION_STAR_MULT = { [5] = 1.2, [4] = 0.9, [3] = 0.75, [2] = 0.5, [1] = 0.25 }
+KE.const.MISSION_NAMES = { "Анна", "Мария", "Иван", "Сергей", "Ольга", "Дмитрий", "Елена", "Павел" }
+KE.const.MISSION_DESTINATIONS = { "ТЦ Меркурий", "Аэропорт", "Вокзал", "Больница", "Университет", "Порт", "Стадион", "Рынок" }
+KE.const.MISSION_CARGO = { "Мебель", "Продукты", "Электроника", "Стройматериалы", "Запчасти", "Одежда" }
+KE.const.MISSION_ARRIVE_RADIUS = 10
+KE.const.MISSION_DOOR_SECONDS = 1.5
+
 local function clampFinishTimeout(value)
     return math.max(KE.const.FINISH_TIMEOUT_MIN, math.min(KE.const.FINISH_TIMEOUT_MAX, tonumber(value) or KE.const.FINISH_TIMEOUT_DEFAULT))
 end
@@ -262,9 +277,12 @@ local state = {
     tracks_dedupe = true,
     current_track = nil,        -- cached track record used by the current race
     pending_library_track = nil, -- selected library track waiting for launch
+    drag_label = nil,           -- finish label set by the drag picker (cleared on format change)
     track_vote = nil,           -- active post-race track rating prompt snapshot
     track_assemblies = {},      -- [race_id] = incoming ke_track_submit chunks
     track_submit_done = {},     -- [race_id] = one submission attempt accepted
+    missions = {},      -- [pid] = active solo mission
+    mission_stats = {}, -- [pid] = { total=0, score=0, stars_sum=0, best_streak=0, streak=0, failures=0 }
 }
 
 -- Player-facing text is English unless settings.txt says language=ru. Code,
@@ -702,6 +720,9 @@ end
 -- without a schema change; the optional stage field keeps the raw event
 -- self-describing for future ingest work.
 KE.raceTrackLabel = function()
+    -- Derby has no finish/track: a leftover label from a previous drag or
+    -- point race must not appear in the derby race record.
+    if state.mode == "derby" then return "" end
     local label = state.finish and state.finish.label or ""
     local stage = state.heat_final and state.heat_final.stage
     if stage == "heat" then
@@ -1402,6 +1423,11 @@ local function saveFinishPoint()
     local f = io.open(KE.files.FINISH_FILE, "w")
     if not f then return end
     local label = tostring(state.finish.label or ""):gsub("[|\r\n]", " ")
+    -- Drag labels are ephemeral: the picker recomputes them, and a persisted
+    -- drag label would leak into the next non-drag race after a restart.
+    if state.drag_label and label == state.drag_label:gsub("[|\r\n]", " ") then
+        label = ""
+    end
     f:write(string.format("%.2f|%.2f|%.2f|%.1f|%s\n",
         finiteNum(state.finish.x) or 0, finiteNum(state.finish.y) or 0, finiteNum(state.finish.z) or 0,
         finiteNum(state.finish.radius or state.finish_radius) or 0,
@@ -5802,7 +5828,17 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
     state.finish_seq_counter = 0
     state.derby_hit_pairs = {}
     if state.race_format ~= "rally" then state.rally_surface = nil end
-    if state.race_format ~= "drag" then state.drag_dist = nil end
+    if state.race_format ~= "drag" then
+        state.drag_dist = nil
+        -- A leftover drag finish label must not leak into the next format's
+        -- track reporting (derby/heat_final showed "drag: 1/8 mile straight").
+        if state.drag_label then
+            if state.finish and state.finish.label == state.drag_label then
+                state.finish.label = ""
+            end
+            state.drag_label = nil
+        end
+    end
     MP.TriggerClientEvent(-1, "ke_race_format", state.race_format or "sprint")
     sendRallySurface(-1)
     if state.race_format == "rally" then
@@ -6264,7 +6300,9 @@ function ke_onSendDrag(playerID, data)
     local prevFinish = state.finish
     local prevFinishRadius = state.finish_radius
     local prevDragDist = state.drag_dist
+    local prevDragLabel = state.drag_label
     state.finish = { x = fxN, y = fyN, z = fzN, radius = r, label = dragLabel }
+    state.drag_label = dragLabel
     state.finish_radius = r
     state.drag_dist = dragDist
     if isEighth then
@@ -6281,6 +6319,7 @@ function ke_onSendDrag(playerID, data)
         state.finish = prevFinish
         state.finish_radius = prevFinishRadius
         state.drag_dist = prevDragDist
+        state.drag_label = prevDragLabel
         if pr.route_retry then state.route_retry = nil end
         KE.writeStateJson()
         return
@@ -10890,6 +10929,7 @@ function ke_onPlayerDisconnect(playerID, ...)
     -- before RemoveClient, so the leaving player is still listed there.
     if select("#", ...) > 0 or type(playerID) ~= "number" then return end
     if KE.rt.playerIds then KE.rt.playerIds[playerID] = nil end
+    state.missions[playerID] = nil
     KE.moderation.muteNotices[playerID] = nil
     local leaveName = MP.GetPlayerName(playerID) or (state.participants[playerID] and state.participants[playerID].name) or ("ID " .. tostring(playerID))
     KE.io.logEvent("player_leave", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(leaveName)))
@@ -12066,6 +12106,269 @@ function ke_onTick(playerID)
     end
 end
 
+-- ================= SOLO MISSIONS (Beam.Taxi / Beam.Delivery) =================
+KE.mission = {}
+
+function KE.mission.split(raw)
+    local parts = {}
+    for token in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
+        parts[#parts + 1] = token
+    end
+    return parts
+end
+
+function KE.mission.playerPos(pid)
+    local ok, pos = pcall(KE.integrity.vehicle, pid)
+    if ok and type(pos) == "table" and finiteNum(pos.x) and finiteNum(pos.y) and finiteNum(pos.z) then
+        return { x = pos.x, y = pos.y, z = pos.z }
+    end
+    return { x = 0, y = 0, z = 0 }
+end
+
+function KE.mission.distance(a, b)
+    local dx = (a.x or 0) - (b.x or 0)
+    local dy = (a.y or 0) - (b.y or 0)
+    local dz = (a.z or 0) - (b.z or 0)
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+function KE.mission.pick(list)
+    if type(list) ~= "table" or #list == 0 then return "" end
+    return tostring(list[math.random(1, #list)] or "")
+end
+
+function KE.mission.send(pid, payload)
+    MP.TriggerClientEvent(pid, "ke_mission", payload)
+end
+
+function KE.mission.finish(pid, reason, zero)
+    local m = state.missions[pid]
+    if not m then return end
+    local distance = finiteNum(m.distance) or 0
+    local startedAt = tonumber(m.started_at) or os.time()
+    local timeSec = math.max(0, os.time() - startedAt)
+    local stars = tonumber(m.stars) or 5
+    local score = 0
+    if zero then
+        stars = 0
+    elseif m.format == "delivery" then
+        local tariff = KE.const.MISSION_TARIFFS[m.tariff] or KE.const.MISSION_TARIFFS.cargo
+        local base = tariff.base + (distance / 1000) * tariff.perKm
+        local damage = math.max(0, math.min(100, tonumber(m.damage_pct) or 0))
+        score = math.floor(base * (100 - damage) / 100)
+    else
+        local tariff = KE.const.MISSION_TARIFFS[m.tariff] or KE.const.MISSION_TARIFFS.econom
+        local base = tariff.base + (distance / 1000) * tariff.perKm
+        score = math.floor(base * (KE.const.MISSION_STAR_MULT[stars] or 0))
+    end
+    local st = state.mission_stats[pid]
+    if not st then
+        st = { total = 0, score = 0, stars_sum = 0, best_streak = 0, streak = 0, failures = 0 }
+        state.mission_stats[pid] = st
+    end
+    st.total = (st.total or 0) + 1
+    st.score = (st.score or 0) + score
+    st.stars_sum = (st.stars_sum or 0) + stars
+    if score == 0 then
+        st.failures = (st.failures or 0) + 1
+        st.streak = 0
+    else
+        st.streak = (st.streak or 0) + 1
+        if st.streak > (st.best_streak or 0) then st.best_streak = st.streak end
+    end
+    st.tariff = m.tariff
+    KE.io.logEvent("mission_complete", string.format(
+        '{"pid":%d,"name":"%s","format":"%s","tariff":"%s","score":%d,"stars":%d,"distance":%.1f,"time":%d,"reason":"%s"}',
+        tonumber(pid) or 0, jsonEscape(MP.GetPlayerName(pid) or ""),
+        jsonEscape(m.format or ""), jsonEscape(m.tariff or ""),
+        score, stars, distance, timeSec, jsonEscape(reason or "")))
+    KE.mission.send(pid, string.format("end|%d|%d|%.0f|%d|%s", score, stars, distance, timeSec, tostring(reason or "")))
+    state.missions[pid] = nil
+end
+
+function ke_onMissionStart(playerID, data)
+    local players = MP.GetPlayers() or {}
+    if not players[playerID] then return end
+    local parts = KE.mission.split(data)
+    local format = tostring(parts[1] or ""):lower()
+    if format ~= "taxi" and format ~= "delivery" then return end
+    local hp = finiteNum(parts[2], 0, 1e9)
+    if not hp or hp <= 0 then return end
+    if state.missions[playerID] then
+        MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
+        return
+    end
+    local tariff
+    if format == "delivery" then
+        tariff = "cargo"
+    elseif hp <= KE.const.MISSION_TARIFFS.econom.maxHp then
+        tariff = "econom"
+    elseif hp <= KE.const.MISSION_TARIFFS.comfort.maxHp then
+        tariff = "comfort"
+    elseif hp <= KE.const.MISSION_TARIFFS.comfortPlus.maxHp then
+        tariff = "comfortPlus"
+    else
+        tariff = "business"
+    end
+    local origin = KE.mission.playerPos(playerID)
+    local cargo = format == "delivery"
+    local passenger = cargo and KE.mission.pick(KE.const.MISSION_CARGO)
+        or KE.mission.pick(KE.const.MISSION_NAMES)
+    local destination = KE.mission.pick(KE.const.MISSION_DESTINATIONS)
+    state.missions[playerID] = {
+        format = format,
+        tariff = tariff,
+        stage = "awaiting_pickup_point",
+        pickup = nil,
+        dropoff = nil,
+        passenger = passenger,
+        destination = destination,
+        started_at = os.time(),
+        stars = 5,
+        damage_pct = 0,
+        distance = 0,
+        door_open_at = nil,
+    }
+    KE.mission.send(playerID, string.format("request_point|pickup|200|800|%.1f|%.1f|%.1f",
+        origin.x, origin.y, origin.z))
+end
+
+function ke_onMissionPoint(playerID, data)
+    local m = state.missions[playerID]
+    if not m then return end
+    local waitingPickup = m.stage == "awaiting_pickup_point"
+    local waitingDropoff = m.stage == "awaiting_dropoff_point"
+    if not waitingPickup and not waitingDropoff then return end
+    local parts = KE.mission.split(data)
+    local x = finiteNum(parts[1], -1e6, 1e6)
+    local y = finiteNum(parts[2], -1e6, 1e6)
+    local z = finiteNum(parts[3], -1e6, 1e6)
+    if not (x and y and z) then
+        print("[KunetskaEvents] mission point: bad coords from pid=" .. tostring(playerID))
+        return
+    end
+    local point = { x = x, y = y, z = z }
+    if waitingPickup then
+        m.pickup = point
+        m.stage = "to_pickup"
+        KE.mission.send(playerID, string.format("start|%s|%s|%s|%.1f|%.1f|%.1f",
+            tostring(m.format or ""), tostring(m.tariff or ""),
+            tostring(m.passenger or ""), point.x, point.y, point.z))
+    else
+        m.dropoff = point
+        m.distance = KE.mission.distance(m.pickup or { x = 0, y = 0, z = 0 }, point)
+        m.stage = "to_dropoff"
+        KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s",
+            point.x, point.y, point.z, tostring(m.destination or "")))
+    end
+end
+
+function ke_onMissionArrive(playerID, data)
+    print("[KunetskaEvents] mission arrive called: pid=" .. tostring(playerID) .. " data=" .. tostring(data))
+    local m = state.missions[playerID]
+    if not m then
+        print("[KunetskaEvents] mission arrive: no mission for pid=" .. tostring(playerID))
+        return
+    end
+    if m.stage ~= "to_pickup" and m.stage ~= "to_dropoff" then return end
+    local parts = KE.mission.split(data)
+    local x = finiteNum(parts[1], -1e6, 1e6)
+    local y = finiteNum(parts[2], -1e6, 1e6)
+    local z = finiteNum(parts[3], -1e6, 1e6)
+    if not (x and y and z) then
+        print("[KunetskaEvents] mission arrive: bad coords from pid=" .. tostring(playerID))
+        return
+    end
+    local target = m.stage == "to_pickup" and m.pickup or m.dropoff
+    if not target then return end
+    local distance = KE.mission.distance({ x = x, y = y, z = z }, target)
+    if distance > (KE.const.MISSION_ARRIVE_RADIUS or 10) then
+        print("[KunetskaEvents] mission arrive: too far " .. string.format("%.1f", distance)
+            .. "m from target for pid=" .. tostring(playerID))
+        return
+    end
+    m.stage = m.stage == "to_pickup" and "loading" or "unloading"
+    m.door_open_at = os.time()
+    -- The mod handles the door cycle automatically: the passenger boards or
+    -- the cargo loads while the driver waits at the stop.
+    KE.mission.send(playerID, "prompt|wait_loading")
+end
+
+function ke_onMissionDoor(playerID, data)
+    local m = state.missions[playerID]
+    if not m then return end
+    local action = tostring(data or ""):lower()
+    if action == "open" then
+        if m.stage == "loading" or m.stage == "unloading" then
+            m.door_open_at = os.time()
+            KE.mission.send(playerID, "prompt|wait_loading")
+        end
+        return
+    end
+    if action ~= "close" then return end
+    if not m.door_open_at then return end
+    -- os.time() has 1-second resolution: the client's timer already enforces
+    -- the 1.5 s loading window, so a single-second gap here is sufficient.
+    if os.time() - m.door_open_at < 1 then
+        KE.mission.send(playerID, "prompt|wait_loading")
+        return
+    end
+    m.door_open_at = nil
+    if m.stage == "loading" then
+        local origin = m.pickup or { x = 0, y = 0, z = 0 }
+        m.stage = "awaiting_dropoff_point"
+        KE.mission.send(playerID, string.format("request_point|dropoff|500|3000|%.1f|%.1f|%.1f",
+            origin.x or 0, origin.y or 0, origin.z or 0))
+    elseif m.stage == "unloading" then
+        KE.mission.finish(playerID, "completed", false)
+    end
+end
+
+function ke_onMissionDamage(playerID, data)
+    local m = state.missions[playerID]
+    if not m then return end
+    local amount = finiteNum(data, 0, 1e6)
+    if not amount or amount <= 0 then return end
+    m.damage_pct = (tonumber(m.damage_pct) or 0) + amount
+    if m.format == "taxi" and m.damage_pct > 30 then
+        KE.mission.send(playerID, "abandoned|passenger_left")
+        KE.mission.finish(playerID, "passenger_left", true)
+        return
+    end
+    if m.format == "delivery" and m.damage_pct > 80 then
+        KE.mission.send(playerID, "abandoned|cargo_destroyed")
+        KE.mission.finish(playerID, "cargo_destroyed", true)
+        return
+    end
+    if amount > 3 then
+        m.stars = math.max(1, (tonumber(m.stars) or 5) - 1)
+    end
+end
+
+function ke_onMissionAbandon(playerID, data)
+    local m = state.missions[playerID]
+    if not m then return end
+    KE.mission.send(playerID, "abandoned|abandoned")
+    KE.mission.finish(playerID, "abandoned", true)
+end
+
+function ke_onMissionProfileRequest(playerID, data)
+    local st = state.mission_stats[playerID]
+    local total = st and tonumber(st.total) or 0
+    local score = st and tonumber(st.score) or 0
+    local starsSum = st and tonumber(st.stars_sum) or 0
+    local best = st and tonumber(st.best_streak) or 0
+    local failures = st and tonumber(st.failures) or 0
+    local avg = 0
+    if total > 0 then
+        avg = math.floor((starsSum / total) * 10 + 0.5) / 10
+    end
+    local active = state.missions[playerID]
+    local tariff = (st and st.tariff) or (active and active.tariff) or "econom"
+    KE.mission.send(playerID, string.format("profile|%d|%d|%.1f|%d|%d|%s",
+        total, score, avg, best, failures, tostring(tariff)))
+end
+
 function ke_onInit()
     loadSettings()
     loadFinishPoint()
@@ -12138,6 +12441,13 @@ function ke_onInit()
     MP.RegisterEvent("ke_propose_map", "ke_propose_map")
     MP.RegisterEvent("ke_vote_map", "ke_vote_map")
     MP.RegisterEvent("ke_tick", "ke_onTick")
+    MP.RegisterEvent("ke_mission_start", "ke_onMissionStart")
+    MP.RegisterEvent("ke_mission_point", "ke_onMissionPoint")
+    MP.RegisterEvent("ke_mission_arrive", "ke_onMissionArrive")
+    MP.RegisterEvent("ke_mission_door", "ke_onMissionDoor")
+    MP.RegisterEvent("ke_mission_damage", "ke_onMissionDamage")
+    MP.RegisterEvent("ke_mission_abandon", "ke_onMissionAbandon")
+    MP.RegisterEvent("ke_mission_profile_request", "ke_onMissionProfileRequest")
     MP.CreateEventTimer("ke_tick", 500)
     KE.time.broadcastTime(-1)
     KE.writeStateJson()

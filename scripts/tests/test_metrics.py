@@ -1,4 +1,3 @@
-import importlib
 import os
 import tempfile
 import time
@@ -7,6 +6,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from dashboard.metrics import MetricsStore
+from scripts.tests.dashboard_fixture import app as module
 
 
 class MetricsTests(unittest.TestCase):
@@ -49,9 +49,6 @@ class MetricsTests(unittest.TestCase):
 class MetricsApiTests(unittest.TestCase):
     def test_roles_and_bad_window(self):
         with tempfile.TemporaryDirectory() as temp:
-            env = {'KUNETSKA_DB_PATH': os.path.join(temp, 'p0.db')}
-            with patch.dict(os.environ, env), patch('threading.Thread.start'):
-                module = importlib.import_module('dashboard.app')
             store = MetricsStore(os.path.join(temp, 'metrics.db'))
             store.add(2, 3, 4, now=int(time.time()))
             with patch.object(module, 'metrics_store', store), patch.object(module, 'local_user_exists', return_value=False), patch.object(module, 'user_role', side_effect=lambda name: name):
@@ -67,7 +64,6 @@ class MetricsApiTests(unittest.TestCase):
                         self.assertEqual(client.get('/api/p0/metrics?minutes=' + bad).status_code, 400)
 
     def test_stopped_server_is_zero(self):
-        module = importlib.import_module('dashboard.app')
         with patch.object(module, 'get_server_process', return_value={'running': False}), patch.object(module, '_player_count') as count:
             self.assertEqual(module._status_metrics(), {'cpu': 0, 'mem_mb': 0, 'players': 0})
             count.assert_not_called()

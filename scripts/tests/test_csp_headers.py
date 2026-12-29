@@ -1,7 +1,7 @@
 """Content-Security-Policy header (phase 1) on dashboard responses."""
 import unittest
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 
 
 class CspHeaderTests(unittest.TestCase):

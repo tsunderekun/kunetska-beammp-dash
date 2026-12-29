@@ -152,7 +152,7 @@ class AudioBlueprintTests(unittest.TestCase):
 
 class AudioAppBoundaryTests(unittest.TestCase):
     def test_app_registers_blueprint_by_default_and_hides_card_when_disabled(self):
-        from dashboard import app as dashboard
+        from scripts.tests.dashboard_fixture import app as dashboard
         client = dashboard.app.test_client()
         with client.session_transaction() as sess:
             sess['user'] = 'admin'
@@ -172,7 +172,7 @@ class AudioAppBoundaryTests(unittest.TestCase):
                 self.assertNotIn('js/audio.js', disabled_html)
 
     def test_unauthenticated_unknown_api_path_is_404(self):
-        from dashboard import app as dashboard
+        from scripts.tests.dashboard_fixture import app as dashboard
         client = dashboard.app.test_client()
         response = client.get('/api/audio/not-a-real-route')
         self.assertEqual(404, response.status_code)
@@ -190,8 +190,7 @@ class AudioAppBoundaryTests(unittest.TestCase):
             "import json, sys\n"
             "sys.path.insert(0, %r)\n"
             "from unittest import mock\n"
-            "with mock.patch('threading.Thread.start'):\n"
-            "    import dashboard.app as d\n"
+            "from scripts.tests.dashboard_fixture import app as d\n"
             "c = d.app.test_client()\n"
             "anon = c.get('/api/audio/tracks').status_code\n"
             "with c.session_transaction() as s:\n"
@@ -205,13 +204,9 @@ class AudioAppBoundaryTests(unittest.TestCase):
             "'auth': auth, 'card': 'audio-module-card' in home, "
             "'script': 'js/audio.js' in home}))\n"
         ) % str(ROOT)
-        with tempfile.TemporaryDirectory() as temp:
-            env = dict(os.environ, KUNETSKA_AUDIO='0', BEAMMP_DIR=temp,
-                       KUNETSKA_DB_PATH=os.path.join(temp, 'test.db'),
-                       KUNETSKA_NOTIFY_PATH=os.path.join(temp, 'notify.json'),
-                       DASHBOARD_SECRET='test-key')
-            result = subprocess.run([sys.executable, '-c', code], capture_output=True,
-                                    text=True, env=env, cwd=str(ROOT), timeout=60)
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True,
+                                text=True, env=dict(os.environ, KUNETSKA_AUDIO='0'),
+                                cwd=str(ROOT), timeout=60)
         self.assertEqual(0, result.returncode, result.stderr[-1000:])
         data = json.loads(result.stdout.strip().splitlines()[-1])
         self.assertFalse(data['enabled'])
@@ -230,19 +225,12 @@ class AudioAppBoundaryTests(unittest.TestCase):
             "        return None\n"
             "sys.meta_path.insert(0, Block())\n"
             "sys.path.insert(0, %r)\n"
-            "from unittest import mock\n"
-            "with mock.patch('threading.Thread.start'):\n"
-            "    import dashboard.app as d\n"
+            "from scripts.tests.dashboard_fixture import app as d\n"
             "status = d.app.test_client().get('/api/audio/tracks').status_code\n"
             "print(json.dumps({'enabled': d.AUDIO_MODULE_ENABLED, 'status': status}))\n"
         ) % str(ROOT)
-        with tempfile.TemporaryDirectory() as temp:
-            env = dict(os.environ, BEAMMP_DIR=temp,
-                       KUNETSKA_DB_PATH=os.path.join(temp, 'test.db'),
-                       KUNETSKA_NOTIFY_PATH=os.path.join(temp, 'notify.json'),
-                       DASHBOARD_SECRET='test-key')
-            result = subprocess.run([sys.executable, '-c', code], capture_output=True,
-                                    text=True, env=env, cwd=str(ROOT), timeout=60)
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True,
+                                text=True, cwd=str(ROOT), timeout=60)
         self.assertEqual(0, result.returncode, result.stderr[-1000:])
         data = json.loads(result.stdout.strip().splitlines()[-1])
         self.assertFalse(data['enabled'])

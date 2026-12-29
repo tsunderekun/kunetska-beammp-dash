@@ -1,0 +1,13 @@
+# plugins/client/KunetskaEvents/ — клиентский мод и HUD
+
+Локальные правила для клиента. Общие правила — в корневом `AGENTS.md`.
+
+- Структура: `scripts/KunetskaEvents/modScript.lua` (точка входа, no-op заглушки на время загрузки), `lua/ge/extensions/kunetskaEvents.lua` (вся клиентская Lua-логика), `ui/modules/apps/KunetskaLeaderboard/` (HUD: `app.vue`, `hud/*.js`, `styles/app.scss`), `art/`, `settings/`.
+- **LuaJIT-лимиты:** `kunetskaEvents.lua` и `modScript.lua` — ≤200 верхнеуровневых `local`, <60 upvalue на функцию. Новое состояние — полями `M`, `M.ui`, `M._race`, `raceMusic`, `racePath` и т.п. Проверка: `python scripts/check_lua_limits.py`.
+- `engineLua(...)` принимает только простой вызов функции; новые мосты добавлять парой «глобальная функция в `kunetskaEvents.lua` + заглушка в `modScript.lua`» и покрывать Lua-harness-тестом.
+- HUD: `app.vue` — единственный SFC-вход, относительные импорты `hud/*.js`, один `<style scoped lang="scss" src="./styles/app.scss">`. **SCSS-партиалы через `@import`/`@use` не работают в рантайме BeamNG** (рантайм предзагружает только свой индекс SCSS) — стили держать в одном `styles/app.scss`.
+- **Бюджеты HUD** заданы в `scripts/hud_assets.py` (`HUD_BUDGETS`): `app.vue` ≤1500 строк, шаблон ≤1050, стиль ≤3000, модуль `hud/*.js` ≤900 (`lobby.js` ≤850), сумма `hud/*.js` ≤4600. Бюджеты не поднимать без причины; новые фичи выносить в отдельные модули осознанно.
+- HUD плоский: без blur/glass/декоративных свечений и тяжёлых эффектов; teleported-панели используют тот же моноширинный шрифт; RU/EN строки — через локальный `t(ru, en)`; `aria`-роли и клавиатурная навигация сохраняются.
+- HUD-приложение `KunetskaLeaderboard` автодобавляется в раскладку игрока (загрузка расширения, handshake модулей, старт миссии, `ke_ready_check`, выбор машины/голосование, оценка трассы, `/ke`) и переотправляет сохранённое состояние на `ke_uiHudReady`/`ke_readyCheckHudReady`; при правках не ломать этот путь.
+- Ассеты и звуки: `art/sound/` — рабочие файлы; музыкальные архивы и `KunetskaMusic.zip` в git не коммитить. Зимние паки — `plugins/client/winter/` (zip не коммитить).
+- Проверки: `python scripts/check_lua_limits.py`; `node --check` для `hud/*.js` выполняется в `test_hud_modularity.py` через `scripts/hud_assets.py` (`check_node_syntax`); профильные тесты `test_hud_modularity.py`, `test_hud_accessibility.py`, `test_hud_settings.py`, `test_car_pick_client.py`, `test_car_vote_client.py`, `test_car_vote_hud.py`, `test_duel_hud.py`, `test_ring_hud.py`, `test_track_ratings_client.py`; полный `python -m unittest discover -s scripts/tests -p "test_*.py"`. Игровой smoke — только на одноразовом тестовом сервере.

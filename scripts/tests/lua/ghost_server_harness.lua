@@ -458,6 +458,103 @@ report("derby_shield_spent_only_by_accepted_report",
     .. " dmg0=" .. tostring(part_num(0, "damage_points")))
 stop_race()
 
+-- 7. Two participants recover at different times during the same race: both
+-- ghost windows exist independently, ignore mutual contact, the earlier one
+-- expires while the later still protects its owner from incoming hits, and
+-- the later one expires on its own schedule.
+setup("sprint", false, { 0, 1, 2 },
+  "collision_mode=penalty\ncollision_both=1\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local twoRaceOk = to_racing()
+advance(13)
+reset_logs()
+ke_onRecoverReq(0, "")
+local twoBroadcast0 = event_count("ke_ghost", -1, "0|12") == 1
+advance(4)
+reset_logs()
+ke_onRecoverReq(1, "")
+local twoBroadcast1 = event_count("ke_ghost", -1, "1|12") == 1
+advance(1)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+ke_onPlayerHit(1, "50|0")
+local twoBothIgnored = event_count("ke_penalty", 0) == 0
+  and event_count("ke_penalty", 1) == 0
+  and (part_num(0, "penalty_sec") or 0) == 0
+  and (part_num(1, "penalty_sec") or 0) == 0
+  and incident_count("contact") == 0
+-- pid0 recovered 13 s ago (expired at 12 s), pid1 recovered 9 s ago (active).
+advance(8)
+reset_logs()
+ke_onPlayerHit(0, "50|2")
+local twoFirstExpired = event_count("ke_penalty", 0) == 1
+  and part_num(0, "penalty_sec") == 10
+ke_onPlayerHit(2, "50|1")
+local twoSecondStillProtected = event_count("ke_penalty", 2) == 0
+  and (part_num(2, "penalty_sec") or 0) == 0
+  and incident_count("contact") == 1
+advance(4)
+reset_logs()
+ke_onPlayerHit(2, "50|1")
+local twoSecondExpired = event_count("ke_penalty", 2) == 1
+  and part_num(2, "penalty_sec") == 10
+  and incident_count("contact") == 2
+report("two_recoveries_ghost_independently",
+  twoRaceOk and twoBroadcast0 and twoBroadcast1 and twoBothIgnored
+    and twoFirstExpired and twoSecondStillProtected and twoSecondExpired,
+  "race=" .. tostring(twoRaceOk) .. " b0=" .. tostring(twoBroadcast0)
+    .. " b1=" .. tostring(twoBroadcast1) .. " both=" .. tostring(twoBothIgnored)
+    .. " first=" .. tostring(twoFirstExpired)
+    .. " secondProtected=" .. tostring(twoSecondStillProtected)
+    .. " second=" .. tostring(twoSecondExpired)
+    .. " inc=" .. tostring(incident_count("contact")))
+stop_race()
+
+-- 8. Disconnect/reconnect drops the racer from the ghosted participant list
+-- (rejoin mid-race is a spectator) and a fresh race after stop starts clean,
+-- with no stale ghost window from the previous attempt.
+setup("sprint", false, { 0, 1 },
+  "collision_mode=penalty\ncollision_both=1\n")
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local rejoinRaceOk = to_racing()
+advance(13)
+reset_logs()
+ke_onRecoverReq(0, "")
+local rejoinGhosted = event_count("ke_ghost", -1, "0|12") == 1
+advance(1)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local rejoinProtected = event_count("ke_penalty", 0) == 0
+  and incident_count("contact") == 0
+players[0] = nil
+ke_onPlayerDisconnect(0)
+players[0] = "Player0"
+ke_onPlayerJoin(0)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local rejoinSpectator = event_count("ke_penalty", 0) == 0
+  and incident_count("contact") == 0
+  and state_text():find('"pid":0,', 1, true) == nil
+stop_race()
+reset_logs()
+ke_onChatMessage(0, players[0] or "Player0", "/race")
+local freshRaceOk = to_racing()
+advance(13)
+reset_logs()
+ke_onPlayerHit(0, "50|1")
+local freshNotGhosted = event_count("ke_penalty", 0) == 1
+  and part_num(0, "penalty_sec") == 10
+report("ghost_reset_on_reconnect_and_stop",
+  rejoinRaceOk and rejoinGhosted and rejoinProtected and rejoinSpectator
+    and freshRaceOk and freshNotGhosted,
+  "race=" .. tostring(rejoinRaceOk) .. " ghosted=" .. tostring(rejoinGhosted)
+    .. " protected=" .. tostring(rejoinProtected)
+    .. " spectator=" .. tostring(rejoinSpectator)
+    .. " fresh=" .. tostring(freshRaceOk)
+    .. " notGhosted=" .. tostring(freshNotGhosted)
+    .. " pen0=" .. tostring(part_num(0, "penalty_sec")))
+stop_race()
+
 _G.results_text = table.concat(lines, "\n")
 _G.results_fail = failures
 _G.prints_text = table.concat(printed, "\n")

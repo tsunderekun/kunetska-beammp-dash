@@ -2487,7 +2487,10 @@
       actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-cancel" data-id="' + id + '"' +
         (operator ? '' : ' disabled aria-disabled="true"') + '>' + p0Esc(p0T('Отменить')) + '</button>';
       if (kind === 'race') {
-        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-auto-start" data-id="' + id + '" aria-pressed="' + (item.auto_start ? 'true' : 'false') + '"' +
+        var autoStartTitle = item.auto_start
+          ? p0T('Запускать автоматически при ≥2 игроках')
+          : p0T('Заезд запускается только вручную');
+        actions += '<button type="button" class="btn btn-sm" data-p0-action="calendar-auto-start" data-id="' + id + '" aria-pressed="' + (item.auto_start ? 'true' : 'false') + '" title="' + p0Esc(autoStartTitle) + '"' +
           (operator ? '' : ' disabled aria-disabled="true"') + '>' +
           p0Esc(p0T(item.auto_start ? 'Авто-старт: вкл' : 'Авто-старт: выкл')) + '</button>';
       }

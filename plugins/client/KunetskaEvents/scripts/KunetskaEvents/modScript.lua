@@ -38,6 +38,10 @@ if not ke_uiSettingsState then function ke_uiSettingsState() end end
 if not ke_send_car then function ke_send_car(model) return false end end
 if not ke_vote_car then function ke_vote_car(model) return false end end
 
+if not ke_mission_start then function ke_mission_start(format) return false end end
+if not ke_mission_profile then function ke_mission_profile() return false end end
+if not ke_mission_hud_ready then function ke_mission_hud_ready() end end
+
 -- registerCoreModule is deprecated in newer builds but still the reliable way
 -- to make BeamNG call onExtensionLoaded and keep the client event handlers
 -- registered. Dropping it silently broke ke_prepare/ke_pick_random_start.

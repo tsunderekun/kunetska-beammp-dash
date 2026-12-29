@@ -88,6 +88,15 @@ class HeatFinalHarnessTests(unittest.TestCase):
         self._passes('final_cancelled_without_two', 'final_cancelled_scores_heat',
                      'final_cancelled_writes_race_amend')
 
+    def test_three_player_finalist_disconnect_and_cancel(self):
+        self._passes(
+            'three_player_final_survives_finalist_disconnect',
+            'three_player_nonqualifier_online_final_still_cancelled',
+        )
+
+    def test_three_player_final_timeout_closes_without_hang(self):
+        self._passes('three_player_final_timeout_closes_without_hang')
+
     def test_heat_final_checkpoint_flow(self):
         self._passes('heat_final_cp_flow_and_diagnostics')
 

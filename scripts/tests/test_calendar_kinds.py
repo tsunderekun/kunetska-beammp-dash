@@ -113,6 +113,7 @@ class CalendarKindsApiTests(unittest.TestCase):
             events_state_path=self.state_path,
             announce_event=fake_announce,
             events_path=os.path.join(self.temp.name, 'events.ndjson'),
+            online_count=lambda: 2,
         )
         self.client = self.app.test_client()
         with self.client.session_transaction() as session:
@@ -280,7 +281,8 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_tick_starts_due_non_race_during_active_race_and_marks_race_missed(self):
         self._set_phase('racing')
         now = int(time.time())
-        race = self._create(title='Race', config_id='builtin:sprint', starts_at=now - 30).json['event']
+        race = self._create(title='Race', config_id='builtin:sprint', starts_at=now - 30,
+                            auto_start=True).json['event']
         roam = self._create(title='Roam', kind='free_roam', starts_at=now - 20).json['event']
         custom = self._create(title='Custom', kind='custom', starts_at=now - 10).json['event']
 
@@ -298,7 +300,8 @@ class CalendarKindsApiTests(unittest.TestCase):
     def test_tick_starts_race_and_non_race_when_idle(self):
         self._set_phase('idle')
         now = int(time.time())
-        race = self._create(title='Race', config_id='builtin:sprint', starts_at=now - 30).json['event']
+        race = self._create(title='Race', config_id='builtin:sprint', starts_at=now - 30,
+                            auto_start=True).json['event']
         roam = self._create(title='Roam', kind='free_roam', starts_at=now - 20).json['event']
 
         self.app.extensions['p0_calendar_tick'](now)

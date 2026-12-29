@@ -19,6 +19,8 @@ except ImportError:
 
 
 _CALENDAR_RUN_LOCK = threading.Lock()
+# Allow changes during announcements and server checks, up to the start decision.
+_CALENDAR_FLAG_LOCK = threading.Lock()
 _CALENDAR_START_PENDING_UNTIL = 0
 _CALENDAR_START_PENDING_SIGNATURE = None
 _CALENDAR_FORMATS = ('sprint', 'drag', 'rally', 'ring', 'derby', 'heat_final')
@@ -346,50 +348,51 @@ def calendar_tick(runtime, now):
             if event['starts_at'] > now or event['kind'] == 'race':
                 continue
             calendar_start_event(runtime, event, 'scheduler', 'scheduler')
-        # Race events keep the original single-start-per-tick semantics.
+        # Manual races still get their announcement but never consume a scheduler turn.
         for event in pending:
-            if event['starts_at'] > now or event['kind'] != 'race':
+            if event['starts_at'] > now or event['kind'] != 'race' or not event['auto_start']:
                 continue
             event_id = event['id']
             race_state = calendar_events_state(runtime)
+            phase = race_state.phase
             wait_reason = None
             if not race_state.server_running:
                 wait_reason = 'server_down'
-            elif race_state.stale_phase or race_state.phase in (None, 'unknown'):
+            elif race_state.stale_phase or phase in (None, 'unknown'):
                 wait_reason = 'state_stale'
-            if wait_reason:
-                # The server is down or its snapshot is stale: keep the due
-                # event pending instead of recording a false start/miss.
-                wait_key = 'calendar_wait_%s:%d' % (wait_reason, event_id)
+            idle = phase in events_state_mod.IDLE_PHASES
+            online = calendar_online_count(runtime) if idle and not wait_reason else 0
+            with _CALENDAR_FLAG_LOCK:
+                # The operator may have disabled auto-start since we read the list.
                 with core._DB_LOCK, core._connect(db_path) as conn:
-                    if core._setting(conn, wait_key) != '1':
-                        core._set_setting(conn, wait_key, '1')
-                        core._audit(conn, 'scheduler', 'calendar.wait_server',
-                                    {'id': event_id, 'reason': wait_reason,
-                                     'phase': race_state.raw_phase})
-                break
-            phase = race_state.phase
-            if phase not in events_state_mod.IDLE_PHASES:
-                with core._DB_LOCK, core._connect(db_path) as conn:
-                    conn.execute("UPDATE race_events SET status='missed',error=? WHERE id=? AND status='pending'",
-                                 ('Server busy at scheduled start (phase: %s)' % (phase or 'unknown'), event_id))
-                    core._audit(conn, 'scheduler', 'calendar.missed', {'id': event_id, 'phase': phase})
-                break
-            if event.get('auto_start'):
-                online = calendar_online_count(runtime)
-                if online < 2:
-                    # Opt-in auto-start waits for enough players instead of
-                    # expiring; audit the wait once per event, not per tick.
-                    wait_key = 'calendar_wait_players:' + str(event_id)
-                    with core._DB_LOCK, core._connect(db_path) as conn:
+                    if not conn.execute(
+                        "SELECT 1 FROM race_events WHERE id=? AND status='pending' AND auto_start=1",
+                        (event_id,)
+                    ).fetchone():
+                        continue
+                    if wait_reason:
+                        wait_key = 'calendar_wait_%s:%d' % (wait_reason, event_id)
+                        if core._setting(conn, wait_key) != '1':
+                            core._set_setting(conn, wait_key, '1')
+                            core._audit(conn, 'scheduler', 'calendar.wait_server',
+                                        {'id': event_id, 'reason': wait_reason,
+                                         'phase': race_state.raw_phase})
+                        break
+                    if not idle:
+                        conn.execute("UPDATE race_events SET status='missed',error=? WHERE id=? AND status='pending'",
+                                     ('Server busy at scheduled start (phase: %s)' % (phase or 'unknown'), event_id))
+                        core._audit(conn, 'scheduler', 'calendar.missed', {'id': event_id, 'phase': phase})
+                        break
+                    if online < 2:
+                        wait_key = 'calendar_wait_players:' + str(event_id)
                         if core._setting(conn, wait_key) != '1':
                             core._set_setting(conn, wait_key, '1')
                             core._audit(conn, 'scheduler', 'calendar.wait_players',
                                         {'id': event_id, 'online': online, 'min': 2})
-                    continue
-            if calendar_start_is_pending(runtime, now):
-                break
-            calendar_start_event(runtime, event, 'scheduler', 'scheduler')
+                        continue
+                if calendar_start_is_pending(runtime, now):
+                    break
+                calendar_start_event(runtime, event, 'scheduler', 'scheduler')
             # At most one due race start is queued per scheduler tick.
             break
     finally:
@@ -543,21 +546,22 @@ def register_calendar_routes(app, runtime):
             auto_start = bool(raw)
         else:
             raise ValueError('auto_start must be a boolean')
-        with core._DB_LOCK, core._connect(db_path) as conn:
-            row = conn.execute('SELECT status,kind FROM race_events WHERE id=?', (event_id,)).fetchone()
-            if not row:
-                return core._response_error('Calendar event not found', 404)
-            if (row['kind'] or 'race') != 'race':
-                return core._response_error('Auto-start is only available for race events', 409)
-            if row['status'] != 'pending':
-                return core._response_error('Only pending calendar events can be changed', 409)
-            conn.execute('UPDATE race_events SET auto_start=? WHERE id=?',
-                         (1 if auto_start else 0, event_id))
-            if auto_start:
-                conn.execute('DELETE FROM settings WHERE key=?',
-                             ('calendar_wait_players:' + str(event_id),))
-            core._audit(conn, session['user'], 'calendar.auto_start',
-                        {'id': event_id, 'auto_start': auto_start})
+        with _CALENDAR_FLAG_LOCK:
+            with core._DB_LOCK, core._connect(db_path) as conn:
+                row = conn.execute('SELECT status,kind FROM race_events WHERE id=?', (event_id,)).fetchone()
+                if not row:
+                    return core._response_error('Calendar event not found', 404)
+                if (row['kind'] or 'race') != 'race':
+                    return core._response_error('Auto-start is only available for race events', 409)
+                if row['status'] != 'pending':
+                    return core._response_error('Only pending calendar events can be changed', 409)
+                conn.execute('UPDATE race_events SET auto_start=? WHERE id=?',
+                             (1 if auto_start else 0, event_id))
+                if auto_start:
+                    conn.execute('DELETE FROM settings WHERE key=?',
+                                 ('calendar_wait_players:' + str(event_id),))
+                core._audit(conn, session['user'], 'calendar.auto_start',
+                            {'id': event_id, 'auto_start': auto_start})
         return jsonify({'success': True, 'id': event_id, 'auto_start': auto_start})
 
     @app.post('/api/p0/calendar/<int:event_id>/finish')

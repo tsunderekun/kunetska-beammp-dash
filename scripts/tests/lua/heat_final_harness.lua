@@ -637,6 +637,137 @@ do
   ke_onChatMessage(0, "Player0", "/stoprace")
 end
 
+-- ---------------------------------------------------------------------------
+-- 7. Three-player heat_final: top two qualify, one finalist disconnects
+--    mid-final, the remaining finalist finishes and the event closes.
+-- ---------------------------------------------------------------------------
+do
+  set_format("heat_final")
+  set_world({ 0, 1, 2 })
+  sent = {}
+  events = {}
+  start_race()
+  run_ticks(8)
+  local heat_open = state_phase() == "racing"
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  local heat_done = state_phase() == "intermission"
+  advance(10)
+  events = {}
+  ke_onTick()
+  local final_blob = participant_blob()
+  local final_two = state_phase() == "countdown" and participant_count() == 2
+    and final_blob:find('"name":"Player0"', 1, true) ~= nil
+    and final_blob:find('"name":"Player1"', 1, true) ~= nil
+    and final_blob:find('"name":"Player2"', 1, true) == nil
+  run_ticks(8)
+  local final_racing = state_phase() == "racing"
+  players[1] = nil
+  ke_onPlayerDisconnect(1)
+  local one_left = participant_count() == 1
+  local winner_mark = #sent
+  arrive(0, 2)
+  local closed = state_phase() == "finished"
+    and chat_has("Победитель: Player0", winner_mark)
+  local final_end = last_event("race_end") or ""
+  local final_logged = final_end:find('"reason":"all_finished"', 1, true) ~= nil
+    and final_end:find('"name":"Player0","place":1', 1, true) ~= nil
+    and final_end:find('"name":"Player1","place"', 1, true) == nil
+  run_ticks(3)
+  local stays_closed = state_phase() == "finished"
+  report("three_player_final_survives_finalist_disconnect",
+    heat_open and heat_done and final_two and final_racing and one_left
+      and closed and final_logged and stays_closed,
+    string.format("heat=%s/%s final=%s racing=%s left=%s closed=%s logged=%s stable=%s",
+      tostring(heat_open), tostring(heat_done), tostring(final_two),
+      tostring(final_racing), tostring(one_left), tostring(closed),
+      tostring(final_logged), tostring(stays_closed)))
+end
+
+-- ---------------------------------------------------------------------------
+-- 8. Three-player heat_final: the only other finalist disconnects during the
+--    intermission while the non-qualifier stays online. The final must still
+--    be cancelled, the heat scored, and no stage may hang.
+-- ---------------------------------------------------------------------------
+do
+  set_format("heat_final")
+  set_world({ 0, 1, 2 })
+  sent = {}
+  local start_mark = #events_text()
+  start_race()
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  local in_intermission = state_phase() == "intermission"
+  players[1] = nil
+  ke_onPlayerDisconnect(1)
+  local cancel_mark = #sent
+  advance(10)
+  ke_onTick()
+  local log = events_text():sub(start_mark + 1)
+  local amend_line = last_event("race_amend")
+  local closed = state_phase() == "finished"
+    and chat_has("Финал отменён", cancel_mark)
+  local scored = amend_line ~= nil
+    and amend_line:find('"stage":"heat"', 1, true) ~= nil
+    and amend_line:find('"name":"Player0"', 1, true) ~= nil
+    and amend_line:find('"score":11', 1, true) ~= nil
+  local single_stage = count_sub(log, '"type":"race_start"') == 1
+    and count_sub(log, '"type":"race_end"') == 1
+    and count_sub(log, '"type":"race_amend"') == 1
+  run_ticks(3)
+  local stays_closed = state_phase() == "finished"
+  report("three_player_nonqualifier_online_final_still_cancelled",
+    in_intermission and closed and scored and single_stage and stays_closed,
+    string.format("inter=%s closed=%s scored=%s stages=%s stable=%s amend=%s",
+      tostring(in_intermission), tostring(closed), tostring(scored),
+      tostring(single_stage), tostring(stays_closed), tostring(amend_line)))
+end
+
+-- ---------------------------------------------------------------------------
+-- 9. Three-player heat_final: in the final one finalist finishes and the other
+--    never crosses the line. The finish deadline closes the final instead of
+--    hanging the event.
+-- ---------------------------------------------------------------------------
+do
+  set_format("heat_final")
+  set_world({ 0, 1, 2 })
+  sent = {}
+  local start_mark = #events_text()
+  start_race()
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  advance(10)
+  ke_onTick()
+  run_ticks(8)
+  local final_racing = state_phase() == "racing"
+  local winner_mark = #sent
+  arrive(0, 5)
+  local still_racing = state_phase() == "racing"
+  local timeout_mark = #sent
+  run_ticks(31)
+  local log = events_text():sub(start_mark + 1)
+  local end_line = last_event("race_end") or ""
+  local timed_out = state_phase() == "finished"
+    and chat_has("Время финала истекло", timeout_mark)
+    and end_line:find('"reason":"timeout"', 1, true) ~= nil
+    and end_line:find('"name":"Player0","place":1', 1, true) ~= nil
+  local winner = chat_has("Победитель: Player0", winner_mark)
+  local two_stages = count_sub(log, '"type":"race_start"') == 2
+    and count_sub(log, '"type":"race_end"') == 2
+  run_ticks(3)
+  local stays_finished = state_phase() == "finished"
+  report("three_player_final_timeout_closes_without_hang",
+    final_racing and still_racing and timed_out and winner and two_stages and stays_finished,
+    string.format("racing=%s beforeTimeout=%s timedOut=%s winner=%s stages=%s stable=%s",
+      tostring(final_racing), tostring(still_racing), tostring(timed_out),
+      tostring(winner), tostring(two_stages), tostring(stays_finished)))
+end
+
 results_text = table.concat(lines, "\n")
 results_fail = failures
 prints_text = table.concat(printed, "\n")

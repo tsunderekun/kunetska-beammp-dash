@@ -2,7 +2,7 @@
 
 # Roadmap
 
-Updated: 2026-12-26.
+Updated: 2026-12-29.
 
 Release `v1.8.6`: P0, P1 and P2 are closed. P3 is closed. What went into the release (mod power estimation and `ke_car_stats`, Liquid Glass/Material themes, panel accessibility and motion, P2 panel, Linux installer, documentation cleanup) is in [releases/v1.8.6.md](releases/v1.8.6.md) (previous — [releases/v1.8.5.md](releases/v1.8.5.md)).
 
@@ -30,7 +30,7 @@ P0 is closed. For `drag` a client finds a straight 1/4 mile road from the map ro
 - [x] `powerups` runtime flag: events and tick are disabled, races run with `powerup_mode=off`.
 - [x] `history` runtime flag — dashboard-only, no restart; data, offset, seasons and snapshots are kept.
 - [x] `time` runtime flag: sync, persistence and time commands are disabled; the natural game clock stays.
-- [x] `hud` runtime flag: leaderboard auto-add and standings delivery are disabled; an already mounted app is not removed.
+- [x] `hud` runtime flag: hide the leaderboard while keeping ready-check, car selection and car voting available.
 - [x] `admin` is not gated: RBAC/audit are mandatory.
 - [ ] Physical split into separate BeamMP resources — not planned for the foreseeable future: we stay on model B (one resource + flags). Returning to model A only after a loader smoke test on the target BeamMP and a real need.
 
@@ -56,7 +56,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - [x] **Incident timeline.** Time, `race_id`, player, kind, details. Without video.
 - [x] **Interface languages.** English is the default; RU, DE, ES, PT-BR, FR and PL are selectable on the login page and in the panel. The choice is saved. User data, chat, logs and server text are not translated.
 - [x] **Resource history.** CPU, RAM and player samples every 10 s for 24 h; 30-minute sparklines in Status. No external chart library.
-- [x] **Mod versions and update check.** Version from `info.json` with a `bundle_version` fallback; a manual GitHub Releases check with a 6-hour cache. No auto-download.
+- [x] **Mod versions and update check.** Client version from the archive’s `info.json`; manual GitHub Releases check against the server’s `bundle_version` with a 6-hour cache. No auto-download.
 
 ## Not building
 
@@ -64,7 +64,6 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - **Video clips.** `.rpl` is a simulation recording, not video; server recording and rendering are unrealistic. We build the incident timeline instead.
 - **Auto `.rpl`.** The `core_replay` API in MP is not verified; postponed.
 - **Gating `admin`.** Turning off RBAC/audit gives lockout and lost traces. Only subfeatures as separate capabilities.
-- **Gating `hud` before capability split.** Right now it is leaderboard + music + result + proposal + boost in one app; turning it off removes everything.
 
 ## UI dashboard
 

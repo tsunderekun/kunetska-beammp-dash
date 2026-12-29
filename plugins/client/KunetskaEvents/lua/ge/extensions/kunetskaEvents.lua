@@ -119,6 +119,16 @@ M._emitUiSync = function()
     end)
 end
 
+-- Server module handshake for the HUD. hud=0 hides the leaderboard and all
+-- extra panels, but the ready-check, car pick and car vote windows stay live.
+M._emitModules = function()
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaModules", { hud = M.modulesHud == true })
+        end
+    end)
+end
+
 -- A HUD that mounted after ke_language asks for the last value instead of
 -- waiting for the next server packet. modScript keeps a no-op stub.
 function ke_languageHudReady()
@@ -2311,9 +2321,11 @@ local function applyPowerup(pu)
         M._mysteryEffect = eff
         M._mysteryToken = pu.token
         M._mysteryAt = os.clock() + (M._mysterySoundDuration or 5.0) + 0.05
-        pcall(function()
-            guihooks.trigger("KunetskaMystery", { show = true, duration = M._mysterySoundDuration or 5.0 })
-        end)
+        if M.modulesHud then
+            pcall(function()
+                guihooks.trigger("KunetskaMystery", { show = true, duration = M._mysterySoundDuration or 5.0 })
+            end)
+        end
         M._showToast("???", L("Колесо судьбы крутится... Что выпадет?", "The wheel of fate spins... what will you get?"), "info", 5)
         return
     end
@@ -2525,6 +2537,7 @@ M.ABILITY_MAX_SLOTS = 5
 M.abilityState = { show = false, className = "", abilities = {} }
 
 function M._emitAbilities()
+    if not M.modulesHud then return end
     local st = M.abilityState or { show = false, className = "", abilities = {} }
     local out = {}
     if st.show then
@@ -4932,6 +4945,7 @@ M.ke_uiSetMarkers = ke_uiSetMarkers
 -- finished, running }. `running` tells the HUD whether the local lap clock
 -- ticks (false during the countdown), `lap_time` is frozen on the final lap.
 M._emitRingHud = function(payload)
+    if not M.modulesHud then return end
     local data = payload or { show = false }
     if data.show == nil then data.show = true end
     pcall(function()
@@ -4962,7 +4976,7 @@ M._hideRouletteHud = function()
     M._rouletteHud = nil
     M._rouletteHudSentAt = nil
     M._rouletteHudResent = nil
-    if not had then return end
+    if not had or not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceRoulette", { show = false })
@@ -7362,8 +7376,15 @@ local hudAuto = {
     failedAt = 0,
 }
 
+-- With hud=0 the app is only pulled into the layout while one of the three
+-- required server-owned windows is active. No lobby/race auto-add outside them.
+M._hudWindowActive = function()
+    return (M._readyCheck.show and M._readyCheck.deadline > os.time())
+        or (M._carPick.show and M._carPick.deadline > os.time())
+        or (M._carVote.show and M._carVote.localDeadline > os.clock())
+end
+
 local function ensureLeaderboardHud()
-    if not M.modulesHud then return false end
     if hudAuto.done then return true end
     local api = extensions and extensions.ui_appLayouts
     if not (api and api.getAvailableLayouts and api.addApp) then return false end
@@ -7404,11 +7425,10 @@ local function ensureLeaderboardHud()
     return false
 end
 
--- isNewRace is true only from ke_prepare. onStandings re-queues every tick as
--- a safety net for late joiners, so it must NOT reset the try counter or the
--- auto-add would scan layouts forever instead of giving up.
+-- Repeated updates must not postpone an already scheduled layout check.
 local function queueLeaderboardHud(isNewRace)
-    if not M.modulesHud then return end
+    if not M.modulesHud and not M._hudWindowActive() then return end
+    if hudAuto.done or hudAuto.pending then return end
     if isNewRace then
         hudAuto.failed = false
         hudAuto.tries = 0
@@ -7420,13 +7440,17 @@ local function queueLeaderboardHud(isNewRace)
         hudAuto.failed = false
         hudAuto.tries = 0
     end
-    if hudAuto.done or hudAuto.failed then return end
     hudAuto.pending = true
     hudAuto.timer = 0
 end
 
 local function updateLeaderboardHud(dt)
     if not hudAuto.pending then return end
+    if not M.modulesHud and not M._hudWindowActive() then
+        hudAuto.pending = false
+        hudAuto.timer = 0
+        return
+    end
     hudAuto.timer = hudAuto.timer + dt
     if hudAuto.timer < 0.5 then return end
     hudAuto.timer = 0
@@ -7465,6 +7489,7 @@ function M.ke_ui_command(raw)
     elseif sub and sub ~= "" then
         return
     end
+    if not M.modulesHud and action ~= "lang" then return end
     if action == "toggle" then
         M.ui.settingsOpen = not M.ui.settingsOpen
         action = M.ui.settingsOpen and "open" or "close"
@@ -7507,6 +7532,7 @@ end
 -- once: the queue is drained here and never replayed by KunetskaUiSync.
 function ke_uiHudReady()
     M.ui.hudReady = true
+    M._emitModules()
     M._emitLanguage()
     M._emitRaceTrack()
     if M._trackVote and M._trackVote.show and M._emitTrackVote then
@@ -7592,6 +7618,7 @@ end
 
 
 pushRaceIntro = function()
+    if not M.modulesHud then return end
     pcall(function()
         if not (guihooks and guihooks.trigger) then return end
         if M._race.raceIntroVisible and M._race.raceIntro then
@@ -7618,6 +7645,7 @@ end
 
 -- Big centre countdown for the final seconds before GO.
 M._pushRaceCountdown = function(value, show)
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceCountdown", {
@@ -7630,6 +7658,7 @@ end
 
 -- Full-screen standings shown after the local player crosses the finish.
 M._pushRaceResult = function(show)
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceResult", { show = show and true or false })
@@ -8623,20 +8652,24 @@ local function onPrepare(rawData)
         for i, cfgKey in ipairs(M._roulette.configs or {}) do
             hudConfigs[i] = M._configDisplayName(model, cfgKey)
         end
-        M._rouletteHud = {
-            models = M._roulette.models,
-            configs = hudConfigs,
-            model = tostring(carName or model),
-            config = displayCfg,
-            color = string.format("#%02X%02X%02X", math.floor(pr * 255), math.floor(pg * 255), math.floor(pb * 255)),
-            countdown = M._roulette.cd or 0,
-        }
-        M._rouletteHudSentAt = os.clock()
-        M._rouletteHudResent = nil
-        pcall(function()
-            if not (guihooks and guihooks.trigger) then return end
-            guihooks.trigger("KunetskaRaceRoulette", M._rouletteHud)
-        end)
+        if M.modulesHud then
+            M._rouletteHud = {
+                models = M._roulette.models,
+                configs = hudConfigs,
+                model = tostring(carName or model),
+                config = displayCfg,
+                color = string.format("#%02X%02X%02X", math.floor(pr * 255), math.floor(pg * 255), math.floor(pb * 255)),
+                countdown = M._roulette.cd or 0,
+            }
+            M._rouletteHudSentAt = os.clock()
+            M._rouletteHudResent = nil
+            pcall(function()
+                if not (guihooks and guihooks.trigger) then return end
+                guihooks.trigger("KunetskaRaceRoulette", M._rouletteHud)
+            end)
+        else
+            M._rouletteHud = nil
+        end
         M._roulette = nil
     else
         -- Roll mode or no roulette data: never let stale spin data leak on.
@@ -9067,6 +9100,7 @@ local function onCountdown(val)
 end
 
 local function onStop(reason)
+    if M._resetMission then M._resetMission() end
     if M._hideRouletteHud then M._hideRouletteHud() end
     M._clearMarkers()
     M._rouletteHud = nil
@@ -9360,6 +9394,7 @@ end
 -- ke_duel_pick_route. Client -> server: ke_duel_request, ke_duel_challenge,
 -- ke_duel_respond, ke_duel_cancel, ke_duel_finish (route payload).
 M._duelEmit = function(name, payload)
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then guihooks.trigger(name, payload) end
     end)
@@ -9676,6 +9711,306 @@ local function addSafeHandler(name, handler)
     AddEventHandler(name, wrapper, source)
 end
 
+-- ================= SOLO MISSIONS: Beam.Taxi / Beam.Delivery =================
+-- Server wire protocol (ke_mission, pipe-delimited):
+--   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
+--   loaded|<dx>|<dy>|<dz>|<destination>
+--   prompt|<open_door|wait_loading|close_door>
+--   end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
+--   abandoned|<reason>
+--   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
+--   request_point|<pickup|dropoff>|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
+-- The reply is sent via ke_mission_point (<x>|<y>|<z>).
+M._resetMission = function(emit)
+    M._mission = {
+        active = false, format = nil, tariff = nil,
+        stage = nil, pickup = nil, dropoff = nil,
+        passenger = nil, destination = nil,
+        stars = 5, score = 0, target = nil,
+        doorOpenAt = nil, damage = 0, sharp = 0,
+        lastVel = nil, arriveSent = false, lastCheckAt = 0,
+        prompt = nil,
+        -- internal timers/telemetry
+        sharpCalmAt = nil, lastDmgCheckAt = nil, dmgPrev = nil,
+        doorStartedAt = nil, doorOpenSent = false, doorCloseSent = false,
+    }
+    if emit and M._emitMissionHud then M._emitMissionHud() end
+end
+M._resetMission()
+
+-- Server asks the client to choose a mission point on the road network. When
+-- the map has no drivable road in the requested ring (or the graph is
+-- unavailable), fall back to the old random ring so the mission never stalls.
+M._missionPickRoadPoint = function(pointType, minDist, maxDist, ox, oy, oz)
+    local kind = tostring(pointType or "pickup"):lower()
+    local mn = tonumber(minDist) or (kind == "dropoff" and 500 or 200)
+    local mx = tonumber(maxDist) or (kind == "dropoff" and 3000 or 800)
+    if mn ~= mn or mx ~= mx then mn, mx = 200, 800 end
+    if mn < 0 then mn = 0 end
+    if mx < mn then mn, mx = mx, mn end
+    local x0, y0, z0 = tonumber(ox) or 0, tonumber(oy) or 0, tonumber(oz) or 0
+    local function send(px, py, pz)
+        pcall(TriggerServerEvent, "ke_mission_point",
+            string.format("%.2f|%.2f|%.2f", px, py, pz))
+    end
+    local done = false
+    local ok, err = pcall(function()
+        local origin = vec3(x0, y0, z0)
+        local roads = collectRoadCandidates(origin, mn, mx, true)
+        if #roads > 0 then
+            local pick = roads[math.random(1, #roads)]
+            if pick and pick.pos then
+                send(pick.pos.x, pick.pos.y, pick.pos.z)
+                done = true
+            end
+        end
+    end)
+    if not ok and logClientError then
+        logClientError("mission_pick_road_point", err)
+    end
+    if done then return end
+    local angle = math.random() * math.pi * 2
+    local radius = mn + math.random() * math.max(0, mx - mn)
+    send(x0 + math.cos(angle) * radius, y0 + math.sin(angle) * radius, z0)
+end
+
+M._emitMissionHud = function()
+    local m = M._mission
+    if not m then return end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMission", {
+                active = m.active, format = m.format,
+                tariff = m.tariff, stage = m.stage,
+                passenger = m.passenger, destination = m.destination,
+                stars = m.stars, score = m.score,
+                prompt = m.prompt,
+            })
+        end
+    end)
+end
+
+function M.onMission(raw)
+    if type(raw) ~= "string" or raw == "" then return end
+    local p = {}
+    for token in (raw .. "|"):gmatch("([^|]*)|") do
+        p[#p + 1] = token
+    end
+    local kind = p[1] or ""
+    if kind == "start" then
+        M._resetMission()
+        local m = M._mission
+        m.active = true
+        m.format = p[2] or ""
+        m.tariff = p[3] or ""
+        m.passenger = p[4] or ""
+        local px, py, pz = tonumber(p[5]) or 0, tonumber(p[6]) or 0, tonumber(p[7]) or 0
+        m.pickup = { x = px, y = py, z = pz }
+        m.stage = "to_pickup"
+        m.target = m.pickup
+        m.arriveSent = false
+        m.prompt = nil
+        M._emitMissionHud()
+    elseif kind == "loaded" then
+        local m = M._mission
+        if not m then return end
+        local dx, dy, dz = tonumber(p[2]) or 0, tonumber(p[3]) or 0, tonumber(p[4]) or 0
+        m.dropoff = { x = dx, y = dy, z = dz }
+        m.destination = p[5] or m.destination
+        m.target = m.dropoff
+        m.stage = "to_dropoff"
+        m.arriveSent = false
+        m.doorStartedAt = nil
+        m.doorOpenSent = false
+        m.doorCloseSent = false
+        M._emitMissionHud()
+    elseif kind == "prompt" then
+        local m = M._mission
+        if not m then return end
+        m.prompt = p[2] or ""
+        -- The server flipped its stage when it sent the loading prompt;
+        -- mirror that here so the door timer and HUD pick up the new state.
+        if m.prompt == "wait_loading" then
+            if m.stage == "to_pickup" then
+                m.stage = "loading"
+            elseif m.stage == "to_dropoff" then
+                m.stage = "unloading"
+            end
+        end
+        M._emitMissionHud()
+    elseif kind == "end" then
+        local m = M._mission
+        local payload = {
+            active = false, ended = true,
+            format = m and m.format or nil,
+            tariff = m and m.tariff or nil,
+            score = tonumber(p[2]) or (m and m.score) or 0,
+            stars = tonumber(p[3]) or (m and m.stars) or 0,
+            distance = tonumber(p[4]) or 0,
+            time = tonumber(p[5]) or 0,
+            reason = p[6] or "",
+        }
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaMission", payload)
+            end
+        end)
+        M._resetMission()
+    elseif kind == "abandoned" then
+        local m = M._mission
+        local payload = {
+            active = false, abandoned = true,
+            format = m and m.format or nil,
+            reason = p[2] or "",
+        }
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaMission", payload)
+            end
+        end)
+        M._resetMission()
+    elseif kind == "profile" then
+        local prof = {
+            total = tonumber(p[2]) or 0,
+            score = tonumber(p[3]) or 0,
+            avg_stars = tonumber(p[4]) or 0,
+            best_streak = tonumber(p[5]) or 0,
+            failures = tonumber(p[6]) or 0,
+            tariff = p[7] or "",
+        }
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaMissionProfile", prof)
+            end
+        end)
+    elseif kind == "request_point" then
+        M._missionPickRoadPoint(p[2] or "pickup", p[3], p[4], p[5], p[6], p[7])
+    end
+end
+M._missionTick = function(dt)
+    local m = M._mission
+    if not m or not m.active then return end
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return end
+    local now = os.clock()
+    local pos = veh:getPosition()
+    local vel = veh:getVelocity()
+
+    -- 1. Arrival check every 0.5 s.
+    if (m.stage == "to_pickup" or m.stage == "to_dropoff") and m.target and not m.arriveSent
+        and pos and (now - (m.lastCheckAt or 0)) >= 0.5 then
+        m.lastCheckAt = now
+        local dx, dy = pos.x - m.target.x, pos.y - m.target.y
+        local dist2d = math.sqrt(dx * dx + dy * dy)
+        local speed = 1000
+        if vel then
+            speed = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z)
+        end
+        if dist2d <= 10 and speed < 1.0 then
+            m.arriveSent = true
+            pcall(TriggerServerEvent, "ke_mission_arrive",
+                string.format("%.2f|%.2f|%.2f", pos.x, pos.y, pos.z))
+        end
+    end
+
+    -- 2. Harsh acceleration / cornering detection every tick.
+    -- Only the horizontal plane: gravity during falls and teleports would
+    -- false-positive a z-axis check (9.8 m/s^2 is always above 8.0).
+    if vel then
+        if m.lastVel then
+            local step = tonumber(dt) or 0
+            if step <= 0 then step = 1 / 60 end
+            local ax = (vel.x - m.lastVel.x) / step
+            local ay = (vel.y - m.lastVel.y) / step
+            local accel = math.sqrt(ax * ax + ay * ay)
+            if accel > 8.0 then
+                m.sharp = (m.sharp or 0) + 1
+                m.sharpCalmAt = nil
+                pcall(TriggerServerEvent, "ke_mission_damage", "0.5")
+            elseif accel < 3.0 then
+                if not m.sharpCalmAt then m.sharpCalmAt = now end
+                if now - m.sharpCalmAt >= 3 then
+                    m.sharp = 0
+                    m.sharpCalmAt = nil
+                end
+            else
+                m.sharpCalmAt = nil
+            end
+        end
+        m.lastVel = { x = vel.x, y = vel.y, z = vel.z }
+    end
+
+    -- 3. Vehicle deformation check every 2 s.
+    if now - (m.lastDmgCheckAt or 0) >= 2 then
+        m.lastDmgCheckAt = now
+        local dmg = 0
+        if veh.getDeformation then
+            dmg = tonumber(veh:getDeformation()) or 0
+        end
+        if m.dmgPrev ~= nil and dmg > m.dmgPrev then
+            local delta = dmg - m.dmgPrev
+            pcall(TriggerServerEvent, "ke_mission_damage", tostring(delta))
+        end
+        m.dmgPrev = dmg
+        m.damage = dmg
+    end
+
+    -- 4. Door events while loading/unloading.
+    -- shortcut: door events on a timer, replace with real door state after in-game verification
+    if m.stage == "loading" or m.stage == "unloading" then
+        if not m.doorStartedAt then
+            m.doorStartedAt = now
+            m.doorOpenSent = false
+            m.doorCloseSent = false
+        end
+        local elapsed = now - m.doorStartedAt
+        if not m.doorOpenSent and elapsed >= 1.0 then
+            m.doorOpenSent = true
+            pcall(TriggerServerEvent, "ke_mission_door", "open")
+        end
+        if m.doorCloseSent ~= true and elapsed >= 2.5 then
+            m.doorCloseSent = true
+            pcall(TriggerServerEvent, "ke_mission_door", "close")
+        end
+    end
+end
+
+-- Global HUD bridges for solo missions (stubs in scripts/KunetskaEvents/modScript.lua).
+function ke_mission_start(format)
+    local veh = be and be:getPlayerVehicle(0)
+    if not veh then return false end
+    local hp = 150 -- default; реальный HP получим от машины если доступно
+    pcall(function()
+        if veh.luaElectrics and veh.luaElectrics.values then
+            hp = tonumber(veh.luaElectrics.values.engineHz) or hp
+        end
+    end)
+    if TriggerServerEvent then
+        pcall(TriggerServerEvent, "ke_mission_start", tostring(format or "") .. "|" .. tostring(hp))
+        return true
+    end
+    return false
+end
+M.ke_mission_start = ke_mission_start
+
+function ke_mission_profile()
+    pcall(function()
+        if TriggerServerEvent then
+            TriggerServerEvent("ke_mission_profile_request", "")
+        end
+    end)
+    return TriggerServerEvent ~= nil
+end
+M.ke_mission_profile = ke_mission_profile
+
+function ke_mission_hud_ready()
+    -- HUD смонтировался поздно: переотправь состояние
+    if M._mission and M._mission.active then
+        M._emitMissionHud()
+    end
+end
+M.ke_mission_hud_ready = ke_mission_hud_ready
+
 -- Ctrl nodegrabber guard: during an active race, grabbing a node and holding
 -- or pulling the car is reported once per grab and the node is released.
 M._nodegrabTick = function(dt)
@@ -9759,6 +10094,7 @@ function M.onUpdate(dt)
     M._carPickTick()
     M._carVoteTick()
     M._nodegrabTick(dt)
+    if M._missionTick then M._missionTick(dt) end
     M._fairnessRequestTick(dt)
     M._ghostTick = (M._ghostTick or 0) - (tonumber(dt) or 0)
     if M._ghostTick <= 0 then
@@ -9805,10 +10141,10 @@ function M.onUpdate(dt)
             end
         end
     end
-    -- Spawn the roulette car only after the HUD finishes the spin (or after
-    -- the timeout if the HUD app is not loaded). This keeps the order:
-    -- roulette first, then the car appears.
-    if M._pendingSpawn and (M._rouletteDone or os.clock() >= (M._rouletteSpawnDeadline or 0)) then
+    -- With hud=0 there is no spin to acknowledge. Otherwise wait for the
+    -- animation, with a timeout in case the app hasn't loaded.
+    if M._pendingSpawn and (not M.modulesHud or M._rouletteDone
+            or os.clock() >= (M._rouletteSpawnDeadline or 0)) then
         local spawn = M._pendingSpawn
         M._pendingSpawn = nil
         M._rouletteDone = nil
@@ -9911,7 +10247,7 @@ function M.onUpdate(dt)
 
     -- The HUD app may mount after ke_prepare (queueLeaderboardHud adds it late),
     -- so re-send the roulette payload once before the countdown reaches GO.
-    if M._rouletteHud and not M._race.raceActive and not M._rouletteHudResent
+    if M.modulesHud and M._rouletteHud and not M._race.raceActive and not M._rouletteHudResent
         and (os.clock() - (M._rouletteHudSentAt or 0)) >= 0.8 then
         pcall(function()
             if guihooks and guihooks.trigger then
@@ -10301,17 +10637,19 @@ M._emitBoost = function()
         and (charges > 0 or (M._balance and M._balance.mode == "chase" and level > 0))
     local progress = M._boostProgress or 0
     if progress < 0 then progress = 0 elseif progress > 1 then progress = 1 end
-    pcall(function()
-        if guihooks and guihooks.trigger then
-            guihooks.trigger("KunetskaBoost", {
-                charges = charges,
-                max = M._boostMax or 3,
-                progress = progress,
-                level = level,
-                active = active and true or false,
-            })
-        end
-    end)
+    if M.modulesHud then
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaBoost", {
+                    charges = charges,
+                    max = M._boostMax or 3,
+                    progress = progress,
+                    level = level,
+                    active = active and true or false,
+                })
+            end
+        end)
+    end
     M._boostEmitAt = os.clock()
     M._boostSig = tostring(charges) .. "|" .. tostring(level) .. "|" .. tostring(active)
     return active
@@ -10432,6 +10770,7 @@ M._splitProposalFields = function(line)
 end
 
 M._emitProposalConfigs = function(configs)
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaProposalConfigs", { configs = configs or {} })
@@ -10484,6 +10823,7 @@ end
 
 function M._emitRaceProposal(show, proposer, seconds, yes, no, format,
     configId, configName, configNameEn, summary, summaryEn)
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceProposal", {
@@ -10617,6 +10957,7 @@ M._emitMapOptions = function(maps, currentPath, currentName)
         currentName = tostring(currentName or ""):sub(1, 80),
         maps = out,
     }
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaMapOptions", payload)
@@ -10672,6 +11013,7 @@ function M.onMapOptions(raw)
 end
 
 M._emitMapVote = function(show, proposer, seconds, yes, no, online, targetPath, targetName)
+    if not M.modulesHud then return end
     local payload = {
         show = show and true or false,
         proposer = tostring(proposer or ""):sub(1, 80),
@@ -11320,6 +11662,7 @@ function M.onClientEndMission()
         M._barrierPtsCache = nil
         M._blockedGraphCache = nil
         M._zCache = nil
+        if M._resetMission then M._resetMission() end
         if M._hideTrackVote then M._hideTrackVote() end
         if M._hideCarPick then M._hideCarPick() end
         if M._hideCarVote then M._hideCarVote() end
@@ -11382,6 +11725,7 @@ M._rallySurface = nil
 M._raceTrackLabel = ""
 
 M._emitRaceTrack = function()
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaRaceTrack", { name = M._raceTrackLabel or "" })
@@ -11432,21 +11776,25 @@ M._emitRaceFormat = function(raw)
         -- duel chip and hides it (unknown format in FORMAT_LABELS).
         M._raceFormatKey = "duel"
         M._rallySurface = nil
-        pcall(function()
-            if guihooks and guihooks.trigger then
-                guihooks.trigger("KunetskaRaceFormat", { format = "duel", label = "", label_en = "" })
-            end
-        end)
+        if M.modulesHud then
+            pcall(function()
+                if guihooks and guihooks.trigger then
+                    guihooks.trigger("KunetskaRaceFormat", { format = "duel", label = "", label_en = "" })
+                end
+            end)
+        end
         return
     end
     if not label then key = "" end
     M._raceFormatKey = key
     if key ~= "rally" then M._rallySurface = nil end
-    pcall(function()
-        if guihooks and guihooks.trigger then
-            guihooks.trigger("KunetskaRaceFormat", { format = key, label = label or "", label_en = labelEn or "" })
-        end
-    end)
+    if M.modulesHud then
+        pcall(function()
+            if guihooks and guihooks.trigger then
+                guihooks.trigger("KunetskaRaceFormat", { format = key, label = label or "", label_en = labelEn or "" })
+            end
+        end)
+    end
 end
 
 function M.ke_race_format(raw)
@@ -11502,6 +11850,7 @@ M._emitFairnessReset = function(resets, limit, action)
         action = action or "",
     }
     M._fairnessResetHud = data
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaFairnessReset", data)
@@ -11596,6 +11945,7 @@ M._emitFairnessViolation = function(kind, count, limit, penaltySec, mode)
         mode = tostring(mode or ""),
     }
     M._fairnessViolationHud = data
+    if not M.modulesHud then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaFairnessViolation", data)
@@ -11746,6 +12096,7 @@ M._trackVote = {
 }
 
 M._emitTrackVote = function(state)
+    if not M.modulesHud then return end
     local data = state or M._trackVote
     local remaining = math.max(0, math.floor(tonumber(data.seconds) or 0))
     if data.show and (tonumber(data.deadline) or 0) > 0 then
@@ -12470,14 +12821,20 @@ function M.ke_modules(raw)
     for key, value in raw:gmatch("([%w_]+)=([^;]*)") do
         if key == "hud" then
             M.modulesHud = value ~= "0"
-            if not M.modulesHud then hudAuto.pending = false end
+            if not M.modulesHud then
+                M.ui.settingsOpen = false
+                M.ui.pending = {}
+                -- A repeated handshake can arrive between ready-check and mount.
+                if not M._hudWindowActive() then hudAuto.pending = false end
+            end
         elseif key == "time" then
             M.modulesTime = value ~= "0"
         end
     end
-    -- The modules handshake arrives when the player joins a server; make
-    -- sure the HUD app is in the layout for the lobby, ready-check and /ke.
-    if M.modulesHud then queueLeaderboardHud(true) end
+    -- The handshake can change the mode mid-session: update an already mounted
+    -- HUD before queueing anything for a late/first mount.
+    M._emitModules()
+    queueLeaderboardHud(true)
 end
 
 function M.onExtensionLoaded()
@@ -12545,6 +12902,7 @@ function M.onExtensionLoaded()
         addSafeHandler("ke_car_pick", M.ke_car_pick)
         addSafeHandler("ke_car_vote", M.ke_car_vote)
         addSafeHandler("ke_language", M.ke_language)
+        addSafeHandler("ke_mission", M.onMission)
         -- BeamMP fires this locally for the local player's own chat message,
         -- which is what makes /ke work without a server round trip.
         addSafeHandler("ChatMessageSent", onChatSent)
@@ -12587,6 +12945,7 @@ M.ke_map_proposal = M.onMapVote
 M.ke_ability_roster = M.onAbilityRoster
 M.ke_ability_effect = M.onAbilityEffect
 M.ke_ability_denied = M.onAbilityDenied
+M.ke_mission = M.onMission
 
 function M.onExtensionUnloaded()
     -- Remove every wrapper addSafeHandler installed so reloading the extension
@@ -12599,6 +12958,7 @@ function M.onExtensionUnloaded()
     end
     M._handlers = nil
     M._loaded = false
+    if M._resetMission then M._resetMission() end
     hudAuto.pending = false
     hudAuto.done = false
     hudAuto.failed = false

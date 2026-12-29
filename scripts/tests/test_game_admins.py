@@ -1,5 +1,8 @@
+import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -28,9 +31,12 @@ class GameAdminsTests(unittest.TestCase):
         self.assertEqual(len(result), 100)
 
     def test_atomic_write_and_idempotent_operations(self):
-        with patch('dashboard.game_admins.os.replace', wraps=os.replace) as replace:
+        with patch.object(game_admins, 'os', wraps=os) as replace_proxy:
             game_admins.write_ids(self.path, ['12345', '12345', '67890'])
-            self.assertEqual(Path(replace.call_args.args[0]).parent, self.path.parent)
+        replace = replace_proxy.replace
+        replace.assert_called_once()
+        self.assertEqual(Path(replace.call_args.args[0]).parent, self.path.parent)
+        self.assertEqual(replace.call_args.args[1], self.path)
         self.assertEqual(self.path.read_bytes(), b'12345\n67890\n')
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         with self.assertRaises(ValueError):
@@ -48,6 +54,58 @@ class GameAdminsTests(unittest.TestCase):
         self.assertIn("@app.route('/api/p0/game-admins/<admin_id>', methods=['DELETE'])", app)
         self.assertIn('admins.txt', lua)
         self.assertIn('MP.GetPlayerIdentifiers', lua)
+
+
+class DashboardFixtureSafeImportTests(unittest.TestCase):
+    def test_fixture_overrides_user_paths_and_starts_no_background_threads(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temp:
+            sentinel = Path(temp)
+            beammp = sentinel / 'user-beammp'
+            data = sentinel / 'user-data'
+            env = dict(os.environ, BEAMMP_DIR=str(beammp),
+                       DASHBOARD_SECRET_FILE=str(sentinel / 'secret'),
+                       KUNETSKA_DB_PATH=str(data / 'kunetska.db'),
+                       KUNETSKA_NOTIFY_PATH=str(data / 'notify.json'),
+                       KUNETSKA_NOTIFY_SPOOL=str(data / 'spool.ndjson'),
+                       KUNETSKA_DATA_DIR=str(data),
+                       KUNETSKA_BRAND_LOGO_DIR=str(data),
+                       KUNETSKA_BACKUPS_DIR=str(sentinel / 'backups'),
+                       KUNETSKA_CRASH_SNAPSHOTS_DIR=str(data / 'crash'),
+                       KUNETSKA_BUNDLE_SNAPSHOTS_DIR=str(data / 'bundle'),
+                       KUNETSKA_MANIFEST_CACHE=str(data / 'cache.json'),
+                       KUNETSKA_MODULES_MANIFEST=str(beammp / 'modules.json'),
+                       KUNETSKA_EVENTS_NDJSON=str(beammp / 'events.ndjson'),
+                       KUNETSKA_EVENTS_STATE=str(beammp / 'state.json'))
+            code = (
+                "import json, threading\n"
+                "from scripts.tests import dashboard_fixture\n"
+                "from scripts.tests.dashboard_fixture import app as dashboard\n"
+                "from dashboard import background, p0_core\n"
+                "print(json.dumps({\n"
+                "  'root': dashboard_fixture.ROOT,\n"
+                "  'beammp': dashboard.BEAMMP_DIR,\n"
+                "  'data': dashboard._DATA_DIR,\n"
+                "  'db': p0_core._RBAC_DB_PATH,\n"
+                "  'bg': background.running_names(),\n"
+                "  'threads': [t.name for t in threading.enumerate()\n"
+                "              if t is not threading.main_thread()],\n"
+                "}))\n"
+            )
+            result = subprocess.run([sys.executable, '-c', code], cwd=str(root),
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, result.returncode, result.stderr[-1000:])
+            info = json.loads(result.stdout.strip().splitlines()[-1])
+            self.assertEqual([], list(sentinel.iterdir()))
+        fixture_root = os.path.abspath(info['root'])
+        self.assertEqual(os.path.abspath(info['beammp']),
+                         os.path.join(fixture_root, 'beammp'))
+        self.assertEqual(os.path.abspath(info['data']),
+                         os.path.join(fixture_root, 'data'))
+        self.assertEqual(os.path.abspath(info['db']),
+                         os.path.join(fixture_root, 'data', 'kunetska.db'))
+        self.assertEqual([], info['bg'])
+        self.assertEqual([], info['threads'])
 
 
 if __name__ == '__main__':

@@ -170,9 +170,9 @@
     function renderCurrentModsView() {
       const list = getFilteredModsList();
       const tbody = document.getElementById('modsTableBody');
+      const tr = text => (window.ki18n ? window.ki18n.t(text) : text);
 
       if (list.length === 0) {
-        const tr = text => (window.ki18n ? window.ki18n.t(text) : text);
         let emptyText = tr('Моды не найдены');
         if (!modsLoaded) {
           emptyText = modsLoadError
@@ -210,6 +210,9 @@
         const nameBadge = isProtected
           ? `<span class="ev-subtle" style="margin-left:6px; font-size:11px; color:var(--text-muted);" title="${protectedTitle}">системный</span>`
           : '';
+        const versionWarning = m.version_mismatch
+          ? `<div class="p0-note is-warn">${escapeHtml(tr('Несовпадение версий'))} · ${escapeHtml(tr('Сервер'))}: ${escapeHtml(m.bundle_version)}</div>`
+          : '';
         const deleteBtn = hasRole('admin')
           ? `<button class="btn btn-sm row-action row-action--danger btn-icon" onclick="deleteSingleMod('${escapeJs(m.name)}', this)" ${isProtected ? 'disabled' : ''} title="Удалить мод" aria-label="Удалить ${escapeHtml(m.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>`
           : '';
@@ -224,7 +227,7 @@
                    style="width: 48px; height: 48px; object-fit: cover; display: block; border-radius: var(--radius-small); background: var(--thumb-bg); border: 1px solid var(--card-border);"
                    onerror="this.onerror=null; this.src='/static/img/placeholder-mod.svg';">
             </td>
-            <td class="mod-name-cell"><strong data-i18n-skip style="color: var(--text-strong);">${escapeHtml(m.name)}</strong>${nameBadge}</td>
+            <td class="mod-name-cell"><strong data-i18n-skip style="color: var(--text-strong);">${escapeHtml(m.name)}</strong>${nameBadge}${versionWarning}</td>
             <td>${escapeHtml(m.version || '—')}</td>
             <td style="color: var(--terminal-text);">${escapeHtml(m.size_str)} ${m.size >= 200 * 1024 ** 2 ? '<span class="p0-kind">крупный</span>' : ''}</td>
             <td style="color: var(--text-dim);">${escapeHtml(m.mtime)}</td>

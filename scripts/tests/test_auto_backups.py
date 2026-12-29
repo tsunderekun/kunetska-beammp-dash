@@ -12,7 +12,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from dashboard import p0_backend
 from dashboard import server_control
 

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from scripts.dashboard_assets import bundle_index
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,6 +165,9 @@ class AutoFinishServerLuaTests(unittest.TestCase):
         'derby_format_without_finish_starts_derby',
         'ring_without_finish_starts_from_finish',
         'drag_without_finish_uses_straight_picker',
+        'drag_finish_saved_without_drag_label',
+        'drag_to_derby_start_pick_sent',
+        'drag_label_cleared_for_derby',
         'rally_without_finish_picks_finish_and_start',
         'random_race_command_carries_derby_format',
         'picker_seq_roundtrip_and_stale_ignored',

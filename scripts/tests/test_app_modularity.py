@@ -62,7 +62,7 @@ class AppModularityTests(unittest.TestCase):
             self.assertIn(name, copied)
 
     def test_app_reexports_compatibility_surface(self):
-        from dashboard import app as dashboard
+        from scripts.tests.dashboard_fixture import app as dashboard
         from dashboard import p0_backend
 
         for name in (

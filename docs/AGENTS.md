@@ -1,0 +1,12 @@
+# docs/ — документация
+
+Локальные правила для документации. Общие правила — в корневом `AGENTS.md`.
+
+- Пользовательские доки идут парами: `docs/en/<имя>.md` — канон (английский), `docs/<имя>.md` — русский исходник. При правке функциональности обновлять **обе** стороны одновременно. Пары: `installation`, `dashboard`, `events`, `client-mod`, `commands`, `notifications`, `docker`, `roadmap`, `game-smoke`, `ui-audit`; индекс — `docs/README.md`.
+- `scripts/tests/test_docs_sync.py` проверяет пары: ключевые маркеры (`PAIR_MARKERS`), совпадение числа заголовков уровня 2 и code-fence'ов, ссылки на диаграммы (`docs/diagrams/`). Маркеры не удалять и не ослаблять. `test_docs_links.py` проверяет относительные ссылки в `README*.md` и `docs/**/*.md` (файлы должны существовать).
+- Архитектура и контракты — только по-русски: `docs/architecture/` (`modules.md`, `module-manager.md`, `fairness.md`) и `docs/contracts/` (`p0.md`, `race-formats.md`, `track-cache.md`, `time-v2.md`, `modules-runtime.md`, `ready-check.md`, `checkpoint-evidence.md`, `fairness-reset.md`). Это источник истины по wire-форматам, командам и runtime-файлам; при изменении поведения/протокола обновлять нужный контракт.
+- **Запрещённые маркеры.** `scripts/tests/test_removed_features.py` проверяет отсутствие в активных доках (включая `AGENTS.md`, README и `docs/**`) упоминаний удалённых функций, старых команд/форматов и несуществующих сущностей. Не возвращать их в тексты; удалённые фичи не документировать как существующие.
+- Релизы: `CHANGELOG.md` (Keep a Changelog) + заметки в `docs/releases/v1.X.Y.md` и `docs/en/releases/v1.X.Y.md` (v1.4.0+; старые — кратко в CHANGELOG). Заметки — короткие списки изменений и проверок, без истории выкаток, IP, логинов и путей бэкапов.
+- Стиль: короткие абзацы, конкретика, без «в современном мире», капса, эмодзи и сленга; команды и флаги — в code-блоках; скриншоты — в `docs/screenshots/` (актуальный UI; для новых кадров использовать локальный демо-стенд, не живой сервер), превью — `docs/social-preview.png`, логотип — `docs/logo.svg` / `docs/logo.png`.
+- README: канон `README.md` + русский `README.ru.md` + краткие переводы (`de/es/fr/pl/pt-BR`); правки общей функциональности отражать в каноне и русском, переводы — по возможности. Позиционирование — панель и моды для любых BeamMP-серверов (private/community/public), не только приватных.
+- Проверки после правок: `python -m unittest scripts.tests.test_docs_links scripts.tests.test_docs_sync -v` и `python -m unittest scripts.tests.test_removed_features -v`.

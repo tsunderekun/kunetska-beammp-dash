@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from dashboard import map_vote
 
 _REAL_PROCESS_MAP_VOTE_REQUEST = dashboard.process_map_vote_request

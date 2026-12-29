@@ -80,6 +80,18 @@ def parse_version(value):
     return tuple(map(int, match.groups())) if match else None
 
 
+def version_mismatch(archive_version, bundle_version):
+    """Return True only when both versions are explicit and differ."""
+    archive = archive_version.strip() if isinstance(archive_version, str) else ''
+    bundle = bundle_version.strip() if isinstance(bundle_version, str) else ''
+    if not archive or not bundle:
+        return False
+    archive_parsed, bundle_parsed = parse_version(archive), parse_version(bundle)
+    if archive_parsed is not None and bundle_parsed is not None:
+        return archive_parsed != bundle_parsed
+    return archive != bundle
+
+
 def check_updates(local, cache_path, refresh=False, proxy=''):
     now = time.time()
     result = None

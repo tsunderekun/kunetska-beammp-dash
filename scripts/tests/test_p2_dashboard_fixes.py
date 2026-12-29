@@ -11,7 +11,7 @@ from unittest import mock
 
 from flask import Flask
 
-from dashboard import app as dashboard
+from scripts.tests.dashboard_fixture import app as dashboard
 from dashboard import p0_backend as backend
 from scripts.dashboard_assets import bundle_index, inline_script as _asset_inline_script
 

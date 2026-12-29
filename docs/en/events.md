@@ -20,7 +20,31 @@ A config stores rules and pool characteristics: format, spheres/abilities, repai
 
 "Abilities" is a sprint where class vehicle abilities (`powerup_mode: abilities`) work instead of track spheres.
 
-The event calendar is a separate dashboard tab. It can schedule races by config (built-in or user), free roam and custom events with a description, a start time and an optional end time; each event has an announcement lead time. A race event is created only from a config: its rules and pool characteristics are stored as a snapshot in the event, so later config edits or deletion do not change the scheduled run. A manual run and an auto-start apply the snapshot and queue the race through the same path as the config Start button. A race starts the race at the scheduled time, while free roam and custom events are only marked started and announced in chat, regardless of the server phase. While a race event has not ended, it can be launched again with "Launch another race"; any started event can be finished manually with "Finish", and events finish automatically at their end time.
+## Solo missions: Taxi and Delivery
+
+A player starts a mission from the HUD (Taxi/Delivery buttons in the lobby) or chat. A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time.
+
+The cycle: drive to the pickup point (marker and distance in the HUD), stop (speed below 1 m/s within 10 m), open the door, wait for boarding ~1.5 s, close the door. Then drive to the dropoff point (500-3000 m from the pickup) and repeat the stop-and-door sequence.
+
+Tariffs follow taxi-app classes, based on the car's power:
+
+| Tariff | Power | Base | Per km |
+|---|---|---|---|
+| Economy | up to 100 hp | 50 | 25 |
+| Comfort | up to 200 hp | 80 | 40 |
+| Comfort+ | up to 300 hp | 120 | 60 |
+| Business | above 300 hp | 200 | 100 |
+| Cargo (delivery) | — | 80 | 40 |
+
+A 5-star rating: start at 5, minus one star per collision, half a star for harsh driving. Above 30% damage the passenger leaves — the mission fails with zero pay. Delivery scoring multiplies the fare by cargo condition (100 minus damage); above 80% damage the cargo is destroyed.
+
+Each mission writes `mission_complete` to `events.ndjson` and feeds the leaderboard (season and overall profile). The driver profile window in the HUD shows average rating, mission count, earnings, best streak and failures. The protocol is in [contracts/missions.md](../contracts/missions.md) (Russian).
+
+Use the Calendar tab to schedule races, free roam or custom events. Set a description, start time, announcement lead time and optional end time. A race stores a snapshot of a built-in or custom config. Editing or deleting the config later leaves that snapshot intact.
+
+By default, the organizer starts a race with the Start button. At the scheduled time it stays `pending`, even if the server is busy or the players are already online. Chat announcements run independently. Free roam and custom events start on schedule regardless of the server phase.
+
+Manual starts and auto-starts both apply the snapshot and queue the race. Use “Launch another race” while the event is active. The Finish button ends any active event, and events with an end time finish automatically.
 
 A race event has an opt-in "Auto-start with 2+ players" flag (`auto_start`, off by default). With it the scheduler starts the race at the scheduled time when the server phase is `idle` or `finished` and the fresh `players.json` snapshot has at least two players. While fewer than two players are online or the snapshot is stale, the event stays `pending` and waits, writing `calendar.wait_players` to the audit once; later it starts without a manual run. If the server is busy in another phase at the scheduled time, the event becomes `missed` as before. If the server is stopped or the active phase snapshot (`ready`/`countdown`/`racing`) is stale (older than 15 seconds), the event stays `pending` and the audit gets `calendar.wait_server` once; a manual run and a HUD proposal are rejected with `server_down`/`state_stale`. In `idle`/`finished` `state.json` is not rewritten without changes. The flag is toggled on a pending event from its card (`POST /api/p0/calendar/<id>/auto-start`); free roam and custom events ignore auto-start.
 

@@ -550,10 +550,8 @@ def list_mods_in_dir(directory, is_enabled=True, preview_index=None):
                 st = os.stat(p)
                 record = (preview_index or {}).get((directory, f)) or {}
                 info = dict(record.get('mod_info') or _dep.mod_versions.read_zip_info(p))
-                if f.lower() == 'kunetskaevents.zip' and not info['version']:
-                    info['version'] = _dep.mod_versions.bundle_version(_dep.SERVER_MODS_DIR)
                 has_preview = bool(record.get('auto'))
-                items.append({
+                item = {
                     'name': f,
                     **info,
                     'size': st.st_size,
@@ -566,7 +564,13 @@ def list_mods_in_dir(directory, is_enabled=True, preview_index=None):
                     'preview_url': _preview_url(
                         '/api/mods/preview', file=f, v=int(st.st_mtime)
                     ) if has_preview else ''
-                })
+                }
+                if f.lower() == 'kunetskaevents.zip':
+                    server_bundle = _dep.mod_versions.bundle_version(_dep.SERVER_MODS_DIR)
+                    item['bundle_version'] = server_bundle
+                    item['version_mismatch'] = _dep.mod_versions.version_mismatch(
+                        info.get('version', ''), server_bundle)
+                items.append(item)
     return items
 
 

@@ -84,7 +84,7 @@ The event calendar lives in its own "Calendar" tab. Desktop keeps two columns: t
 
 Events are shown as cards under "Upcoming" and "Past": one status badge, one meta line and status actions. A race starts the race, while free roam and custom events are marked started and announced in chat without interrupting an active race. While a race event has not ended, its card has "Launch another race"; a started event has "Finish", and it finishes automatically when its end time arrives. Confirmations use proper copy ("Start event “…” now?", "Cancel event “…”?", "Event “…” will be deleted") and the dialog OK button is neutral/primary for reversible actions and danger-ghost for deletion. A calendar load failure offers "Retry" instead of an empty schedule.
 
-A race event has an "Auto-start with 2+ players" checkbox (unchecked by default). A pending event's flag is toggled with the "Auto-start: on/off" button on its card; there is no separate "Auto" badge because the button shows the state. Auto-start fires only with a fresh `players.json` showing two or more players, waits until enough players are online, and never starts over a busy server phase.
+By default, a calendar race waits for the organizer to click Start. It stays pending at the scheduled time and any scheduled chat announcement still goes out. To run a race without an organizer, select “Auto-start with 2+ players”. You can also toggle auto-start on a pending race card. After upgrading, check this flag on existing races.
 
 "Race configs" unify read-only built-in configs and user configs: a user config saves rules and pool characteristics, lives in SQLite and goes through the same checks as a normal pool save. Built-in configs are immutable and can be saved as a copy; an operator can edit and delete owned configs, an admin can manage any user config.
 
@@ -104,7 +104,7 @@ The "Modules & plugins" tab shows the `KunetskaEvents` registry (dependencies, v
 
 A toggle writes `modules.json` and `modules.runtime`. `powerups`, `time` and `hud` apply after a BeamMP restart and client reconnect; `history` applies immediately: ingest stops, History endpoints return 409, data and offset are kept. The flag contract is in [contracts/modules-runtime.md](../contracts/modules-runtime.md).
 
-When `time` is off, the time card is unavailable and POST `/api/time` returns 409 `module_disabled`. With `hud` off, the leaderboard is not added automatically; an existing app is not removed.
+When `time` is off, the time card is unavailable and POST `/api/time` returns 409 `module_disabled`. Turning off `hud` hides the leaderboard and other panels except for three prompts: ready-check, car selection and car voting. All three work on the first race after connecting.
 
 ## History and seasons
 
@@ -150,7 +150,9 @@ Mods and plugins are enabled and disabled as a list. You can upload a `.zip`, ma
 
 Map and mod previews come from zip mods, stock maps and cars. If there is no image, an SVG placeholder is shown. The preview cache lives in `dashboard/cache/previews/` and is not committed.
 
-The mod list also shows `version`, `author` and `title` from `info.json` when the zip provides them; `KunetskaEvents` falls back to `bundle_version`. The “Check updates” button asks GitHub Releases for `tsunderekun/kunetska-beammp-dash` (6-hour cache) and compares the tag with the local bundle. The request uses the notification proxy when one is configured. It never downloads or installs anything.
+The mod list shows `version`, `author` and `title` from the archive’s `info.json`. When versions differ, a warning under `KunetskaEvents.zip` shows the server version. A dash in the version column means the client version is unknown. Rebuilding the archive records the version from `modules.json` at build time.
+
+“Check updates” compares the GitHub Releases tag for `tsunderekun/kunetska-beammp-dash` with the server’s `bundle_version`. The result is cached for six hours. The request uses the notification proxy when configured. It never downloads or installs anything.
 
 ### Local music
 

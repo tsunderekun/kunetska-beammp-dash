@@ -31,8 +31,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 from pathlib import Path
+
+try:
+    from .build_client_zip import build_client_zip
+except ImportError:
+    from build_client_zip import build_client_zip
 
 ROOT = Path(__file__).resolve().parents[1]
 REMOTE_DIR_DEFAULT = "ke_smoke_server"
@@ -41,7 +45,6 @@ MAP_PATH_DEFAULT = "/levels/west_coast_usa/info.json"
 SERVER_NAME = "Kunetska Smoke Test"
 ACK_FILE = "ke_smoke_ack.txt"
 AUTH_KEY_ENV = "KUNETSKA_SMOKE_AUTH_KEY"
-CLIENT_ZIP_TARGETS = ("scripts", "lua", "art", "ui", "settings")
 ACTIVE_RACE_PHASES = {"ready", "countdown", "racing", "intermission"}
 LAUNCHER_PORT = 4444
 SUPPORTED_FORMATS = ("sprint", "rally", "ring", "drag", "derby", "heat_final")
@@ -175,22 +178,6 @@ def render_server_config(auth_key: str, port: int = PORT_DEFAULT,
         f"Map = {json.dumps(map_path)}\n"
         f"AuthKey = {key}\n"
     )
-
-
-def build_client_zip(output: Path) -> Path:
-    """Build the client mod zip exactly like deploy/install.sh does."""
-    base = ROOT / "plugins" / "client" / "KunetskaEvents"
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for name in CLIENT_ZIP_TARGETS:
-            folder = base / name
-            if not folder.is_dir():
-                continue
-            for path in sorted(folder.rglob("*")):
-                if path.is_file():
-                    archive.write(path, path.relative_to(base).as_posix())
-    return output
 
 
 def read_beamng_ini() -> dict:

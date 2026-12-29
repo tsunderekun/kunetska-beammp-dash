@@ -295,6 +295,33 @@ report("drag_without_finish_uses_straight_picker",
   string.format("drag=%s finishPicks=%d state=%s",
     tostring(dragPick ~= nil), dragFinishPicks, dragState:sub(1, 220)))
 
+-- 4b. The drag label must not leak into the next non-drag race or the saved
+-- finish point: derby after drag clears the label, and finish_point.txt is
+-- written without it so a restart cannot restore a stale drag label either.
+local dragSavedFinish = read_file(finish_file)
+report("drag_finish_saved_without_drag_label",
+  dragSavedFinish:find("драг", 1, true) == nil,
+  (dragSavedFinish:gsub("[|\r\n]", " ")):sub(1, 120))
+stop_race()
+write_settings("derby", "1")
+send_cmd("SET_RACE_FORMAT|derby")
+reset_logs()
+send_cmd("START_RACE|0|15|1")
+local afterDragStart = last_event("ke_pick_random_start")
+report("drag_to_derby_start_pick_sent",
+  afterDragStart ~= nil,
+  "phase=" .. state_phase())
+if afterDragStart then
+  ke_onSendStart(afterDragStart.pid, "100.00|200.00|5.00|1.000|0.000|1000")
+  advance_ticks(3)
+end
+local derbyAfterDrag = state_text()
+report("drag_label_cleared_for_derby",
+  derbyAfterDrag:find('"mode":"derby"', 1, true) ~= nil
+    and derbyAfterDrag:find('"label":"драг', 1, true) == nil,
+  (derbyAfterDrag:match('"label":"([^"]*)"') or "<none>"))
+stop_race()
+
 -- 5. RALLY picks the surface, asks for a rally finish and a random start.
 setup("rally", "1")
 send_cmd("START_RACE|0|15|1")

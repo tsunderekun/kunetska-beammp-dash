@@ -29,10 +29,40 @@ const HUD_PREFS_DEFAULTS = {
   opacity: HUD_OPACITY_DEFAULT,
   abilitiesPos: ABILITY_POSITION_DEFAULT,
 }
+// Two manual HUD screens: races (leaderboard/lobby) and work (solo missions).
+const SCREENS = ['races', 'work']
+const hudScreen = ref('races')
+
+function switchScreen(direction) {
+  const idx = SCREENS.indexOf(hudScreen.value)
+  hudScreen.value = SCREENS[(idx + direction + SCREENS.length) % SCREENS.length]
+}
+
+// Auto-switch when the player joins a race: the standings phase flips to
+// countdown/racing and the leaderboard becomes the relevant screen again.
+function setScreen(name) {
+  if (SCREENS.indexOf(name) !== -1) hudScreen.value = name
+}
+
+function prevScreen() {
+  switchScreen(-1)
+}
+
+function nextScreen() {
+  switchScreen(1)
+}
+
+const hudScreenLabel = computed(() => (
+  hudScreen.value === 'races' ? t('Заезды', 'Races') : t('Работа', 'Work')
+))
+
 const hudPrefs = reactive({ ...HUD_PREFS_DEFAULTS })
 // Language the server asked for (ke_language). English is the default when no
 // payload arrived yet, per the project requirement.
 const serverLang = ref('en')
+// Server module flag (ke_modules hud=0/1). Off hides the leaderboard and every
+// extra panel; ready-check, car pick and car vote stay usable.
+const modulesHud = ref(true)
 const settingsOpen = ref(false)
 // Two-step reset: the first click arms the destructive action, the second one
 // applies it. Closing the popover or cancelling disarms it.
@@ -232,10 +262,25 @@ function applyLanguage(payload) {
   serverLang.value = next === 'ru' ? 'ru' : 'en'
 }
 
+// Server module handshake replayed on mount and pushed on ke_modules. Off
+// closes the settings popover and ignores commands for hidden panels.
+function applyModuleState(payload) {
+  if (!payload || typeof payload !== 'object') return modulesHud.value
+  const raw = payload.hud
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false') modulesHud.value = false
+  else if (raw === true || raw === 1 || raw === '1' || raw === 'true') modulesHud.value = true
+  if (!modulesHud.value) {
+    settingsOpen.value = false
+    resetArmed.value = false
+  }
+  return modulesHud.value
+}
+
 // `/ke` and friends arrive from the Lua client as one action.
 function applyUiCommand(payload) {
   if (!payload || typeof payload !== 'object') return
   const action = String(payload.action || '')
+  if (!modulesHud.value && action !== 'lang') return
   if (action === 'open') setSettingsOpen(true)
   else if (action === 'close') setSettingsOpen(false)
   else if (action === 'toggle') setSettingsOpen(!settingsOpen.value)
@@ -285,11 +330,12 @@ function toNumber(value, fallback = 0) {
 
   return { HUD_PREFS_KEY, HUD_OPACITY_MIN, HUD_OPACITY_MAX, HUD_OPACITY_DEFAULT,
     HUD_OPACITY_STEPS, HUD_SCALES, ABILITY_POSITIONS, ABILITY_POSITION_DEFAULT, HUD_PREFS_DEFAULTS,
-    hudPrefs, serverLang, settingsOpen, resetArmed, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
+    SCREENS, hudScreen, hudScreenLabel, switchScreen, setScreen, prevScreen, nextScreen,
+    hudPrefs, serverLang, modulesHud, settingsOpen, resetArmed, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
     hudStyleVars, opacityPercent, abilitiesPosClass, applyHudOpacity, loadHudPrefs,
     saveHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
     onOpacityInput, setOpacity, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs,
     resetHudPrefs, setSettingsOpen, toggleSettings,
-    closeSettings, applyLanguage, applyUiCommand, applyUiSync, localizeModeLabel, luaBool,
+    closeSettings, applyLanguage, applyModuleState, applyUiCommand, applyUiSync, localizeModeLabel, luaBool,
     engineLua, toNumber }
 }
