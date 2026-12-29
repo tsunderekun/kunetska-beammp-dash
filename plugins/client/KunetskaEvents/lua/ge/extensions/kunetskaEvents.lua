@@ -10245,6 +10245,9 @@ M._missionTick = function(dt)
 
     -- 4. Door cycle while loading/unloading: physically open the latches
     -- (BeamNG's latchesOpen/latchesClose actions) and tell the server.
+    -- Known issue (noted 2026-12-30): latchesOpen opens the hood/trunk on some
+    -- cars instead of the passenger door; a per-car door/trunk part animation
+    -- is still to be done.
     if m.stage == "loading" or m.stage == "unloading" then
         if not m.doorStartedAt then
             m.doorStartedAt = now
