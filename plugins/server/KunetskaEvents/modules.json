@@ -107,7 +107,9 @@
       "settings": {
         "missions_enabled": true
       },
-      "state_files": []
+      "state_files": [
+        "runtime/mission_stats.json"
+      ]
     },
     {
       "id": "hud",

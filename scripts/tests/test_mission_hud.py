@@ -1,0 +1,306 @@
+"""Solo mission HUD (Beam.Taxi / Beam.Delivery) behaviour and design checks."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.hud_assets import HUD_DIR, hud_assets
+
+
+class MissionHudTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.assets = hud_assets()
+        cls.vue = cls.assets.vue
+        cls.template = cls.assets.template
+        cls.script = cls.assets.script
+        cls.style = cls.assets.style
+        cls.missions_source = (HUD_DIR / 'hud' / 'missions.js').read_text(encoding='utf-8')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_module_behaviour_in_node(self):
+        with tempfile.TemporaryDirectory(prefix='ke-missions-') as tmp:
+            root = Path(tmp)
+            (root / 'package.json').write_text('{"type":"module"}', encoding='utf-8')
+            (root / 'bridge.js').write_text("""
+                export const ref = value => ({ value })
+                export const computed = fn => ({ get value() { return fn() } })
+            """, encoding='utf-8')
+            (root / 'missions.js').write_text(
+                self.missions_source.replace("from 'vue'", "from './bridge.js'"),
+                encoding='utf-8')
+            (root / 'run.js').write_text(r"""
+import assert from 'node:assert/strict'
+import { createMissions } from './missions.js'
+
+const commands = []
+let lang = 'en'
+const core = {
+  engineLua: (cmd) => commands.push(cmd),
+  toNumber: (value, fallback = 0) => {
+    const n = Number(value)
+    return Number.isFinite(n) ? n : fallback
+  },
+  t: (ru, en) => (lang === 'ru' ? ru : en),
+}
+const m = createMissions(core)
+
+// Active taxi mission: heading, passenger label, distance and stage.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  passenger: 'Ivan', stars: 4, score: 10, distance_to_target: 250,
+})
+assert.equal(m.missionActive.value, true)
+assert.equal(m.missionHeading.value, 'Taxi · Economy')
+assert.equal(m.passengerLabel.value, 'Passenger')
+assert.equal(m.distanceLabel.value, '250 m')
+assert.equal(m.stageLabel.value, 'To passenger')
+assert.equal(m.estimatedFare.value, 56)
+assert.equal(m.fareAvailable.value, false)
+
+// Offers carry format/tariff, format distances and hide the active card.
+m.applyMissionOffers({
+  format: 'delivery', tariff: 'cargo',
+  offers: [
+    { passenger: 'Cargo A', distance: 1000, x: 1, y: 2, z: 3 },
+    { passenger: 'Cargo B', distance: 1450 },
+  ],
+})
+assert.equal(m.missionFormat.value, 'delivery')
+assert.equal(m.missionTariff.value, 'cargo')
+assert.equal(m.offersOpen.value, true)
+assert.equal(m.offersList.value.length, 2)
+assert.equal(m.offersList.value[0].index, 1)
+assert.equal(m.offersList.value[0].distance, 1000)
+assert.equal(m.missionActive.value, false)
+assert.equal(m.passengerLabel.value, 'Cargo')
+assert.equal(m.missionHeading.value, 'Delivery · Cargo')
+assert.equal(m.formatOfferDistance(1000), '1 km')
+assert.equal(m.formatOfferDistance(2000), '2 km')
+assert.equal(m.formatOfferDistance(1450), '1.5 km')
+assert.equal(m.formatOfferDistance(999), '999 m')
+assert.equal(m.formatOfferDistance(0), '0 m')
+lang = 'ru'
+assert.equal(m.formatOfferDistance(1000), '1 км')
+assert.equal(m.formatOfferDistance(0), '0 м')
+assert.equal(m.missionHeading.value, 'Доставка · Груз')
+assert.equal(m.passengerLabel.value, 'Груз')
+lang = 'en'
+
+// Abandoned/ended/timeout missions clear offers and prompts.
+m.applyMission({ active: false, abandoned: true })
+assert.equal(m.missionActive.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.missionPrompt.value, '')
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 10 }] })
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', prompt: 'wait_loading' })
+assert.equal(m.offersOpen.value, false)
+assert.equal(m.missionPrompt.value, 'wait_loading')
+m.applyMission({ active: false, ended: true })
+assert.equal(m.missionPrompt.value, '')
+
+// Unknown format is not labelled as delivery.
+m.applyMission({ active: true, format: '', tariff: '', stage: 'to_pickup' })
+assert.equal(m.missionHeading.value, '')
+assert.equal(m.stageLabel.value, '')
+assert.equal(m.promptLabel.value, '')
+m.applyMission({ active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup', prompt: 'wait_loading' })
+assert.equal(m.promptLabel.value, 'Cargo loading…')
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'unloading', prompt: 'wait_loading' })
+assert.equal(m.promptLabel.value, 'Passenger exiting…')
+
+// Fare estimate only appears after pickup (or when the server sends one).
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', distance_to_target: 3000 })
+assert.equal(m.fareAvailable.value, false)
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', distance_to_target: 3000 })
+assert.equal(m.fareAvailable.value, true)
+assert.equal(m.estimatedFare.value, 125)
+m.applyMission({ active: true, format: 'taxi', tariff: 'unknown', stage: 'to_dropoff', distance_to_target: 3000 })
+assert.equal(m.fareAvailable.value, false)
+assert.equal(m.estimatedFare.value, 0)
+m.applyMission({
+  active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup',
+  distance_to_target: 1000, fare_estimate: 777,
+})
+assert.equal(m.fareAvailable.value, true)
+assert.equal(m.estimatedFare.value, 777)
+
+// Profile supports snake_case and camelCase, clamps stars and defaults to 0.
+m.applyMissionProfile({
+  total: '4', score: '120.4', avg_stars: 4.86, best_streak: '3',
+  failures: 1, tariff: 'econom',
+})
+assert.equal(m.profileOpen.value, true)
+assert.equal(m.profileData.value.total, 4)
+assert.equal(m.profileData.value.score, 120)
+assert.equal(m.profileData.value.avgStars, 4.9)
+assert.equal(m.profileData.value.bestStreak, 3)
+assert.equal(m.profileData.value.failures, 1)
+m.applyMissionProfile({ avgStars: 9, bestStreak: 2 })
+assert.equal(m.profileData.value.avgStars, 5)
+assert.equal(m.profileData.value.bestStreak, 2)
+assert.equal(m.profileData.value.total, 0)
+m.applyMissionProfile({ avgStars: -2 })
+assert.equal(m.profileData.value.avgStars, 0)
+m.applyMissionProfile({})
+assert.equal(m.profileData.value.avgStars, 0)
+assert.equal(m.profileData.value.bestStreak, 0)
+assert.equal(m.profileData.value.total, 0)
+
+// Busy guards stop double clicks and release on the next server event.
+m.startMission('taxi')
+assert.deepEqual(commands, ["ke_mission_start('taxi')"])
+assert.equal(m.missionBusy.value, true)
+m.startMission('delivery')
+assert.equal(commands.length, 1)
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 100 }] })
+assert.equal(m.missionBusy.value, false)
+m.acceptOffer(2)
+assert.equal(commands.at(-1), "ke_mission_accept('2')")
+assert.equal(m.acceptBusy.value, true)
+assert.equal(m.offersOpen.value, false)
+m.acceptOffer(1)
+assert.equal(commands.filter(c => c.startsWith('ke_mission_accept')).length, 1)
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+assert.equal(m.acceptBusy.value, false)
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 100 }] })
+m.declineOffers()
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(commands.at(-1), 'ke_mission_cancel()')
+m.cancelMission()
+assert.equal(commands.filter(c => c === 'ke_mission_cancel()').length, 1)
+assert.equal(m.cancelBusy.value, true)
+m.applyMission({ active: false, abandoned: true })
+assert.equal(m.cancelBusy.value, false)
+m.requestProfile()
+assert.equal(commands.at(-1), 'ke_mission_profile()')
+assert.equal(m.profileBusy.value, true)
+m.requestProfile()
+assert.equal(commands.filter(c => c === 'ke_mission_profile()').length, 1)
+m.applyMissionProfile({ total: 1 })
+assert.equal(m.profileBusy.value, false)
+
+// clearMissionUi wipes every mission surface and pending flag.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff',
+  prompt: 'wait_loading', distance_to_target: 100,
+})
+m.offersOpen.value = true
+m.offersList.value = [{ index: 1, passenger: 'A', distance: 10 }]
+m.profileOpen.value = true
+m.startMission('delivery')
+m.clearMissionUi()
+assert.equal(m.missionActive.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.missionPrompt.value, '')
+assert.equal(m.profileOpen.value, false)
+for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
+  assert.equal(m[flag].value, false, flag)
+}
+""", encoding='utf-8')
+            result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
+                                    encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+
+    def test_profile_dialog_is_keyboard_accessible(self):
+        self.assertIn("profile: '.km-profile'", self.script)
+        self.assertIn("if (profileOpen.value) return 'profile'", self.script)
+        start = self.script.index('hudKeydownHandler = (event) => {')
+        end = self.script.index("document.addEventListener('keydown', hudKeydownHandler, true)", start)
+        self.assertIn('else if (profileOpen.value) closeProfile()', self.script[start:end])
+        self.assertIn('aria-modal="true"', self.template)
+        self.assertNotIn('@click.self="closeProfile"', self.template)
+        self.assertIn('class="krp-panel km-profile" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" aria-modal="true"', self.template)
+
+    def test_mission_semantics_labels_and_controls(self):
+        for marker in (
+            "role=\"group\" :aria-label=\"t('Экран HUD', 'HUD screen')\"",
+            'class="kl-screen-label" aria-live="polite"',
+            '<section class="km-active" role="region" aria-labelledby="km-mission-title">',
+            'id="km-mission-title" class="km-title"',
+            ':aria-label="t(`Оценка ${missionStars} из 5`, `${missionStars} of 5 stars`)"',
+            'class="km-prompt" role="status" aria-live="polite"',
+            '{{ passengerLabel }}',
+            ':title="offer.passenger"',
+            'v-if="fareAvailable"',
+            '{{ profileData.avgStars.toFixed(1) }} / 5 ★',
+            "{{ t('Выберите заказ', 'Choose an order') }}",
+            "{{ t('Профиль водителя', 'Driver profile') }}",
+            ':disabled="missionBusy" :aria-busy="missionBusy" @click="startMission(\'taxi\')"',
+            ':disabled="missionBusy" :aria-busy="missionBusy" @click="startMission(\'delivery\')"',
+            ':disabled="profileBusy" :aria-busy="profileBusy" @click="requestProfile()"',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.template)
+        self.assertNotIn('role="tablist"', self.template)
+        self.assertNotIn('v-if="promptLabel"', self.template)
+        self.assertNotIn('ВЫБЕРИТЕ ЗАКАЗ', self.vue)
+        self.assertNotIn('ПРОФИЛЬ ТАКСИСТА', self.vue)
+
+    def test_apply_modules_and_watch_guard(self):
+        start = self.script.index('function applyModules(payload)')
+        end = self.script.index('const toggleGroups', start)
+        self.assertIn('clearMissionUi()', self.script[start:end])
+        watch_start = self.script.index('watch(phase')
+        watch_end = self.script.index('watch(missionActive')
+        self.assertIn('!missionActive.value', self.script[watch_start:watch_end])
+
+    @staticmethod
+    def _block(style, selector):
+        start = style.index(selector + ' {')
+        return style[start:style.index('}', start) + 1]
+
+    def test_style_design_and_motion_regressions(self):
+        style = self.style
+        for forbidden in ('border-left: 3px solid #f5c518', 'border-left: 3px solid #3b82f6',
+                          '#f5c518', '#3b82f6'):
+            self.assertNotIn(forbidden, style)
+        cap = self._block(style, '.km-stat-cap')
+        self.assertNotIn('text-transform', cap)
+        self.assertNotIn('letter-spacing', cap)
+        self.assertIn('rgba(255, 255, 255, 0.72)', cap)
+        self.assertIn('rgba(255, 255, 255, 0.78)', self._block(style, '.kl-work-hint'))
+        cancel = self._block(style, '.km-cancel')
+        self.assertIn('color: #ff9a9a;', cancel)
+        self.assertIn('min-height: 36px;', cancel)
+        self.assertIn('outline-offset: -2px;', style)
+        profile = self._block(style, '.km-profile')
+        self.assertIn('max-height: calc(100dvh - 2rem);', profile)
+        self.assertIn('overflow-y: auto;', profile)
+        zoom_start = style.index('.km-profile.kl-zoom-120')
+        zoom = style[zoom_start:style.index('}', zoom_start) + 1]
+        self.assertIn('width: min(22rem, 73.33vw);', zoom)
+        self.assertIn('max-height: 73.33vh;', zoom)
+        offer = self._block(style, '.km-offer-card')
+        self.assertIn('background: rgba(255, 255, 255, 0.06);', offer)
+        self.assertNotIn('border: 1px', offer)
+        self.assertIn('transform 140ms cubic-bezier(0.23, 1, 0.32, 1), '
+                      'opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);', offer)
+        self.assertNotIn('background-color', offer)
+        self.assertIn('.km-offer-card:active:not(:disabled) { transform: scale(0.985);', style)
+        after = style[style.index('.km-offer-card::after {'):]
+        after = after[:after.index('}') + 1]
+        self.assertIn('transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), '
+                      'transform 140ms cubic-bezier(0.23, 1, 0.32, 1);', after)
+        hover_start = style.index('@media (hover: hover) and (pointer: fine) {')
+        hover = style[hover_start:]
+        self.assertIn('.km-offer-card:hover:not(:disabled)', hover)
+        self.assertIn('.km-cancel:hover:not(:disabled)', hover)
+        self.assertIn('.kl-action-btn:hover:not(:disabled)', hover)
+        motion = style[style.index('@media (prefers-reduced-motion: reduce)'):]
+        motion = motion[:motion.index('/* ===== Solo missions')]
+        for selector in ('.km-offer-card', '.km-offer-card::after', '.km-cancel', '.kl-action-btn'):
+            with self.subTest(motion=selector):
+                self.assertIn(selector, motion)
+        self.assertIn('font-family: "Overpass", system-ui', style)
+        self.assertNotIn('font-family', self._block(style, '.km-active'))
+        for selector in ('.km-stat-num', '.km-offer-dist', '.km-profile-value'):
+            self.assertIn('Overpass Mono', self._block(style, selector))
+
+
+if __name__ == '__main__':
+    unittest.main()

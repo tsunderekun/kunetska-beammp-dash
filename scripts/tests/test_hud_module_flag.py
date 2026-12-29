@@ -18,6 +18,13 @@ class HudModuleFlagTests(unittest.TestCase):
         self.assertIn('v-if="settingsOpen"', settings)
         self.assertIn('v-if="readyOpen"', prompts)
         self.assertIn('v-if="(carPickOpen || carVoteOpen) && !rouletteVisible"', prompts)
+        self.assertIn('v-if="profileOpen && profileData"', template)
+
+    def test_disable_clears_work_and_profile_surfaces(self):
+        (_, setup), *_ = hud_assets().script_sources
+        start = setup.index('function applyModules(payload)')
+        end = setup.index('const toggleGroups', start)
+        self.assertIn('clearMissionUi()', setup[start:end])
 
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_disable_keeps_active_prompts_and_drops_stale_overlays(self):
@@ -50,10 +57,20 @@ class HudModuleFlagTests(unittest.TestCase):
                                 resultVisible, proposalOpen, mapVoteOpen, duelInviteOpen, trackVoteActive]
                 for (const flag of [...panels, ...prompts]) flag.value = true
                 players.value = [{ name: 'driver' }]
+                applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', distance_to_target: 100 })
+                offersOpen.value = true
+                offersList.value = [{ index: 1, passenger: 'A', distance: 10 }]
+                missionPrompt.value = 'wait_loading'
+                profileOpen.value = true
                 applyModules({ hud: false })
                 assert.equal(modulesHud.value, false)
                 assert.deepEqual(players.value, [])
                 assert.equal(raceFormat.value, '')
+                assert.equal(profileOpen.value, false)
+                assert.equal(missionActive.value, false)
+                assert.equal(offersOpen.value, false)
+                assert.deepEqual(offersList.value, [])
+                assert.equal(missionPrompt.value, '')
                 assert.ok(prompts.every(flag => flag.value))
                 assert.ok(panels.every(flag => !flag.value))
                 const check = { race_id: '123-4', total: 2, required: 2, seconds: 15 }

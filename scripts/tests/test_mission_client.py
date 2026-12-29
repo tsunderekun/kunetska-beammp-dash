@@ -1,0 +1,77 @@
+import importlib
+import os
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'mission_client_harness.lua'
+
+
+def _runtime():
+    for name in ('lua54', 'lua53'):
+        try:
+            module = importlib.import_module('lupa.' + name)
+            return module.LuaRuntime(unpack_returned_tuples=True)
+        except Exception:
+            continue
+    return None
+
+
+EXPECTED = [
+    'PASS offers_emitted',
+    'PASS start_activates_and_sets_gps',
+    'PASS loaded_dropoff_and_taxi_dummy',
+    'PASS loaded_delivery_no_dummy',
+    'PASS prompt_wait_loading_stages_and_dummy_clear',
+    'PASS end_resets_dummy',
+    'PASS abandoned_resets_dummy',
+    'PASS profile_parses_avg_stars_and_streak',
+    'PASS request_point_pickup_three_calls',
+    'PASS request_point_dropoff_one_call',
+    'PASS poi_name_substituted_and_pipe_cleaned',
+    'PASS poi_name_used_in_sent_point',
+    'PASS mission_start_hp_from_core_vehicles',
+    'PASS mission_start_hp_fallback_150',
+    'PASS mission_start_model_sanitized',
+    'PASS arrival_sent_once_then_retried_after_2_5s',
+    'PASS arrival_requires_stopped_car',
+    'PASS doors_open_then_close_once',
+    'PASS door_close_retried_on_wait_loading',
+    'PASS harsh_sends_flag_and_rate_limit',
+    'PASS harsh_ignores_hitch_and_teleport',
+    'PASS damage_section_delta_reported',
+    'PASS damage_deformation_fallback',
+    'PASS damage_not_sent_outside_stages',
+    'PASS marker_mission_ring_created',
+    'PASS marker_mission_moves_on_target_change',
+    'PASS marker_delivery_blue_color',
+    'PASS marker_toggle_off_fallback_and_back',
+    'PASS marker_mission_cleared_on_end',
+    'PASS hud_ready_replays_active_and_offers',
+    'PASS on_stop_keeps_mission_and_restores_gps',
+    'PASS client_end_mission_resets_and_clears_dummy',
+]
+
+
+class MissionClientLuaTests(unittest.TestCase):
+    def test_mission_client_harness(self):
+        runtime = _runtime()
+        if runtime is None:
+            self.skipTest('lupa with Lua 5.3 or 5.4 is required')
+
+        previous = Path.cwd()
+        try:
+            os.chdir(ROOT)
+            runtime.execute(HARNESS.read_text(encoding='utf-8'))
+            text = str(runtime.globals().results_text)
+            failures = int(runtime.globals().results_fail)
+            for name in EXPECTED:
+                self.assertIn(name, text)
+            self.assertEqual(0, failures, text)
+            self.assertNotIn('FAIL', text)
+        finally:
+            os.chdir(previous)
+
+
+if __name__ == '__main__':
+    unittest.main()

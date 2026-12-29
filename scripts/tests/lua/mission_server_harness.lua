@@ -114,6 +114,41 @@ local function setup_world()
   sent = {}
 end
 
+local function set_vehicle(pid, x, y, z)
+  vehicles[pid] = { x = x, y = y, z = z }
+end
+
+local function profile_parts(pid)
+  ke_onMissionProfileRequest(pid, "")
+  return split_payload(last_mission_event())
+end
+
+-- Play a whole mission from start to end. The optional callback runs right
+-- after the offer is accepted (stage to_pickup) to inject damage.
+local function drive_to_end(pid, format, hp, model, pickup, dropoff, afterAccept)
+  set_vehicle(pid, pickup[1], pickup[2], pickup[3])
+  local startPayload = format .. "|" .. tostring(hp)
+  if model then startPayload = startPayload .. "|" .. model end
+  ke_onMissionStart(pid, startPayload)
+  ke_onMissionPoint(pid, string.format("%.1f|%.1f|%.1f", pickup[1], pickup[2], pickup[3]))
+  ke_onMissionPoint(pid, string.format("%.1f|%.1f|%.1f", pickup[1] + 10, pickup[2], pickup[3]))
+  ke_onMissionPoint(pid, string.format("%.1f|%.1f|%.1f", pickup[1] + 20, pickup[2], pickup[3]))
+  ke_onMissionAccept(pid, "1")
+  if afterAccept then afterAccept() end
+  set_vehicle(pid, pickup[1], pickup[2], pickup[3])
+  ke_onMissionArrive(pid, string.format("%.1f|%.1f|%.1f", pickup[1], pickup[2], pickup[3]))
+  ke_onMissionDoor(pid, "open")
+  advance(1)
+  ke_onMissionDoor(pid, "close")
+  set_vehicle(pid, dropoff[1], dropoff[2], dropoff[3])
+  ke_onMissionPoint(pid, string.format("%.1f|%.1f|%.1f", dropoff[1], dropoff[2], dropoff[3]))
+  ke_onMissionArrive(pid, string.format("%.1f|%.1f|%.1f", dropoff[1], dropoff[2], dropoff[3]))
+  ke_onMissionDoor(pid, "open")
+  advance(1)
+  ke_onMissionDoor(pid, "close")
+  return split_payload(last_mission_event())
+end
+
 -- =====================================================================
 -- 1. START: a taxi mission asks the client for pickup candidates.
 -- =====================================================================
@@ -233,6 +268,7 @@ report("delivery_start_cargo_tariff",
 -- =====================================================================
 local pickupParts = split_payload(startEv)
 local px, py, pz = tonumber(pickupParts[5] or ""), tonumber(pickupParts[6] or ""), tonumber(pickupParts[7] or "")
+set_vehicle(0, px or 0, py or 0, pz or 0)
 ke_onMissionArrive(0, string.format("%.2f|%.2f|%.2f", px or 0, py or 0, pz or 0))
 local promptEv = last_mission_event()
 report("arrive_at_pickup_starts_loading",
@@ -270,6 +306,7 @@ if loadedOk then
     lp[#lp + 1] = token
   end
   local dx, dy, dz = tonumber(lp[2] or ""), tonumber(lp[3] or ""), tonumber(lp[4] or "")
+  set_vehicle(0, dx or 0, dy or 0, dz or 0)
   ke_onMissionArrive(0, string.format("%.2f|%.2f|%.2f", dx or 0, dy or 0, dz or 0))
   local unloadPrompt = last_mission_event()
   report("arrive_at_dropoff_starts_unloading",
@@ -315,9 +352,11 @@ report("new_mission_after_completion",
   tostring(newStart and newStart.data):sub(1, 120))
 
 -- =====================================================================
--- 10. DAMAGE: a large damage tick makes the passenger leave with zero pay.
+-- 10. DAMAGE: accumulated damage makes the passenger leave with zero pay.
 -- =====================================================================
-ke_onMissionDamage(0, "55")
+ke_onMissionDamage(0, "30")
+advance(1)
+ke_onMissionDamage(0, "25")
 local found_abandoned = false
 for _, ev in ipairs(events) do
   if ev.event == "ke_mission" and tostring(ev.data):find("^abandoned|passenger_left") then
@@ -451,6 +490,458 @@ report("active_mission_timeout_finishes_zero_score",
     and tonumber(profAfterActiveTimeout[6]) == tonumber(profBeforeActiveTimeout[6]) + 1,
   tostring(activeEndEv and activeEndEv.data) .. " total "
     .. tostring(profBeforeActiveTimeout[2]) .. "->" .. tostring(profAfterActiveTimeout[2]))
+
+-- =====================================================================
+-- 15. POINT/DISTANCE VALIDATION, ARRIVE 2D, DOORS AND DROPOFF CHECKS
+-- =====================================================================
+setup_world()
+ke_onMissionStart(0, "taxi|150")
+local beforeFarPickup = #mission_events()
+ke_onMissionPoint(0, "4000.00|200.00|5.00") -- 3900 m from server pos (100,200)
+report("mission_point_rejects_pickup_out_of_range",
+  #mission_events() == beforeFarPickup,
+  "events=" .. #mission_events() .. " before=" .. beforeFarPickup)
+ke_onMissionPoint(0, "250.00|200.00|5.00")
+ke_onMissionPoint(0, "600.00|200.00|5.00")
+ke_onMissionPoint(0, "1400.00|200.00|5.00")
+local vOffers = last_mission_event()
+local vop = split_payload(vOffers)
+report("mission_point_accepts_valid_pickup_within_radius",
+  vOffers ~= nil and vop[1] == "offers" and tonumber(vop[6]) == 250
+    and tonumber(vop[11]) == 600 and tonumber(vop[16]) == 1400,
+  tostring(vOffers and vOffers.data):sub(1, 200))
+ke_onMissionAccept(0, "1")
+set_vehicle(0, 250, 200, 5)
+local beforeBadArrive = #mission_events()
+ke_onMissionArrive(0, "nan|1|2")
+ke_onMissionArrive(0, "5000|200|5")
+ke_onMissionArrive(0, "400|200|5")
+report("mission_arrive_rejects_far_or_bad_coords",
+  #mission_events() == beforeBadArrive,
+  "events=" .. #mission_events() .. " before=" .. beforeBadArrive)
+ke_onMissionArrive(0, "250|200|99") -- same x/y, different z
+local arrive2dEv = last_mission_event()
+report("mission_arrive_uses_2d_and_accepts",
+  arrive2dEv ~= nil and tostring(arrive2dEv.data):find("^prompt|wait_loading") ~= nil,
+  tostring(arrive2dEv and arrive2dEv.data))
+
+local beforeCloseNoOpen = #mission_events()
+ke_onMissionDoor(0, "close")
+report("door_close_without_open_ignored",
+  #mission_events() == beforeCloseNoOpen,
+  "events=" .. #mission_events() .. " before=" .. beforeCloseNoOpen)
+
+ke_onMissionDoor(0, "open")
+local afterOpen = #mission_events()
+advance(1)
+ke_onMissionDoor(0, "open") -- repeat must not push the open time forward
+report("door_repeat_open_does_not_extend",
+  #mission_events() == afterOpen,
+  "events=" .. #mission_events() .. " afterOpen=" .. afterOpen)
+local beforeCloseAfterOpen = #mission_events()
+ke_onMissionDoor(0, "close")
+local dropReq2 = last_mission_event()
+local drp2 = split_payload(dropReq2)
+report("door_close_after_open_requests_dropoff",
+  #mission_events() == beforeCloseAfterOpen + 1
+    and dropReq2 ~= nil and drp2[1] == "request_point" and drp2[2] == "dropoff"
+    and tonumber(drp2[5]) == 250 and tonumber(drp2[6]) == 200,
+  tostring(dropReq2 and dropReq2.data))
+
+local beforeFarDrop = #mission_events()
+ke_onMissionPoint(0, "5000.00|200.00|5.00") -- 4750 m from pickup (250,200)
+report("mission_point_rejects_dropoff_far_from_pickup",
+  #mission_events() == beforeFarDrop,
+  "events=" .. #mission_events() .. " before=" .. beforeFarDrop)
+set_vehicle(0, 15000, 200, 5) -- 13500 m from the dropoff, but only 1250 from pickup
+local beforeFarPlayerDrop = #mission_events()
+ke_onMissionPoint(0, "1500.00|200.00|5.00")
+report("mission_point_rejects_dropoff_far_from_player",
+  #mission_events() == beforeFarPlayerDrop,
+  "events=" .. #mission_events() .. " before=" .. beforeFarPlayerDrop)
+set_vehicle(0, 250, 200, 5)
+local longLabel = string.rep("Ж", 31) -- 62 UTF-8 bytes
+local beforeValidDrop = #mission_events()
+ke_onMissionPoint(0, "1500.00|200.00|5.00|" .. longLabel)
+local loadedUtf = last_mission_event()
+local lup = split_payload(loadedUtf)
+report("mission_point_dropoff_validates_radius_and_utf8_label",
+  #mission_events() == beforeValidDrop + 1 and loadedUtf ~= nil
+    and lup[1] == "loaded" and lup[5] == string.rep("Ж", 30) and #lup[5] == 60,
+  tostring(loadedUtf and loadedUtf.data):sub(1, 120))
+
+set_vehicle(0, 1500, 200, 5)
+ke_onMissionArrive(0, "1500|200|42") -- 2D match with different z
+local unloadPrompt2 = last_mission_event()
+report("mission_arrive_at_dropoff_starts_unloading_2d",
+  unloadPrompt2 ~= nil and tostring(unloadPrompt2.data):find("^prompt|wait_loading") ~= nil,
+  tostring(unloadPrompt2 and unloadPrompt2.data))
+
+advance(1)
+ke_onMissionDoor(0, "open")
+local beforeEarlyClose = #mission_events()
+ke_onMissionDoor(0, "close")
+report("door_close_early_prompts_wait_loading",
+  #mission_events() == beforeEarlyClose + 1
+    and tostring(last_mission_event().data):find("^prompt|wait_loading") ~= nil,
+  tostring(last_mission_event().data))
+advance(1)
+set_vehicle(0, 1700, 200, 5) -- 200 m away from dropoff
+local beforeFarClose = #mission_events()
+ke_onMissionDoor(0, "close")
+report("door_close_far_from_target_ignored",
+  #mission_events() == beforeFarClose,
+  "events=" .. #mission_events() .. " before=" .. beforeFarClose)
+advance(1)
+set_vehicle(0, 1500, 200, 5)
+ke_onMissionDoor(0, "close")
+local finishDoorEv = last_mission_event()
+report("door_close_at_dropoff_after_checks_completes",
+  finishDoorEv ~= nil and tostring(finishDoorEv.data):find("^end|") ~= nil,
+  tostring(finishDoorEv and finishDoorEv.data))
+
+-- =====================================================================
+-- 16. STARTED_AT RESETS ON ACCEPT
+-- =====================================================================
+setup_world()
+advance(2)
+ke_onMissionStart(0, "taxi|150")
+ke_onMissionPoint(0, "250|200|5")
+ke_onMissionPoint(0, "600|200|5")
+ke_onMissionPoint(0, "1400|200|5")
+advance(60)
+ke_onMissionAccept(0, "1")
+advance(1150)
+local eventsBeforeTick = #mission_events()
+ke_onTick()
+local afterTickMsgs = mission_events()
+local tickEnded = false
+for i = eventsBeforeTick + 1, #afterTickMsgs do
+  if afterTickMsgs[i]:find("^end|") then tickEnded = true end
+end
+set_vehicle(0, 250, 200, 5)
+local beforeAliveArrive = #mission_events()
+ke_onMissionArrive(0, "250|200|5")
+local aliveAfterTick = #mission_events() == beforeAliveArrive + 1
+  and tostring(last_mission_event().data):find("^prompt|wait_loading") ~= nil
+report("mission_started_at_resets_on_accept",
+  not tickEnded and aliveAfterTick,
+  "tickEnded=" .. tostring(tickEnded) .. " alive=" .. tostring(aliveAfterTick))
+ke_onMissionAbandon(0, "")
+
+-- =====================================================================
+-- 17. HP RANGE AND TARIFF BOUNDARIES
+-- =====================================================================
+setup_world()
+local hpCases = {
+  { 20, "econom" }, { 100, "econom" }, { 101, "comfort" }, { 200, "comfort" },
+  { 201, "comfortPlus" }, { 300, "comfortPlus" }, { 301, "business" }, { 2000, "business" },
+}
+local hpOk, hpDetail = true, ""
+for _, case in ipairs(hpCases) do
+  events = {}
+  set_vehicle(0, 100, 200, 5)
+  local hp, expected = case[1], case[2]
+  ke_onMissionStart(0, "taxi|" .. tostring(hp))
+  ke_onMissionPoint(0, "250|200|5")
+  ke_onMissionPoint(0, "600|200|5")
+  ke_onMissionPoint(0, "1400|200|5")
+  local offers = last_mission_event()
+  local op = split_payload(offers)
+  if not (offers ~= nil and op[1] == "offers" and op[3] == expected) then
+    hpOk = false
+    hpDetail = "hp=" .. tostring(hp) .. " got=" .. tostring(op[3]) .. " expected=" .. expected
+    break
+  end
+  ke_onMissionAbandon(0, "")
+end
+events = {}
+set_vehicle(1, 300, 400, 5)
+ke_onMissionStart(1, "delivery|100|pickup")
+ke_onMissionPoint(1, "300|400|5")
+ke_onMissionPoint(1, "310|400|5")
+ke_onMissionPoint(1, "320|400|5")
+local delOffers = split_payload(last_mission_event())
+local delCargoOk = delOffers[1] == "offers" and delOffers[3] == "cargo"
+ke_onMissionAbandon(1, "")
+report("mission_tariff_hp_boundaries", hpOk and delCargoOk,
+  hpDetail .. " delivery_cargo=" .. tostring(delCargoOk))
+
+local badHps = { "taxi", "taxi|", "taxi|19", "taxi|2001", "taxi|nan", "taxi|abc" }
+local badHpOk, badHpDetail = true, ""
+for _, payload in ipairs(badHps) do
+  events = {}
+  local sentBefore = #sent
+  set_vehicle(0, 100, 200, 5)
+  ke_onMissionStart(0, payload)
+  local gotRejectChat = false
+  for i = sentBefore + 1, #sent do
+    if tostring(sent[i]) ~= "" then gotRejectChat = true end
+  end
+  if #mission_events() ~= 0 or not gotRejectChat then
+    badHpOk = false
+    badHpDetail = payload .. " events=" .. #mission_events() .. " chat=" .. tostring(gotRejectChat)
+    break
+  end
+end
+report("mission_start_rejects_hp_out_of_range", badHpOk, badHpDetail)
+
+events = {}
+sent = {}
+set_vehicle(0, 100, 200, 5)
+vehicles[0] = nil
+local sentBeforePos = #sent
+ke_onMissionStart(0, "taxi|150")
+local posChat = #sent > sentBeforePos
+report("mission_start_requires_server_position",
+  #mission_events() == 0 and posChat,
+  "events=" .. #mission_events() .. " chat=" .. tostring(posChat))
+set_vehicle(0, 100, 200, 5)
+
+-- =====================================================================
+-- 18. DAMAGE STAGE, CLAMP, THRESHOLDS AND STARS
+-- =====================================================================
+setup_world()
+advance(2)
+set_vehicle(0, 100, 200, 5)
+ke_onMissionStart(0, "taxi|150|covet")
+local beforeStageDmg = #mission_events()
+ke_onMissionDamage(0, "55")
+report("mission_damage_ignored_outside_active_stage",
+  #mission_events() == beforeStageDmg,
+  "events=" .. #mission_events() .. " before=" .. beforeStageDmg)
+ke_onMissionAbandon(0, "")
+
+events = {}
+advance(2)
+set_vehicle(0, 250, 200, 5)
+ke_onMissionStart(0, "taxi|150")
+ke_onMissionPoint(0, "250|200|5")
+ke_onMissionPoint(0, "260|200|5")
+ke_onMissionPoint(0, "270|200|5")
+ke_onMissionAccept(0, "1")
+ke_onMissionDamage(0, "100") -- clamped to 30
+local afterClampAbandoned = false
+for _, m in ipairs(mission_events()) do
+  if m:find("^abandoned|") or m:find("^end|") then afterClampAbandoned = true end
+end
+advance(1)
+ke_onMissionDamage(0, "20") -- 30 + 20 = 50 exactly
+local at50Abandoned = false
+for _, m in ipairs(mission_events()) do
+  if m:find("^abandoned|passenger_left") or m:find("^end|") then at50Abandoned = true end
+end
+advance(1)
+ke_onMissionDamage(0, "1") -- 51 > 50
+local after51Ev = last_mission_event()
+local sawPassengerLeft = false
+for _, m in ipairs(mission_events()) do
+  if m:find("^abandoned|passenger_left") then sawPassengerLeft = true end
+end
+local after51Parts = split_payload(after51Ev)
+report("mission_damage_taxi_clamp_and_50_51_threshold",
+  not afterClampAbandoned and not at50Abandoned and sawPassengerLeft
+    and after51Ev ~= nil and after51Parts[1] == "end" and after51Parts[2] == "0"
+    and after51Parts[6] == "passenger_left",
+  "clamp=" .. tostring(afterClampAbandoned) .. " at50=" .. tostring(at50Abandoned)
+    .. " at51=" .. tostring(sawPassengerLeft) .. " end=" .. tostring(after51Ev and after51Ev.data))
+
+events = {}
+advance(2)
+set_vehicle(1, 300, 400, 5)
+ke_onMissionStart(1, "delivery|400")
+ke_onMissionPoint(1, "300|400|5")
+ke_onMissionPoint(1, "310|400|5")
+ke_onMissionPoint(1, "320|400|5")
+ke_onMissionAccept(1, "1")
+ke_onMissionDamage(1, "30")
+advance(1)
+ke_onMissionDamage(1, "30")
+advance(1)
+ke_onMissionDamage(1, "20") -- 80 exactly
+local at80Destroyed = false
+for _, m in ipairs(mission_events()) do
+  if m:find("^abandoned|cargo_destroyed") or m:find("^end|") then at80Destroyed = true end
+end
+advance(1)
+ke_onMissionDamage(1, "1") -- 81 > 80
+local cargoEnd = last_mission_event()
+local sawCargoDestroyed = false
+for _, m in ipairs(mission_events()) do
+  if m:find("^abandoned|cargo_destroyed") then sawCargoDestroyed = true end
+end
+local cep = split_payload(cargoEnd)
+report("mission_damage_delivery_80_81_threshold",
+  not at80Destroyed and sawCargoDestroyed and cep[1] == "end"
+    and cep[2] == "0" and cep[6] == "cargo_destroyed",
+  "at80=" .. tostring(at80Destroyed) .. " at81=" .. tostring(sawCargoDestroyed)
+    .. " end=" .. tostring(cargoEnd and cargoEnd.data))
+
+events = {}
+advance(2)
+local endParts4 = drive_to_end(0, "taxi", 150, nil, { 250, 200, 5 }, { 750, 200, 5 }, function()
+  ke_onMissionDamage(0, "4")
+end)
+report("mission_damage_4_reduces_star",
+  endParts4[1] == "end" and endParts4[3] == "4" and endParts4[6] == "completed",
+  tostring(endParts4[1]) .. " stars=" .. tostring(endParts4[3]) .. " reason=" .. tostring(endParts4[6]))
+
+events = {}
+advance(2)
+local harshEnd = drive_to_end(0, "taxi", 150, nil, { 250, 200, 5 }, { 750, 200, 5 }, function()
+  ke_onMissionDamage(0, "0.5|harsh") -- stars 5 -> 4
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh") -- within 2 s harsh cooldown
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh") -- 2 s elapsed: stars 4 -> 3
+end)
+report("mission_damage_harsh_star_and_cooldown",
+  harshEnd[1] == "end" and harshEnd[3] == "3",
+  "stars=" .. tostring(harshEnd[3]))
+
+events = {}
+advance(2)
+local harshLargeEnd = drive_to_end(0, "taxi", 150, nil, { 250, 200, 5 }, { 750, 200, 5 }, function()
+  ke_onMissionDamage(0, "4|harsh")
+end)
+report("mission_damage_harsh_large_not_double_penalized",
+  harshLargeEnd[1] == "end" and harshLargeEnd[3] == "4",
+  "stars=" .. tostring(harshLargeEnd[3]))
+
+-- =====================================================================
+-- 19. DOUBLE ABANDON AND FINISH SEND ERROR DO NOT DOUBLE STATS
+-- =====================================================================
+events = {}
+advance(2)
+local profBeforeAbandon = profile_parts(0)
+events = {}
+set_vehicle(0, 250, 200, 5)
+ke_onMissionStart(0, "taxi|150")
+ke_onMissionPoint(0, "250|200|5")
+ke_onMissionPoint(0, "260|200|5")
+ke_onMissionPoint(0, "270|200|5")
+ke_onMissionAccept(0, "1")
+ke_onMissionAbandon(0, "")
+ke_onMissionAbandon(0, "")
+local profAfterAbandon = profile_parts(0)
+report("mission_double_abandon_counts_once",
+  tonumber(profAfterAbandon[2]) == tonumber(profBeforeAbandon[2]) + 1
+    and tonumber(profAfterAbandon[6]) == tonumber(profBeforeAbandon[6]) + 1,
+  "total " .. tostring(profBeforeAbandon[2]) .. "->" .. tostring(profAfterAbandon[2])
+    .. " failures " .. tostring(profBeforeAbandon[6]) .. "->" .. tostring(profAfterAbandon[6]))
+
+setup_world()
+advance(2)
+local profBeforeErr = profile_parts(0)
+events = {}
+local realTrigger = MP.TriggerClientEvent
+local endErrors = 0
+MP.TriggerClientEvent = function(pid, event, data)
+  if event == "ke_mission" and tostring(data or ""):find("^end|") then
+    endErrors = endErrors + 1
+    error("trigger failure")
+  end
+  return realTrigger(pid, event, data)
+end
+drive_to_end(0, "taxi", 150, nil, { 250, 200, 5 }, { 750, 200, 5 })
+MP.TriggerClientEvent = realTrigger
+local profAfterErr = profile_parts(0)
+advance(1)
+ke_onTick()
+ke_onMissionDoor(0, "close")
+local profAfterRetry = profile_parts(0)
+report("mission_finish_send_error_no_double_stats",
+  endErrors == 1
+    and tonumber(profAfterErr[2]) == tonumber(profBeforeErr[2]) + 1
+    and tonumber(profAfterRetry[2]) == tonumber(profAfterErr[2])
+    and tonumber(profAfterRetry[3]) == tonumber(profAfterErr[3]),
+  "errors=" .. tostring(endErrors) .. " total " .. tostring(profBeforeErr[2]) .. "->"
+    .. tostring(profAfterErr[2]) .. "->" .. tostring(profAfterRetry[2]))
+
+-- =====================================================================
+-- 20. MISSION_STATS PERSISTENCE, PROFILE AND DISCONNECT
+-- =====================================================================
+local statsFile = runtime .. "mission_stats.json"
+local statsContent = read_file(statsFile)
+local hasDriver0Record = statsContent:find('"name":"Driver0"', 1, true) ~= nil
+  and statsContent:find('"records"', 1, true) ~= nil
+local crafted = '{"records":[\n'
+  .. '{"name":"Driver0","total":7,"score":777,"stars_sum":28,"best_streak":3,"streak":1,"failures":2,"tariff":"business"}\n'
+  .. ']}\n'
+local wf = io.open(statsFile, "w")
+if wf then wf:write(crafted); wf:close() end
+ke_onInit()
+local profLoaded = profile_parts(0)
+report("mission_stats_persist_and_load_on_init",
+  hasDriver0Record
+    and profLoaded[2] == "7" and profLoaded[3] == "777" and profLoaded[4] == "4.0"
+    and profLoaded[5] == "3" and profLoaded[6] == "2" and profLoaded[7] == "business",
+  "file=" .. tostring(hasDriver0Record) .. " profile=" .. tostring(last_mission_event().data))
+
+events = {}
+set_vehicle(0, 100, 200, 5)
+ke_onMissionStart(0, "taxi|150") -- comfort
+local profActive = profile_parts(0)
+report("profile_prefers_active_mission_tariff",
+  profActive[7] == "comfort" and profActive[2] == "7",
+  "tariff=" .. tostring(profActive[7]) .. " total=" .. tostring(profActive[2]))
+ke_onMissionAbandon(0, "")
+
+events = {}
+advance(2)
+set_vehicle(0, 100, 200, 5)
+ke_onMissionStart(0, "taxi|150")
+ke_onPlayerDisconnect(0)
+local profAfterDisc = profile_parts(0)
+local eventsBeforeRestart = #mission_events()
+ke_onMissionStart(0, "taxi|150")
+local restartOk = #mission_events() == eventsBeforeRestart + 1
+  and tostring(last_mission_event().data):find("^request_point|pickup|") ~= nil
+ke_onMissionAbandon(0, "")
+players[5] = "Driver0"
+local profSameName = profile_parts(5)
+players[5] = nil
+report("disconnect_clears_active_mission_keeps_stats",
+  profAfterDisc[2] == "7" and profAfterDisc[7] == "business" and restartOk
+    and profSameName[7] == "business",
+  "total=" .. tostring(profAfterDisc[2]) .. " tariff=" .. tostring(profAfterDisc[7])
+    .. " restart=" .. tostring(restartOk) .. " sameNameTariff=" .. tostring(profSameName[7]))
+
+-- =====================================================================
+-- 21. MISSION FLAGS: missions_enabled SETTING AND modules.runtime
+-- =====================================================================
+local settingsPath = "Resources/Server/KunetskaEvents/settings.txt"
+wf = io.open(settingsPath, "w")
+if wf then
+  wf:write("language=en\nrace_format=sprint\npowerup_mode=off\nmissions_enabled=0\n")
+  wf:close()
+end
+ke_onInit()
+events = {}
+sent = {}
+set_vehicle(0, 100, 200, 5)
+ke_onMissionStart(0, "taxi|150")
+report("missions_disabled_setting_blocks_start",
+  #mission_events() == 0,
+  "events=" .. #mission_events())
+wf = io.open(settingsPath, "w")
+if wf then
+  wf:write("language=en\nrace_format=sprint\npowerup_mode=off\nmissions_enabled=1\n")
+  wf:close()
+end
+ke_onInit()
+
+local modulesPath = "Resources/Server/KunetskaEvents/modules.runtime"
+wf = io.open(modulesPath, "w")
+if wf then wf:write("missions=0\nhud=1\ntime=1\n"); wf:close() end
+dofile("Resources/Server/KunetskaEvents/main.lua")
+events = {}
+sent = {}
+set_vehicle(0, 100, 200, 5)
+ke_onMissionStart(0, "taxi|150")
+report("missions_module_flag_blocks_start",
+  #mission_events() == 0,
+  "events=" .. #mission_events())
 
 results_text = table.concat(lines, "\n")
 results_fail = failures

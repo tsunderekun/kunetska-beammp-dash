@@ -81,6 +81,15 @@ Success prints `GAME VOTE SMOKE PASS` and a summary (race_id, card count, chosen
 
 Limitations: one client checks the overlay, one vote, early finish and the winner; ties, the 15-second run-off, vote changes and disconnects with several players are covered by the server harness (`scripts/tests/test_car_vote_server.py`, `scripts/tests/lua/car_vote_server_harness.lua`). Visual HUD rendering of the overlay is not checked by this run.
 
+## Solo missions
+
+There is no separate automated script for missions; run this scenario manually on a disposable test server. Enable the `missions` module (`modules.runtime missions=1`) and `missions_enabled=1` in `settings.txt`, restart the server and reconnect the client.
+
+1. On the Work screen start Taxi in a passenger car and Delivery in a pickup/van: three offers arrive with different names, and the active card shows distance, fare, stars and Cancel order. Check cancelling before acceptance: `abandoned` with no `mission_results` row and no failure in the profile.
+2. Accept an offer, drive to the pickup point and stop within 10 m. The doors/trunk open automatically for about 1.8 s; in taxi a dummy passenger appears (BeamNG 0.40+), with a no-animation/no-dummy fallback when the API is unavailable. Check the GPS route and ring marker (debug beam fallback).
+3. After the doors close pick the dropoff point: the destination shows the POI name (up to 150 m) or "Map point". Drive there and stop; after unloading check `end|score|stars|…|completed`, the `{"ts","type":"mission_complete","data":{…}}` envelope in `runtime/events.ndjson`, the `mission_results` row (`kunetska.db`) and the score in `/api/p0/leaderboard` (overall and active season).
+4. Check failure and timeout: taxi damage >50% or delivery damage >80% gives `score=0` with reason `passenger_left`/`cargo_destroyed`; cancelling an active mission gives `abandoned`, waiting 1200 s gives `timeout`. Verify `runtime/mission_stats.json` keeps driver stats after a restart and the active mission tariff takes priority over the stored one.
+
 ## Scenarios and checks
 
 The `settings.txt` fixture is built for the selected format: `race_format`, `checkpoints_enabled` (`1` for `sprint`/`rally`/`ring`/`heat_final`, `0` for `drag`/`derby`) and `ring_laps`; `active_pool.txt` and `modules.runtime` are shared (one car, `Ibishu Covet`, config `race`). `repair_mode=allow`, `cut_mode=off`, `cut_limit=0` stay for all formats because the run teleports the car between points.

@@ -6,7 +6,7 @@
 
 ## Событие `ke_mission` (S→C)
 
-Payload pipe-delimited, первый поле — тип:
+Payload pipe-delimited, первое поле — тип:
 
 ```text
 request_point|<pickup|dropoff>|<min_dist>|<max_dist>|<origin_x>|<origin_y>|<origin_z>
@@ -15,28 +15,19 @@ start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
 loaded|<dx>|<dy>|<dz>|<destination>
 prompt|<wait_loading>
 end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
-abandoned|<passenger_left|cargo_destroyed|abandoned>
+abandoned|<passenger_left|cargo_destroyed|abandoned|timeout>
 profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
 ```
 
-Три точки подбора (близко 200–500 м, средне 500–1200 м, далеко 1200–3000 м)
-выбирает клиент на дорожной сети в ответ на `request_point`; сервер формирует
-три предложения с разными пассажирами/грузами. Каждый offer в `offers` состоит
-из пяти `|`-полей: `passenger_name|distance_m|px|py|pz` (три offer'а идут
-подряд после `format` и `tariff`).
+Три точки подбора (кольца 200–500 м, 500–1200 м и 1200–3000 м) выбирает клиент на дорожной сети в ответ на `request_point`; сервер формирует три предложения с разными пассажирами/грузами. Каждый offer в `offers` состоит из пяти `|`-полей: `passenger_name|distance_m|px|py|pz` (три offer'а идут подряд после `format` и `tariff`).
 
-Водитель принимает одно предложение через `ke_mission_accept` (индекс 1–3),
-после чего сервер отправляет `start` с выбранной точкой. До принятия заказ
-можно отменить (`ke_mission_abandon` в стадии `awaiting_offers`): миссия
-снимается без `mission_complete` и не считается провалом. Если водитель не
-выбрал предложение до таймаута ожидания, сервер также снимает заказ без
-записи провала и уведомляет клиента. Точку доставки (500–3000 м от подбора)
-клиент выбирает через `request_point` → `ke_mission_point` (одна точка →
-`loaded`).
+Водитель принимает одно предложение через `ke_mission_accept` (индекс 1–3), после чего сервер отправляет `start` с выбранной точкой. До принятия заказ можно отменить (`ke_mission_abandon` в стадии `awaiting_offers`): миссия снимается без `mission_complete` и не считается провалом. Если водитель не выбрал предложение за 90 с ожидания, сервер также снимает заказ без записи провала и уведомляет клиента (`abandoned|timeout`). После погрузки сервер запрашивает точку доставки (500–3000 м от подбора) через `request_point|dropoff` → клиент присылает одну точку `ke_mission_point`, сервер отвечает `loaded`.
 
-Классы машин: такси разрешено только легковым (`passenger`), доставка — только
-пикапам и фургонам (`pickup_van`). Сервер проверяет класс модели из третьего
-поля `ke_mission_start`; неподходящая машина получает отказ.
+Стадии активной миссии: `awaiting_offers` → (accept) `to_pickup` → (arrive) `loading` → (doors open/close) → выбор точки доставки → `to_dropoff` → (arrive) `unloading` → (doors open/close) `end`. Таймаут активной миссии — 1200 с: сервер завершает её с `reason=timeout` и счётом 0.
+
+Сервер валидирует точки: pickup — в пределах 0..3500 м от серверной позиции игрока; dropoff — не дальше 4000 м от pickup и 12000 м от игрока. Прибытие считается в 2D (`x,y`), радиус 10 м, координаты клиента сверяются с серверной позицией игрока.
+
+Классы машин: такси разрешено только легковым (`passenger`), доставка — только пикапам и фургонам (`pickup_van`). Сервер проверяет класс модели из третьего поля `ke_mission_start` по `runtime/vehicle_classes.txt`; неподходящая машина получает отказ. Неизвестная модель или отсутствие `vehicle_classes.txt` трактуются fail-open.
 
 ## События клиента (C→S)
 
@@ -46,18 +37,18 @@ ke_mission_point          <x>|<y>|<z>|<label>  (3 раза для pickup, 1 дл
 ke_mission_accept         <index 1-3>
 ke_mission_arrive         <x>|<y>|<z>
 ke_mission_door           <open|close>
-ke_mission_damage         <damage_pct>
+ke_mission_damage         <amount>|<harsh>
 ke_mission_abandon        (без payload; до принятия — отмена без провала)
 ke_mission_profile_request  (без payload)
 ```
 
-`<label>` в `ke_mission_point` — название ближайшей точки интереса карты (POI, до 150 м от точки) или пусто. Если пусто, сервер подставляет локализованное «Точка на карте» / «Map point» в `destination` команды `loaded`.
+`<hp>` в `ke_mission_start` — мощность в PS (диапазон 20..2000). `<label>` в `ke_mission_point` — название ближайшей точки интереса карты (POI, до 150 м от точки) или пусто. Сервер очищает label (не более 60 символов, без `|` и переводов строк) и при пустом значении подставляет локализованное «Точка на карте» / «Map point» в `destination` команды `loaded`.
 
 ## Тарифы
 
-Определяются по мощности машины (HP передаёт клиент):
+Определяются по мощности машины (HP в PS передаёт клиент). Для доставки тариф всегда `cargo`:
 
-| Тариф | HP | База | За км |
+| Тариф | PS | База | За км |
 |---|---|---|---|
 | econom | ≤100 | 50 | 25 |
 | comfort | ≤200 | 80 | 40 |
@@ -65,9 +56,9 @@ ke_mission_profile_request  (без payload)
 | business | >300 | 200 | 100 |
 | cargo (доставка) | — | 80 | 40 |
 
-## Рейтинг 5 звёзд
+## Рейтинг 5 звёзд и счёт
 
-Множитель к тарифу:
+Множитель к тарифу такси:
 
 | Звёзды | × |
 |---|---|
@@ -77,22 +68,33 @@ ke_mission_profile_request  (без payload)
 | 2 | 0.5 |
 | 1 | 0.25 |
 
-Такси: −1★ за тик урона >3%, −0.5★ за резкое движение (ускорение >18 м/с²,
-отчёт не чаще раза в 2 с); урон >50% → пассажир уходит, счёт 0.
-Доставка: счёт = тариф × сохранность груза (100−урон)%; урон >80% → груз уничтожен, счёт 0.
-Отмена после принятия (`ke_mission_abandon` в активной миссии) завершает её с
-`reason=abandoned`, счётом 0 и записывается как провал.
+Такси: старт с 5★. Событие урона >3% за раз снижает рейтинг на 1★; резкое движение (`ke_mission_damage` с флагом `harsh`, ускорение >18 м/с²) снижает на 1★ не чаще раза в 2 с (минимум 1★) и добавляет 0.5% урона. Урон такси >50% → пассажир уходит (`passenger_left`), счёт 0. Иначе счёт = `floor((база + км × за_км) × множитель звёзд)`.
 
-## Журнал
+Доставка: счёт = `floor((база + км × за_км) × (100 − урон) / 100)`. Урон >80% → груз уничтожен (`cargo_destroyed`), счёт 0.
 
-`mission_complete` в `events.ndjson`:
+Причины завершения: `completed`, `passenger_left`, `cargo_destroyed`, `abandoned`, `timeout`. Отмена после принятия (`ke_mission_abandon` в активной миссии) завершает её с `reason=abandoned`, счётом 0 и записывается как провалом.
+
+## Двери, пассажир и маркер
+
+Цикл дверей/багажника выполняет сам мод: `latchesOpen`/`latchesClose` через `core_vehicleBridge.executeAction`, если API доступно; иначе анимации нет (фоллбек). Клиент ждёт 1.8 с перед `ke_mission_door|close`, сервер требует не менее 1 с между `open` и `close`.
+
+В такси на пассажирское место садится манекен через `gameplay_seatOccupants.setDummyOccupant` (BeamNG 0.40+); без API миссия продолжается без манекена. Маркер цели — нативный `ringMarker` (как финиш в заездах), при недоступности модуля или выключенных маркерах используется debug-луч.
+
+## Журнал и статистика
+
+`mission_complete` пишется в `events.ndjson` для завершённой или провальной активной миссии (отмена до принятия и таймаут ожидания офферов не пишутся):
 
 ```json
-{"type":"mission_complete","pid":0,"name":"Driver0","format":"taxi","tariff":"comfort","score":123,"stars":4,"distance":1500,"time":95,"reason":"delivered"}
+{"ts":1760000000,"type":"mission_complete","data":{"pid":0,"name":"Driver0","format":"taxi","tariff":"comfort","score":123,"stars":4,"distance":1500,"time":95,"reason":"completed"}}
 ```
 
-Записи `mission_complete` попадают в `mission_results` и складываются в общий
-лидерборд и в очки активного сезона (`season_points`).
+Записи `mission_complete` попадают в таблицу `mission_results` (`pid`, `name`, `format`, `tariff`, `score`, `stars`, `distance`, `time`, `reason`, `ts`, `season_id`) и складываются в общий лидерборд и очки активного сезона (`season_points`).
+
+Статистика водителя `mission_stats` хранится по имени игрока в `runtime/mission_stats.json` и переживает рестарт. Профиль отдаёт `total`, `score`, `avg_stars`, `best_streak`, `failures`, `tariff`; тариф активной миссии приоритетнее сохранённого.
+
+## Флаги
+
+Миссии активны только при двух включённых переключателях: модуль `missions` в `modules.json`/`modules.runtime` (`missions=1`) и `missions_enabled=1` в `settings.txt`. Флаги независимы: `modules.runtime` задаёт модуль (при `missions=0` сервер не принимает запуск и события миссий), `settings.txt` — настройку «Работа» в панели. Оба применяются после рестарта BeamMP.
 
 ## Очистка
 

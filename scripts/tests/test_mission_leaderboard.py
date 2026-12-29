@@ -138,6 +138,42 @@ class MissionLeaderboardTests(unittest.TestCase):
                   for row in self._leaderboard()['leaderboard']}
         self.assertEqual({1: 147}, points)
 
+    def test_failed_mission_recorded_with_zero_score(self):
+        _append_events(self.events, [
+            _mission(1, 150, name='driver'),
+            _mission(2, 0, name='abandoned', reason='abandoned'),
+            _mission(3, 0, name='timeout', format='delivery',
+                     tariff='cargo', reason='timeout'),
+        ])
+        result = p0_history._ingest(self.db, self.events)
+        self.assertEqual(3, result['read'])
+        with p0_core._connect(self.db) as conn:
+            rows = conn.execute(
+                'SELECT pid,score,reason FROM mission_results ORDER BY id').fetchall()
+            self.assertEqual(
+                [(1, 150, 'completed'), (2, 0, 'abandoned'), (3, 0, 'timeout')],
+                [(row['pid'], row['score'], row['reason']) for row in rows])
+        payload = self._leaderboard()
+        points = {row['pid']: row['points'] for row in payload['leaderboard']}
+        self.assertEqual(150, points[1])
+        for pid in (2, 3):
+            self.assertIn(points.get(pid, 0), (0,))
+
+    def test_malformed_mission_events_are_ignored(self):
+        _append_events(self.events, [
+            {'ts': 1000, 'type': 'mission_complete', 'data': {
+                'name': 'nopid', 'format': 'taxi', 'tariff': 'econom',
+                'score': 50, 'reason': 'completed'}},
+            _mission(1, 'not-a-number'),
+            {'ts': 1000, 'type': 'mission_complete', 'data': {
+                'pid': 'bad', 'score': 50}},
+        ])
+        p0_history._ingest(self.db, self.events)
+        with p0_core._connect(self.db) as conn:
+            count = conn.execute('SELECT COUNT(*) FROM mission_results').fetchone()[0]
+            self.assertEqual(0, count)
+        self.assertEqual([], self._leaderboard()['leaderboard'])
+
     def test_empty_data_keeps_leaderboard_empty(self):
         with open(self.events, 'w', encoding='utf-8'):
             pass

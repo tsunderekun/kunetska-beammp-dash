@@ -1,6 +1,6 @@
 # Runtime module flags
 
-Обновлено: 2026-12-29.
+Обновлено: 2026-12-30.
 
 Модель B: один серверный ресурс и один клиентский zip. Dashboard пишет `modules.json` для людей и API, а рядом — простой `modules.runtime` для Lua.
 
@@ -13,6 +13,7 @@ core=1
 race=1
 time=1
 powerups=1
+missions=1
 hud=1
 history=1
 admin=1
@@ -25,6 +26,7 @@ admin=1
 - Читать файл при старте вместе с настройками.
 - Флаги читаются при запуске; поведение отдельных отключённых модулей описано ниже.
 - `powerups=0`: не регистрировать powerup/sabotage события, не обновлять powerups в tick, при старте заезда принудительно ставить `powerup_mode="off"`, не спавнить сферы.
+- `missions=0`: сервер игнорирует `ke_mission_start` и события активных миссий, не выдаёт офферы и не пишет `mission_complete`. Модуль `missions` в `modules.json` хранит справочную настройку `settings.missions_enabled` и `state_files: ["runtime/mission_stats.json"]`. Независимо от `modules.runtime` действует настройка `missions_enabled=1/0` в `settings.txt` (карточка «Работа» в «Настройках заездов»); миссии активны только когда включены оба переключателя (`modules.runtime missions=1` и `missions_enabled=1`). При обоих включённых статистика водителей хранится в `runtime/mission_stats.json`.
 - `time=0`: синхронизация и сохранение времени отключены; команды и запросы получают уведомление. Естественные часы игры не останавливаются. В состоянии записываются `time_module=false` и `time_available=false`.
 - `race=0` пока не поддерживается: race считается обязательным, как и core. Не давать выключить race в dashboard, пока runtime не готов.
 - `hud=0`: при получении `ke_modules` и по запросу `ke_uiHudReady` клиент передаёт в Vue событие `KunetskaModules` с полем `hud` (boolean). Приложение остаётся в раскладке, скрывает таблицу и дополнительные панели, сбрасывает их таймеры. Клиент не отправляет в таблицу standings.

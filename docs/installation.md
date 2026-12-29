@@ -65,7 +65,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 
 | Путь | Что там |
 |---|---|
-| `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, профили, сезоны, пресеты, календарь, роли и аудит |
+| `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, результаты соло-миссий (`mission_results`), профили, сезоны, пресеты, календарь, роли и аудит |
 | `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server`; автоматические копии перед рестартом помечены `auto` в имени, хранятся пять последних |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
 | `DASHBOARD_DIR/data/audio/` | загруженные треки и `manifest.json` |
@@ -74,6 +74,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | статистика водителей соло-миссий (такси и доставка), переживает рестарт |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | баны и whitelist, управляет панель |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | собранный музыкальный клиентский мод, пересобирается из манифеста |
 | `BEAMMP_DIR/Resources/Client/KunetskaWinter*.zip` | зимние конфиг-паки, собираются локально и не коммитятся в git |

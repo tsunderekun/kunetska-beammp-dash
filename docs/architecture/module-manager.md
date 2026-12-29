@@ -9,6 +9,7 @@
 - `powerups` переключается и применяется после рестарта BeamMP.
 - `history` гейтится сразу, без рестарта: ingest останавливается, History-эндпоинты дают 409.
 - `time` и `hud` применяются после рестарта BeamMP и переподключения клиентов: `time=0` выключает синхронизацию и команды времени, `hud=0` оставляет только окна готовности, выбора машины и голосования за неё. Подробности — в [contracts/modules-runtime.md](../contracts/modules-runtime.md).
+- `missions` отключает соло-миссии после рестарта BeamMP (`missions=0` в `modules.runtime`); независимая настройка `missions_enabled` в `settings.txt` (карточка «Работа») должна быть тоже включена. `state_files` модуля включает `runtime/mission_stats.json`; при отключении файл и `mission_results` не удаляются.
 - `race` и `admin` помечены «Всегда включён»: `disable` возвращает 400 `module_not_optional`.
 - `client_bundle_changed` и `reconnect_required` всегда `false`: toggle не пересобирает клиентский zip.
 - Отдельного `/preview` и одноразового `confirm_token` нет. UI показывает диалог подтверждения, backend заново читает манифест и проверяет зависимости и optional в момент записи.
@@ -105,7 +106,7 @@ Health состояния: `ok`, `enabled`, `disabled`, `pending_restart`, `degr
 - Аварийный обрыв: восстановить previous revision по journal, иначе `recovery_required`; ручное решение не должно автоматически менять Lua bundle.
 - Клиентский ZIP: сейчас module health его версию и hash не сверяет, это делает карточка bundle отдельно. План — `degraded`/`version_mismatch` при несовпадении и запрет capability, требующей client support; восстанавливать штатный собранный ZIP целиком. Смешанные по-модульные client archives не поддерживаются.
 
-Compatibility mode: существующая одиночная установка `Resources/Server/KunetskaEvents` + `Resources/Client/KunetskaEvents.zip` представляется как `core` и все известные модули enabled. Так и сделано: manifest с default-on flags лёг поверх прежнего поведения, `settings.txt`, `active_pool.txt`, `finish_point.txt`, `leaderboard.txt`, `runtime/state.json`, `runtime/events.ndjson` и SQLite история не тронуты. Откат возвращает прежний manifest/config; единственные BeamMP paths не меняются.
+Compatibility mode: существующая одиночная установка `Resources/Server/KunetskaEvents` + `Resources/Client/KunetskaEvents.zip` представляется как `core` и все известные модули enabled. Так и сделано: manifest с default-on flags лёг поверх прежнего поведения, `settings.txt`, `active_pool.txt`, `finish_point.txt`, `leaderboard.txt`, `runtime/state.json`, `runtime/events.ndjson`, `runtime/mission_stats.json` и SQLite история не тронуты. Откат возвращает прежний manifest/config; единственные BeamMP paths не меняются.
 
 Физический split на отдельные BeamMP server resources/client zips — только будущая отдельная опция после стабильных contract tests и live BeamMP loading tests на целевой версии, включая порядок загрузки, пути, зависимости, клиентскую доставку и reconnect. Это не текущая архитектура и не prerequisite для логического разделения.
 

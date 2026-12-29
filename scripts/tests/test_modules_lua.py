@@ -17,7 +17,7 @@ class ModuleFlagsTests(unittest.TestCase):
         cls.modules = {m['id']: m for m in json.loads(MANIFEST.read_text(encoding='utf-8'))['modules']}
 
     def test_manifest(self):
-        for name in ('time', 'hud'):
+        for name in ('time', 'hud', 'missions'):
             with self.subTest(module=name):
                 module = self.modules[name]
                 self.assertIs(module['optional'], True)
@@ -26,15 +26,23 @@ class ModuleFlagsTests(unittest.TestCase):
                 self.assertIs(module['client'], True)
                 self.assertNotIn('runtime gating not implemented yet', module.get('note', ''))
 
+    def test_missions_manifest_state_and_settings(self):
+        module = self.modules['missions']
+        self.assertIs(True, module['settings']['missions_enabled'])
+        self.assertIn('runtime/mission_stats.json', module['state_files'])
+
     def test_server_guards_and_handshake(self):
         defaults = self.server.split('local moduleFlags = {', 1)[1].split('}', 1)[0]
         self.assertIn('time = true', defaults)
         self.assertIn('hud = true', defaults)
+        self.assertIn('missions = true', defaults)
         self.assertIn('"ke_modules"', self.server)
         self.assertIn('moduleFlags.time', self.server.split('KE.time.broadcastTime = function', 1)[1].split('KE.time.setClockTime = function', 1)[0])
         self.assertIn('moduleFlags.time', self.server.split('KE.writeStateJson = function()', 1)[1].split('local function', 1)[0])
         self.assertGreater(self.server.count('moduleFlags.time'), 5)
         self.assertGreater(self.server.count('moduleFlags.hud'), 0)
+        self.assertGreater(self.server.count('moduleFlags.missions'), 0)
+        self.assertGreater(self.server.count('state.missions_enabled'), 0)
 
     def test_client_guards(self):
         self.assertIn('addSafeHandler("ke_modules", M.ke_modules)', self.client)

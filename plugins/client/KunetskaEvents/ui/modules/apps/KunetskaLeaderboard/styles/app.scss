@@ -1971,8 +1971,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.6rem;
-  height: 1.6rem;
+  min-width: 1.9rem;
+  min-height: 1.9rem;
   padding: 0 0.3rem;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 4px;
@@ -2021,7 +2021,7 @@
   padding: 1rem 0.5rem;
 }
 .kl-work-hint {
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.78);
   font-size: 0.78rem;
   margin-bottom: 0.6rem;
 }
@@ -2725,6 +2725,10 @@
   .kst-toggle,
   .kst-seg-btn,
   .kst-reset,
+  .km-offer-card,
+  .km-offer-card::after,
+  .km-cancel,
+  .kl-action-btn,
   .kr-count {
     transition: none !important;
   }
@@ -2737,31 +2741,27 @@
   min-width: 0;
   min-height: 34px;
   padding: 0.4rem 0.5rem;
-  border: 1px solid rgba(245, 197, 24, 0.55);
+  border: 0;
   border-radius: 6px;
-  background: rgba(245, 197, 24, 0.14);
-  color: #f5c518;
+  background: rgba(255, 102, 0, 0.16);
+  color: #ffa64d;
   font: inherit;
   font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.01em;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
   pointer-events: auto;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .kl-work-actions .kl-action-btn {
   flex: 0 1 auto;
   min-width: 5rem;
 }
-.kl-lobby-actions .kl-action-btn:hover,
-.kl-work-actions .kl-action-btn:hover {
-  background: rgba(245, 197, 24, 0.26);
-}
 .kl-lobby-actions .kl-action-btn:active,
 .kl-work-actions .kl-action-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.985);
 }
 /* Mission panels in the Work screen; profile overlay reuses krp-panel. */
 .km-overlay {
@@ -2778,57 +2778,44 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.85);
+  background: rgba(0, 0, 0, 0.88);
   color: #f0f0f0;
-  font-family: "Overpass Mono", var(--fnt-mono), monospace;
   font-size: 0.78rem;
   overflow: hidden;
   pointer-events: auto;
   user-select: none;
 }
+.km-active, .km-head, .km-title { font-family: "Overpass", system-ui, -apple-system, "Segoe UI", sans-serif; }
 .km-head {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.6rem 0.9rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
+  padding: 0.6rem 0.85rem;
+  background: rgba(255, 255, 255, 0.05);
 }
 .km-dot {
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #f5c518;
+  background: #ff6600;
 }
-.km-dot--delivery {
-  background: #3b82f6;
-}
+.km-dot--delivery { background: rgba(255, 255, 255, 0.55); }
 .km-title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.05em;
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+  font-weight: 700;
   color: #fff;
 }
-.km-stars {
-  flex: 0 0 auto;
-  margin-left: auto;
-  font-size: 0.72rem;
-  letter-spacing: 0.1em;
-  color: #f5c518;
-}
+.km-stars { flex: 0 0 auto; margin-left: auto; font-size: 0.72rem; letter-spacing: 0.08em; color: #ffa64d; }
 .km-body {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  padding: 0.5rem 0.9rem;
+  padding: 0.55rem 0.85rem;
 }
 .km-row {
   display: flex;
@@ -2839,152 +2826,164 @@
 .km-label {
   flex: 0 0 auto;
   font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.72);
 }
 .km-value {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: right;
   font-size: 0.82rem;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.9);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
 }
 .km-stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 0.35rem;
+  padding: 0 0.85rem 0.55rem;
 }
 .km-stat {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.15rem;
-  padding: 0.55rem 0.5rem;
-}
-.km-stat + .km-stat {
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  gap: 0.1rem;
+  padding: 0.45rem 0.4rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
 }
 .km-stat-num {
-  font-size: 1.1rem;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
+  font-size: 1.05rem;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  color: #f5c518;
+  color: #ffa64d;
 }
 .km-stat-cap {
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.45);
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.72);
 }
 .km-prompt {
-  padding: 0.5rem 0.9rem;
+  padding: 0 0.85rem 0.55rem;
   text-align: center;
   font-size: 0.78rem;
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.78);
 }
+.km-prompt:empty { padding: 0; }
 .km-cancel {
   width: 100%;
-  padding: 0.5rem 0.9rem;
+  min-height: 36px;
+  padding: 0.5rem 0.85rem;
   border: 0;
-  border-top: 1px solid rgba(255, 82, 82, 0.3);
-  background: transparent;
-  color: rgba(255, 100, 100, 0.8);
+  background: rgba(255, 255, 255, 0.04);
+  color: #ff9a9a;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-.km-cancel:hover {
-  background: rgba(255, 82, 82, 0.1);
-  color: #ff6b6b;
-}
+.km-cancel:active:not(:disabled) { transform: scale(0.985); }
 .km-offers-list {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  padding: 0.6rem 0.75rem 0.15rem;
+  padding: 0.6rem 0.75rem 0.2rem;
 }
 .km-offer-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.6rem;
   width: 100%;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-left: 3px solid #f5c518;
+  padding: 0.7rem 0.85rem;
+  border: 0;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.92);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-.km-offer-card:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.25);
+.km-offer-card:active:not(:disabled) { transform: scale(0.985); background: rgba(255, 255, 255, 0.12); }
+.kl-action-btn:disabled, .km-cancel:disabled, .km-offer-card:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
-.km-offer-card--delivery {
-  border-left-color: #3b82f6;
-}
-.km-offer-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.86rem;
-  font-weight: 700;
-  color: #fff;
-}
+.km-offer-name { min-width: 0; overflow-wrap: anywhere; font-size: 0.88rem; font-weight: 700; color: #fff; }
 .km-offer-dist {
   flex: 0 0 auto;
   margin-left: auto;
-  padding-left: 1rem;
+  padding-left: 0.75rem;
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
   font-size: 0.76rem;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.km-offer-card::after { content: '›'; flex: 0 0 auto; margin-left: 0.5rem; font-size: 1rem; line-height: 1; color: rgba(255, 255, 255, 0.35); transition: color 120ms ease, transform 120ms ease; }
-.km-offer-card:hover::after { color: #fff; transform: translateX(2px); }
+.km-offer-card::after {
+  content: '›';
+  flex: 0 0 auto;
+  font-size: 1rem;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.55);
+  opacity: 0.75;
+  transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .kl-lobby-actions .kl-action-btn:hover:not(:disabled),
+  .kl-work-actions .kl-action-btn:hover:not(:disabled) {
+    background: rgba(255, 102, 0, 0.28);
+  }
+  .km-offer-card:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+  }
+  .km-offer-card:hover:not(:disabled)::after {
+    opacity: 1;
+    transform: translateX(2px);
+  }
+  .km-cancel:hover:not(:disabled) {
+    background: rgba(255, 92, 92, 0.12);
+    color: #ffb3b3;
+  }
+}
 .km-offer-card:focus-visible,
 .km-cancel:focus-visible {
   outline: 2px solid #ffa64d;
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .km-profile {
   width: min(22rem, 88vw);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  font-family: "Overpass", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-.km-profile .kr-close {
-  margin-left: auto;
+.km-profile.kl-zoom-120 {
+  width: min(22rem, 73.33vw);
+  max-height: 73.33vh;
 }
+.km-profile .kr-close { margin-left: auto; }
 .km-profile-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.35rem;
+  gap: 0.4rem;
 }
 .km-profile-item {
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
-  padding: 0.3rem 0.4rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.04);
+  padding: 0.5rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
 }
 .km-profile-value {
+  font-family: "Overpass Mono", var(--fnt-mono), monospace;
   font-size: 1.05rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: #fff;
 }
-.km-profile-label {
-  font-size: 0.72rem;
-  letter-spacing: 0.03em;
-  color: rgba(255, 255, 255, 0.62);
-}
+.km-profile-label { font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
 .kl-lobby-actions .kl-action-btn:focus-visible,
 .kl-work-actions .kl-action-btn:focus-visible {
   outline: 2px solid #ffa64d;

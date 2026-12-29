@@ -4739,6 +4739,8 @@ M._markerState = {
     cpKey = nil,
     finish = nil,
     finishKey = nil,
+    mission = nil,
+    missionKey = nil,
     diag = nil,
 }
 M.ui.markers = true -- native markers on by default
@@ -4850,9 +4852,10 @@ M._markerDrop = function(key)
     st[key .. "Key"] = nil
 end
 
-M._markerClear = function()
+M._markerClear = function(keepMission)
     M._markerDrop("cp")
     M._markerDrop("finish")
+    if not keepMission then M._markerDrop("mission") end
     local st = M._markerState
     st.lastCpIdx = nil
     st.lastActive = nil
@@ -4879,12 +4882,38 @@ end
 
 M._markerSync = function(force)
     local st = M._markerState
-    if not M._markerWanted() then
-        if st.cp or st.finish then M._markerClear() end
+    local raceWanted = M._markerWanted()
+    local mission = M._mission
+    local missionWanted = mission and mission.active and mission.target
+        and M.ui.markers ~= false and not st.failed
+    if not raceWanted and not missionWanted then
+        if st.cp or st.finish or st.mission then M._markerClear() end
         return
     end
     if not M._markerModule() then
         M._markerClear()
+        return
+    end
+    if missionWanted then
+        local t = mission.target
+        local key = string.format("%.1f|%.1f|%.1f", t.x, t.y, t.z)
+        if key ~= st.missionKey then
+            st.mission = st.mission or M._markerCreate("ringMarker")
+            if st.mission then
+                local isDelivery = mission.format == "delivery"
+                local rgb = isDelivery and { 0.23, 0.51, 0.97 } or { 0.96, 0.77, 0.09 }
+                M._markerApply(st.mission, t, 8, "final", M._markerDir(t), rgb)
+                st.missionKey = key
+            end
+        end
+    elseif st.mission then
+        M._markerDrop("mission")
+    end
+    if not raceWanted then
+        if st.cp then M._markerDrop("cp") end
+        if st.finish then M._markerDrop("finish") end
+        st.lastCpIdx, st.lastActive = nil, nil
+        st.lastFinishPos, st.lastRadius = nil, nil
         return
     end
     -- Called every frame, so the real work only runs when the target changes.
@@ -4930,10 +4959,11 @@ end
 
 M._markerUpdate = function(dt)
     local st = M._markerState
-    if not st.cp and not st.finish then return end
+    if not st.cp and not st.finish and not st.mission then return end
     pcall(function()
         if st.cp then st.cp:update(dt, 0) end
         if st.finish then st.finish:update(dt, 0) end
+        if st.mission then st.mission:update(dt, 0) end
     end)
 end
 
@@ -4991,7 +5021,8 @@ M._hideRouletteHud = function()
 end
 
 M._clearMarkers = function()
-    if M._markerClear then M._markerClear() end
+    -- Race teardown keeps the active solo-mission ring/GPS alive.
+    if M._markerClear then M._markerClear(true) end
     M._race.preStartFreeze = false
     M._race.finishFreeze = false
     M._race.finishPos = nil
@@ -7560,6 +7591,7 @@ function ke_uiHudReady()
     if M.ui.settingsOpen then
         M._emitUiCommand("open")
     end
+    if M.ke_mission_hud_ready then M.ke_mission_hud_ready() end
     M._flushUiCommands()
 end
 M.ke_uiHudReady = ke_uiHudReady
@@ -9106,7 +9138,7 @@ local function onCountdown(val)
 end
 
 local function onStop(reason)
-    if M._resetMission then M._resetMission() end
+    -- A solo mission outlives the race: ke_stop only tears down the race.
     if M._hideRouletteHud then M._hideRouletteHud() end
     M._clearMarkers()
     M._rouletteHud = nil
@@ -9141,6 +9173,9 @@ local function onStop(reason)
     if M._raceFormatKey == "duel" or not M._race.localFinished then
         if M._setRaceTrackLabel then M._setRaceTrackLabel("") end
         M._pushRaceResult(false)
+    end
+    if M._mission and M._mission.active and M._updateActiveGpsTarget then
+        pcall(M._updateActiveGpsTarget)
     end
     if reason and reason ~= "" then
         M._showMsg(tostring(reason), 5)
@@ -9577,6 +9612,9 @@ M.ke_duel_pick_route = function(rawData)
 end
 
 function M.onPreRender(dt)
+    local ms = M._markerState
+    if M._markerSync then M._markerSync() end
+    if ms.cp or ms.finish or ms.mission then M._markerUpdate(dt) end
     if not debugDrawer then return end
     pcall(function()
         M._drawColors = M._drawColors or {
@@ -9605,8 +9643,6 @@ function M.onPreRender(dt)
 
         -- Native BeamNG markers replace the debug beams one by one: a failed
         -- marker (or the HUD toggle) falls back to the beam for that point.
-        local ms = M._markerState
-        if M._markerSync then M._markerSync() end
         if M._race.raceActive and not M._race.localFinished and M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints and not ms.cp then
             local cp = M._race.checkpoints[M._race.currentCpIdx]
             debugDrawer:drawCylinder(cp, vec3(cp.x, cp.y, cp.z + 75), 1.5, ColorF(0.15, 0.75, 1.0, 0.45))
@@ -9619,12 +9655,11 @@ function M.onPreRender(dt)
             debugDrawer:drawCylinder(M._race.finishPos, top, 1.5, ColorF(0.1, 0.95, 0.35, 0.4))
             debugDrawer:drawCylinder(M._race.finishPos, vec3(M._race.finishPos.x, M._race.finishPos.y, M._race.finishPos.z + 0.5), M._race.finishRadius, ColorF(0.1, 0.95, 0.35, 0.2))
         end
-        if ms.cp or ms.finish then M._markerUpdate(dt) end
 
-        -- Solo mission target beam (yellow taxi / blue delivery). Drawn like
-        -- the finish beam so it is visible from a distance.
+        -- Solo mission target beam (yellow taxi / blue delivery). Drawn as
+        -- the fallback only when the native ring marker is unavailable/off.
         local mission = M._mission
-        if mission and mission.active and mission.target then
+        if mission and mission.active and mission.target and not ms.mission then
             pcall(function()
                 local t = mission.target
                 local isDelivery = mission.format == "delivery"
@@ -9739,25 +9774,91 @@ end
 --     each offer: passenger_name|distance_m|px|py|pz
 --   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
 --   loaded|<dx>|<dy>|<dz>|<destination>
---   prompt|<open_door|wait_loading|close_door>
+--   prompt|wait_loading
 --   end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
 --   abandoned|<reason>
 --   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
 --   request_point|<pickup|dropoff>|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
--- Pickup replies with three ke_mission_point calls (near/mid/far); dropoff
--- replies with one. Accepting an offer sends ke_mission_accept <1-3>.
+-- Pickup replies with three ke_mission_point calls in the rings 200-500,
+-- 500-1200 and 1200-3000 m; dropoff replies with one. Accepting an offer
+-- sends ke_mission_accept <1-3>.
+M._missionVehId = function(veh)
+    if not veh then return nil end
+    local id = nil
+    pcall(function()
+        if veh.getId then id = veh:getId() end
+        if id == nil and veh.getID then id = veh:getID() end
+        if id == nil and be and be.getPlayerVehicleID then id = be:getPlayerVehicleID(0) end
+    end)
+    return id
+end
+
+M._missionSeatApi = function()
+    local so = gameplay_seatOccupants
+    if not so and extensions then so = extensions.gameplay_seatOccupants end
+    if not so then
+        local ok, mod = pcall(require, "gameplay/seatOccupants")
+        if ok and type(mod) == "table" then so = mod end
+    end
+    return so
+end
+
+-- Passenger dummy for taxi missions (BeamNG 0.40 seat occupants). Missing API
+-- or full seats are a silent fallback: the mission still works without it.
+M._missionDummySet = function()
+    local m = M._mission
+    if not m or not m.active or m.format ~= "taxi" or m.passengerDummy then return end
+    pcall(function()
+        local so = M._missionSeatApi and M._missionSeatApi()
+        if not (so and so.getSeats and so.setDummyOccupant) then return end
+        local veh = be and be:getPlayerVehicle(0)
+        local vehId = M._missionVehId and M._missionVehId(veh)
+        if vehId == nil then return end
+        local seats = so.getSeats(vehId)
+        if type(seats) ~= "table" then return end
+        for _, s in ipairs(seats) do
+            if s and not s.isDriver and not s.occupied and s.seatId ~= nil then
+                local ok, res = pcall(so.setDummyOccupant, vehId, s.seatId, 80)
+                if ok and res then
+                    m.passengerDummy = { vehId = vehId, seatId = s.seatId }
+                    return
+                end
+            end
+        end
+    end)
+end
+
+M._missionDummyClear = function()
+    local m = M._mission
+    local d = m and m.passengerDummy
+    if not d then return end
+    m.passengerDummy = nil
+    pcall(function()
+        local so = M._missionSeatApi and M._missionSeatApi()
+        if not so then return end
+        if so.clearDummyOccupant then
+            so.clearDummyOccupant(d.vehId, d.seatId)
+        elseif so.clearDummyOccupants then
+            so.clearDummyOccupants(d.vehId)
+        end
+    end)
+end
+
 M._resetMission = function(emit)
+    if M._missionDummyClear then M._missionDummyClear() end
+    if M._markerDrop then M._markerDrop("mission") end
     M._mission = {
         active = false, format = nil, tariff = nil,
         stage = nil, pickup = nil, dropoff = nil,
         passenger = nil, destination = nil, offers = nil,
         stars = 5, score = 0, target = nil, distance_to_target = 0,
         doorOpenAt = nil, damage = 0, sharp = 0,
-        lastVel = nil, arriveSent = false, lastCheckAt = 0,
-        prompt = nil,
+        lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
+        prompt = nil, passengerDummy = nil, lastPos = nil,
         -- internal timers/telemetry
         sharpCalmAt = nil, lastDmgCheckAt = nil, dmgPrev = nil,
         doorStartedAt = nil, doorOpenSent = false, doorCloseSent = false,
+        doorRetries = 0,
     }
     if emit and M._emitMissionHud then M._emitMissionHud() end
 end
@@ -9914,9 +10015,12 @@ function M.onMission(raw)
         m.stage = "to_dropoff"
         m.prompt = nil
         m.arriveSent = false
+        m.arriveSentAt = nil
         m.doorStartedAt = nil
         m.doorOpenSent = false
         m.doorCloseSent = false
+        m.doorRetries = 0
+        if m.format == "taxi" and M._missionDummySet then M._missionDummySet() end
         if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
         M._emitMissionHud()
     elseif kind == "prompt" then
@@ -9930,6 +10034,15 @@ function M.onMission(raw)
                 m.stage = "loading"
             elseif m.stage == "to_dropoff" then
                 m.stage = "unloading"
+                if M._missionDummyClear then M._missionDummyClear() end
+            elseif (m.stage == "loading" or m.stage == "unloading") and m.doorCloseSent then
+                -- The server rejected the close (less than 1 s after open):
+                -- retry once, bounded, instead of stalling on the prompt.
+                m.doorRetries = (m.doorRetries or 0) + 1
+                if m.doorRetries <= 5 then
+                    m.doorCloseSent = false
+                    m.doorStartedAt = os.clock() - 1.6
+                end
             end
         end
         M._emitMissionHud()
@@ -9990,6 +10103,7 @@ M._missionTick = function(dt)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return end
     local now = os.clock()
+    local step = tonumber(dt) or 0
     local pos = veh:getPosition()
     local vel = veh:getVelocity()
 
@@ -10006,7 +10120,15 @@ M._missionTick = function(dt)
         if M._emitMissionHud then M._emitMissionHud() end
     end
 
-    -- 1. Arrival check every 0.5 s.
+    -- 1. Arrival check every 0.5 s. If the server did not answer the arrive
+    -- (dropped packet, moving car, coordinate check), retry after 2.5 s until
+    -- prompt|wait_loading confirms it.
+    if (m.stage == "to_pickup" or m.stage == "to_dropoff") and m.arriveSent
+        and m.arriveSentAt and m.prompt ~= "wait_loading"
+        and (now - m.arriveSentAt) >= 2.5 then
+        m.arriveSent = false
+        m.arriveSentAt = nil
+    end
     if (m.stage == "to_pickup" or m.stage == "to_dropoff") and m.target and not m.arriveSent
         and pos and (now - (m.lastCheckAt or 0)) >= 0.5 then
         m.lastCheckAt = now
@@ -10018,6 +10140,7 @@ M._missionTick = function(dt)
         end
         if dist2d <= 10 and speed < 1.0 then
             m.arriveSent = true
+            m.arriveSentAt = now
             pcall(TriggerServerEvent, "ke_mission_arrive",
                 string.format("%.2f|%.2f|%.2f", pos.x, pos.y, pos.z))
         end
@@ -10027,10 +10150,17 @@ M._missionTick = function(dt)
     -- normal cornering peaks at 6-10 m/s^2 lateral, emergency braking at
     -- 15-20. The threshold is 18 (well above any legitimate driving) and
     -- damage reports are rate-limited to once per 2 s so a single slide
-    -- cannot drain the rating in one second.
+    -- cannot drain the rating in one second. A long hitch or a teleport jump
+    -- skips the acceleration calculation and only resets the velocity base.
+    local moved = 0
+    if pos and m.lastPos then
+        local tx, ty, tz = pos.x - m.lastPos.x, pos.y - m.lastPos.y, pos.z - m.lastPos.z
+        moved = math.sqrt(tx * tx + ty * ty + tz * tz)
+    end
+    local skipSharp = step > 0.2 or moved > 30
+    if pos then m.lastPos = { x = pos.x, y = pos.y, z = pos.z } end
     if vel then
-        if m.lastVel then
-            local step = tonumber(dt) or 0
+        if m.lastVel and not skipSharp then
             if step <= 0 then step = 1 / 60 end
             local ax = (vel.x - m.lastVel.x) / step
             local ay = (vel.y - m.lastVel.y) / step
@@ -10040,7 +10170,7 @@ M._missionTick = function(dt)
                 m.sharpCalmAt = nil
                 if now - (m.lastSharpReportAt or 0) >= 2 then
                     m.lastSharpReportAt = now
-                    pcall(TriggerServerEvent, "ke_mission_damage", "0.5")
+                    pcall(TriggerServerEvent, "ke_mission_damage", "0.5|harsh")
                 end
             elseif accel < 5.0 then
                 if not m.sharpCalmAt then m.sharpCalmAt = now end
@@ -10055,14 +10185,23 @@ M._missionTick = function(dt)
         m.lastVel = { x = vel.x, y = vel.y, z = vel.z }
     end
 
-    -- 3. Vehicle deformation check every 2 s.
+    -- 3. Vehicle deformation check every 2 s. Section damage sum is the
+    -- modern 0.40 metric; getDeformation is the older fallback.
     if now - (m.lastDmgCheckAt or 0) >= 2 then
         m.lastDmgCheckAt = now
-        local dmg = 0
-        if veh.getDeformation then
-            dmg = tonumber(veh:getDeformation()) or 0
-        end
-        if m.dmgPrev ~= nil and dmg > m.dmgPrev then
+        local dmg = nil
+        pcall(function()
+            if veh.getSectionDamageSum then
+                dmg = tonumber(veh:getSectionDamageSum())
+            end
+            if dmg == nil and veh.getDeformation then
+                dmg = tonumber(veh:getDeformation())
+            end
+        end)
+        dmg = dmg or 0
+        local stageOk = m.stage == "to_pickup" or m.stage == "loading"
+            or m.stage == "to_dropoff" or m.stage == "unloading"
+        if stageOk and m.dmgPrev ~= nil and dmg > m.dmgPrev then
             local delta = dmg - m.dmgPrev
             pcall(TriggerServerEvent, "ke_mission_damage", tostring(delta))
         end
@@ -10101,12 +10240,21 @@ end
 function ke_mission_start(format)
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return false end
-    local hp = 150 -- default; реальный HP получим от машины если доступно
+    local hp = nil
     pcall(function()
-        if veh.luaElectrics and veh.luaElectrics.values then
-            hp = tonumber(veh.luaElectrics.values.engineHz) or hp
+        local cv = core_vehicles
+        if not cv then
+            local ok, mod = pcall(require, "core/vehicles")
+            if ok and type(mod) == "table" then cv = mod end
+        end
+        if cv and cv.getVehicleDetails then
+            local vid = M._missionVehId and M._missionVehId(veh)
+            local d = cv.getVehicleDetails(vid)
+            local p = d and d.configs and tonumber(d.configs.Power)
+            if p and p > 0 then hp = math.floor(p + 0.5) end
         end
     end)
+    if not hp then hp = 150 end
     local model = ""
     pcall(function()
         if veh.getJBeamFilename then
@@ -10115,8 +10263,8 @@ function ke_mission_start(format)
             model = tostring(veh:getModelName() or "")
         end
     end)
-    model = model:gsub("^%s+", ""):gsub("%s+$", "")
-    if #model > 64 or model:find("[%c|]") then model = "" end
+    model = model:gsub("[%s|%c]", "")
+    if #model > 64 then model = model:sub(1, 64) end
     if TriggerServerEvent then
         pcall(TriggerServerEvent, "ke_mission_start",
             tostring(format or "") .. "|" .. tostring(hp) .. "|" .. model)

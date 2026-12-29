@@ -65,7 +65,7 @@ The installer copies code over the old directory and does not delete accumulated
 
 | Path | What is there |
 |---|---|
-| `DASHBOARD_DIR/data/kunetska.db` | SQLite: race history, profiles, seasons, presets, calendar, roles and audit |
+| `DASHBOARD_DIR/data/kunetska.db` | SQLite: race history, solo mission results (`mission_results`), profiles, seasons, presets, calendar, roles and audit |
 | `DASHBOARD_DIR/backups/` | archives of `ServerConfig.toml` and `Resources/Server`; automatic copies taken before a restart carry an `auto` marker in the name, the five newest are kept |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | manual snapshots of `main.lua`, `modules.json`, `settings.txt` and the client zip |
 | `DASHBOARD_DIR/data/audio/` | uploaded music files and `manifest.json` |
@@ -74,6 +74,7 @@ The installer copies code over the old directory and does not delete accumulated
 | `DASHBOARD_DIR/.dashboard_secret` | session secret |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | module runtime flags, written by the dashboard |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | solo mission driver stats (taxi and delivery), survives a restart |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | bans and whitelist, managed by the panel |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | generated music client mod, rebuilt from the audio manifest |
 | `BEAMMP_DIR/Resources/Client/KunetskaWinter*.zip` | winter config packs, built locally and not committed to git |

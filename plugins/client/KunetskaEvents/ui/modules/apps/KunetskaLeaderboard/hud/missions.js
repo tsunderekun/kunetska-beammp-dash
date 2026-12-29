@@ -13,10 +13,36 @@ export function createMissions(core) {
   const missionScore = ref(0)
   const missionPrompt = ref('')
   const missionDistance = ref(0)
+  const missionFare = ref(null)
   const offersOpen = ref(false)
   const offersList = ref([])
   const profileOpen = ref(false)
   const profileData = ref(null)
+  const missionBusy = ref(false)
+  const acceptBusy = ref(false)
+  const cancelBusy = ref(false)
+  const profileBusy = ref(false)
+
+  const busyFlags = { start: missionBusy, accept: acceptBusy, cancel: cancelBusy, profile: profileBusy }
+  const busyTimers = {}
+
+  function armBusy(key) {
+    busyFlags[key].value = true
+    clearTimeout(busyTimers[key])
+    busyTimers[key] = setTimeout(() => {
+      busyTimers[key] = null
+      busyFlags[key].value = false
+    }, 4000)
+  }
+
+  function releaseBusy(...keys) {
+    const list = keys.length ? keys : Object.keys(busyFlags)
+    for (const key of list) {
+      clearTimeout(busyTimers[key])
+      busyTimers[key] = null
+      if (busyFlags[key]) busyFlags[key].value = false
+    }
+  }
 
   const TARIFF_LABELS = {
     econom: ['Эконом', 'Economy'],
@@ -32,13 +58,24 @@ export function createMissions(core) {
   })
 
   const missionHeading = computed(() => {
-    const kind = missionFormat.value === 'taxi' ? t('ТАКСИ', 'TAXI') : t('ДОСТАВКА', 'DELIVERY')
+    const kind = missionFormat.value === 'taxi' ? t('Такси', 'Taxi')
+      : missionFormat.value === 'delivery' ? t('Доставка', 'Delivery') : ''
+    if (!kind) return missionTariffLabel.value
     return missionTariffLabel.value ? `${kind} · ${missionTariffLabel.value}` : kind
   })
 
+  const passengerLabel = computed(() => (
+    missionFormat.value === 'delivery' ? t('Груз', 'Cargo') : t('Пассажир', 'Passenger')
+  ))
+
+  function formatDistance(value) {
+    const d = Math.max(0, Math.round(Number(value) || 0))
+    if (d < 1000) return d + ' ' + t('м', 'm')
+    return (Math.round(d / 100) / 10) + ' ' + t('км', 'km')
+  }
+
   function formatOfferDistance(distance) {
-    const d = Math.round(Number(distance) || 0)
-    return d >= 1000 ? (d / 1000).toFixed(1) + ' ' + t('км', 'km') : d + ' ' + t('м', 'm')
+    return formatDistance(distance)
   }
 
   const TARIFF_RATES = {
@@ -51,28 +88,38 @@ export function createMissions(core) {
 
   const estimatedFare = computed(() => {
     if (!missionActive.value) return 0
+    if (missionFare.value !== null) return missionFare.value
     const rates = TARIFF_RATES[missionTariff.value]
     if (!rates) return 0
     const km = missionDistance.value / 1000
     return Math.round(rates.base + km * rates.perKm)
   })
 
-  const distanceLabel = computed(() => {
-    const d = missionDistance.value
-    if (d >= 1000) return (d / 1000).toFixed(1) + ' км'
-    return Math.round(d) + ' м'
+  // Only promise an estimate once the delivery leg is known: before pickup the
+  // total distance (and so the fare) is unknown. A server fare_estimate always wins.
+  const fareAvailable = computed(() => {
+    if (!missionActive.value) return false
+    if (missionFare.value !== null) return true
+    if (!TARIFF_RATES[missionTariff.value]) return false
+    return missionStage.value === 'to_dropoff' || missionStage.value === 'unloading'
   })
 
+  const distanceLabel = computed(() => formatDistance(missionDistance.value))
+
   const stageLabel = computed(() => {
-    if (missionFormat.value === 'taxi') {
-      if (missionStage.value === 'to_pickup') return t('К пассажиру', 'To passenger')
-      if (missionStage.value === 'to_dropoff') return t('К месту высадки', 'To dropoff')
-    } else {
-      if (missionStage.value === 'to_pickup') return t('К грузу', 'To cargo')
-      if (missionStage.value === 'to_dropoff') return t('К месту доставки', 'To delivery')
+    const stage = missionStage.value
+    if (stage === 'to_pickup') {
+      if (missionFormat.value === 'taxi') return t('К пассажиру', 'To passenger')
+      if (missionFormat.value === 'delivery') return t('К грузу', 'To cargo')
+      return ''
     }
-    if (missionStage.value === 'loading') return t('Погрузка', 'Loading')
-    if (missionStage.value === 'unloading') return t('Выгрузка', 'Unloading')
+    if (stage === 'to_dropoff') {
+      if (missionFormat.value === 'taxi') return t('К месту высадки', 'To dropoff')
+      if (missionFormat.value === 'delivery') return t('К месту доставки', 'To delivery')
+      return ''
+    }
+    if (stage === 'loading') return t('Погрузка', 'Loading')
+    if (stage === 'unloading') return t('Выгрузка', 'Unloading')
     return ''
   })
 
@@ -81,19 +128,23 @@ export function createMissions(core) {
   // The mod handles the door cycle automatically; the driver just waits.
   const promptLabel = computed(() => {
     if (missionPrompt.value !== 'wait_loading') return ''
+    const unloading = missionStage.value === 'unloading'
     if (missionFormat.value === 'taxi') {
-      return missionStage.value === 'unloading'
+      return unloading
         ? t('Пассажир выходит…', 'Passenger exiting…')
         : t('Пассажир садится…', 'Passenger boarding…')
     }
-    return missionStage.value === 'unloading'
-      ? t('Груз выгружается…', 'Cargo unloading…')
-      : t('Груз загружается…', 'Cargo loading…')
+    if (missionFormat.value === 'delivery') {
+      return unloading
+        ? t('Груз выгружается…', 'Cargo unloading…')
+        : t('Груз загружается…', 'Cargo loading…')
+    }
+    return ''
   })
 
   function applyMission(payload) {
     if (!payload || typeof payload !== 'object') return
-    missionActive.value = payload.active === true
+    missionActive.value = payload.active === true && !payload.abandoned && !payload.ended
     missionFormat.value = String(payload.format || '')
     missionTariff.value = String(payload.tariff || '')
     missionStage.value = String(payload.stage || '')
@@ -103,15 +154,26 @@ export function createMissions(core) {
     missionScore.value = Math.max(0, Math.round(toNumber(payload.score, 0)))
     missionPrompt.value = String(payload.prompt || '')
     missionDistance.value = Math.max(0, toNumber(payload.distance_to_target, 0))
-    if (!missionActive.value) missionPrompt.value = ''
-    if (missionActive.value) {
-      offersOpen.value = false
-      offersList.value = []
+    const fare = payload.fare_estimate
+    missionFare.value = fare === undefined || fare === null
+      ? null
+      : Math.max(0, Math.round(toNumber(fare, 0)))
+    releaseBusy('start', 'accept', 'cancel')
+    // Offers/timers die with the mission: after a timeout or cancel the stale
+    // cards must not stay clickable.
+    offersOpen.value = false
+    offersList.value = []
+    if (!missionActive.value) {
+      missionPrompt.value = ''
+      missionFare.value = null
     }
   }
 
   function applyMissionOffers(payload) {
     if (!payload || !Array.isArray(payload.offers)) return
+    missionFormat.value = String(payload.format || missionFormat.value)
+    missionTariff.value = String(payload.tariff || missionTariff.value)
+    releaseBusy('start', 'accept')
     offersList.value = payload.offers.map((o, i) => ({
       index: i + 1,
       passenger: String(o.passenger || ''),
@@ -123,6 +185,8 @@ export function createMissions(core) {
   }
 
   function acceptOffer(index) {
+    if (acceptBusy.value) return
+    armBusy('accept')
     offersOpen.value = false
     engineLua(`ke_mission_accept('${index}')`)
   }
@@ -138,23 +202,30 @@ export function createMissions(core) {
     profileData.value = {
       total: Math.max(0, Math.round(toNumber(payload.total, 0))),
       score: Math.max(0, Math.round(toNumber(payload.score, 0))),
-      avgStars: Math.round(toNumber(payload.avgStars, 0) * 10) / 10,
-      bestStreak: Math.max(0, Math.round(toNumber(payload.bestStreak, 0))),
+      avgStars: Math.round(Math.min(5, Math.max(0, toNumber(payload.avgStars ?? payload.avg_stars, 0))) * 10) / 10,
+      bestStreak: Math.max(0, Math.round(toNumber(payload.bestStreak ?? payload.best_streak, 0))),
       failures: Math.max(0, Math.round(toNumber(payload.failures, 0))),
       tariff: String(payload.tariff || ''),
     }
+    releaseBusy('profile')
     profileOpen.value = true
   }
 
   function startMission(format) {
+    if (missionBusy.value) return
+    armBusy('start')
     engineLua(`ke_mission_start('${format}')`)
   }
 
   function requestProfile() {
+    if (profileBusy.value) return
+    armBusy('profile')
     engineLua('ke_mission_profile()')
   }
 
   function cancelMission() {
+    if (cancelBusy.value) return
+    armBusy('cancel')
     engineLua('ke_mission_cancel()')
   }
 
@@ -162,13 +233,25 @@ export function createMissions(core) {
     profileOpen.value = false
   }
 
+  function clearMissionUi() {
+    releaseBusy()
+    missionActive.value = false
+    missionPrompt.value = ''
+    missionFare.value = null
+    offersOpen.value = false
+    offersList.value = []
+    profileOpen.value = false
+  }
+
   return {
     missionActive, missionFormat, missionTariff, missionStage,
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-    missionTariffLabel, missionHeading, stageLabel, starsDisplay, promptLabel,
-    estimatedFare, distanceLabel, formatOfferDistance,
+    missionBusy, acceptBusy, cancelBusy, profileBusy,
+    missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
+    estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
     applyMission, applyMissionOffers, applyMissionProfile,
     startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission,
+    clearMissionUi,
   }
 }

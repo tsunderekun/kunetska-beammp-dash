@@ -1,0 +1,802 @@
+-- Loads the real client extension with mock BeamNG/BeamMP APIs and exercises
+-- the solo mission client logic. Run from the repository root:
+--   dofile("scripts/tests/lua/mission_client_harness.lua")
+-- No game client, no lupa-free map data and no real server are needed.
+local results = {}
+local failures = 0
+local function report(name, ok, detail)
+  if ok then
+    results[#results + 1] = "PASS " .. name
+  else
+    failures = failures + 1
+    results[#results + 1] = "FAIL " .. name .. " " .. tostring(detail or "")
+  end
+end
+
+-- ---------- vec3 / colors ----------
+local vecmt = {}
+vecmt.__index = vecmt
+local function vec(x, y, z)
+  if type(x) == "table" then
+    return setmetatable({ x = x.x or 0, y = x.y or 0, z = x.z or 0 }, vecmt)
+  end
+  return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, vecmt)
+end
+function vecmt:length()
+  return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+end
+function vecmt:distance(other)
+  local dx, dy, dz = self.x - other.x, self.y - other.y, self.z - other.z
+  return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+function vecmt:normalize()
+  local len = self:length()
+  if len > 0 then
+    self.x, self.y, self.z = self.x / len, self.y / len, self.z / len
+  end
+  return self
+end
+function vecmt:normalized() return vec(self.x, self.y, self.z):normalize() end
+vecmt.__sub = function(a, b) return vec(a.x - b.x, a.y - b.y, a.z - b.z) end
+vecmt.__add = function(a, b) return vec(a.x + b.x, a.y + b.y, a.z + b.z) end
+vecmt.__unm = function(a) return vec(-a.x, -a.y, -a.z) end
+vecmt.__mul = function(a, b)
+  if type(b) == "number" then return vec(a.x * b, a.y * b, a.z * b) end
+  return vec(a.x * b.x, a.y * b.y, a.z * b.z)
+end
+
+_G.vec3 = vec
+_G.quatFromDir = function() return vec(0, 0, 0) end
+_G.ColorF = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+_G.ColorI = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+
+local logs = {}
+_G.print = function(msg) logs[#logs + 1] = tostring(msg) end
+_G.log = nil
+
+-- ---------- fake clock ----------
+local fakeClock = 100
+os.clock = function() return fakeClock end
+
+-- ---------- BeamMP events ----------
+local sent = {}
+_G.TriggerServerEvent = function(name, data)
+  sent[#sent + 1] = { name = tostring(name), data = tostring(data) }
+end
+_G.AddEventHandler = function() end
+_G.RemoveEventHandler = function() end
+
+-- ---------- HUD bridge ----------
+local guiEvents = {}
+_G.guihooks = {
+  trigger = function(name, payload)
+    guiEvents[#guiEvents + 1] = { name = tostring(name), payload = payload }
+  end,
+}
+
+-- ---------- BeamNG environment mocks ----------
+local vehicle = nil
+_G.be = {
+  getPlayerVehicle = function() return vehicle end,
+  getPlayerVehicleID = function() return vehicle and vehicle.getId and vehicle:getId() or nil end,
+}
+_G.getCameraTransform = function() return nil end
+_G.extensions = {}
+
+local setPaths = {}
+local setPathCalls = {}
+_G.core_groundMarkers = {
+  setPath = function(path)
+    setPaths[#setPaths + 1] = path
+    setPathCalls[#setPathCalls + 1] = path
+  end,
+}
+
+local vehicleActions = {}
+_G.core_vehicleBridge = {
+  executeAction = function(veh, action)
+    vehicleActions[#vehicleActions + 1] = tostring(action)
+  end,
+}
+
+-- map/scenetree just enough for load-time and road-picker fallback.
+local mapData = { nodes = {} }
+_G.map = { getMap = function() return mapData end }
+_G.scenetree = {
+  findClassObjects = function() return {} end,
+  findObject = function() return nil end,
+}
+
+-- ---------- seat occupants mock ----------
+local seatLogs = { setCalls = {}, clearCalls = {}, getSeatsVeh = nil }
+local seatState = {
+  seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "fl", isDriver = false, occupied = false },
+    { seatId = "fr", isDriver = false, occupied = false },
+  },
+}
+local seatOccupantsMock = {
+  getSeats = function(vehId)
+    seatLogs.getSeatsVeh = vehId
+    return seatState.seats
+  end,
+  setDummyOccupant = function(vehId, seatId, weight)
+    seatLogs.setCalls[#seatLogs.setCalls + 1] = {
+      vehId = vehId, seatId = seatId, weight = weight,
+    }
+    return true
+  end,
+  clearDummyOccupant = function(vehId, seatId)
+    seatLogs.clearCalls[#seatLogs.clearCalls + 1] = {
+      kind = "one", vehId = vehId, seatId = seatId,
+    }
+  end,
+  clearDummyOccupants = function(vehId)
+    seatLogs.clearCalls[#seatLogs.clearCalls + 1] = {
+      kind = "all", vehId = vehId,
+    }
+  end,
+}
+_G.gameplay_seatOccupants = seatOccupantsMock
+
+-- ---------- core vehicles mock ----------
+local coreVehiclesMock = nil
+local lastVehDetailsId = nil
+
+-- ---------- race marker mock ----------
+local markerLogs = { created = {}, cleared = {}, applied = {}, updated = 0 }
+local raceMarkerModule = {}
+function raceMarkerModule.createRaceMarker(_, kind)
+  local marker = {
+    kind = kind,
+    modeInfos = { final = {}, default = {} },
+    info = nil,
+    mode = nil,
+  }
+  function marker:createMarkers() self.created = true end
+  function marker:setToCheckpoint(info)
+    self.info = info
+    markerLogs.applied[#markerLogs.applied + 1] = { marker = self, info = info }
+  end
+  function marker:setMode(mode) self.mode = mode end
+  function marker:clearMarkers()
+    self.cleared = true
+    markerLogs.cleared[#markerLogs.cleared + 1] = self
+  end
+  function marker:update(dt) markerLogs.updated = markerLogs.updated + 1 end
+  markerLogs.created[#markerLogs.created + 1] = marker
+  return marker
+end
+
+_G.require = function(name)
+  if name == "scenario/race_marker" then return raceMarkerModule end
+  if name == "gameplay/seatOccupants" then return seatOccupantsMock end
+  if name == "core/vehicles" then
+    if coreVehiclesMock then return coreVehiclesMock end
+    error("core/vehicles is not available")
+  end
+  error("module not found: " .. tostring(name))
+end
+
+-- ---------- debugDrawer mock ----------
+local drawStats = { cylinders = 0 }
+local function resetDrawStats()
+  drawStats.cylinders = 0
+end
+_G.debugDrawer = {
+  drawCylinder = function() drawStats.cylinders = drawStats.cylinders + 1 end,
+  drawTextAdvanced = function() end,
+  drawSphere = function() end,
+}
+
+-- ---------- gameplay POIs ----------
+_G.getCurrentLevelIdentifier = function() return "test_level" end
+_G.gameplay_rawPois = nil
+
+local M = dofile("plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua")
+
+-- ---------- helpers ----------
+local function makeVehicle(opts)
+  opts = opts or {}
+  local v = {
+    id = opts.id or "veh-42",
+    model = opts.model or "covet",
+    x = opts.x or 0, y = opts.y or 0, z = opts.z or 0,
+    vx = opts.vx or 0, vy = opts.vy or 0, vz = opts.vz or 0,
+    sectionDamage = opts.sectionDamage,
+    deformation = opts.deformation,
+  }
+  function v:getId() return self.id end
+  function v:getJBeamFilename() return self.model end
+  function v:getPosition() return vec(self.x, self.y, self.z) end
+  function v:getVelocity() return vec(self.vx, self.vy, self.vz) end
+  function v:getDirectionVector() return vec(0, 1, 0) end
+  function v:getSectionDamageSum() return self.sectionDamage end
+  function v:getDeformation() return self.deformation or 0 end
+  return v
+end
+
+local function resetState()
+  M._resetMission()
+  M._markerClear()
+  sent = {}
+  guiEvents = {}
+  logs = {}
+  vehicleActions = {}
+  setPaths = {}
+  setPathCalls = {}
+  seatLogs.setCalls = {}
+  seatLogs.clearCalls = {}
+  seatLogs.getSeatsVeh = nil
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "fl", isDriver = false, occupied = false },
+    { seatId = "fr", isDriver = false, occupied = false },
+  }
+  markerLogs.created = {}
+  markerLogs.cleared = {}
+  markerLogs.applied = {}
+  markerLogs.updated = 0
+  drawStats.cylinders = 0
+  fakeClock = 100
+  vehicle = nil
+  _G.gameplay_rawPois = nil
+  _G.core_vehicles = nil
+  coreVehiclesMock = nil
+  lastVehDetailsId = nil
+  M.ui.markers = true
+  M._markerState.checked = false
+  M._markerState.module = nil
+  M._markerState.failed = false
+  M._markerState.diag = nil
+  M._markerState.cp = nil
+  M._markerState.cpKey = nil
+  M._markerState.finish = nil
+  M._markerState.finishKey = nil
+  M._markerState.mission = nil
+  M._markerState.missionKey = nil
+  M._race.finishPos = nil
+  M._race.raceActive = false
+  M._race.localFinished = false
+  M._race.checkpointsEnabled = false
+  M._race.checkpoints = {}
+  M._race.currentCpIdx = 1
+  M._race.finishRadius = nil
+  M._markerState.lastCpIdx = nil
+  M._markerState.lastActive = nil
+  M._markerState.lastFinishPos = nil
+  M._markerState.lastRadius = nil
+end
+
+local function split(data)
+  local parts = {}
+  for token in (tostring(data) .. "|"):gmatch("([^|]*)|") do
+    parts[#parts + 1] = token
+  end
+  return parts
+end
+
+local function countSent(name)
+  local n = 0
+  for _, item in ipairs(sent) do
+    if item.name == name then n = n + 1 end
+  end
+  return n
+end
+
+local function sentData(name)
+  local out = {}
+  for _, item in ipairs(sent) do
+    if item.name == name then out[#out + 1] = item.data end
+  end
+  return out
+end
+
+local function lastGui(name)
+  for i = #guiEvents, 1, -1 do
+    if guiEvents[i].name == name then return guiEvents[i].payload end
+  end
+  return nil
+end
+
+local function countGui(name)
+  local n = 0
+  for _, item in ipairs(guiEvents) do
+    if item.name == name then n = n + 1 end
+  end
+  return n
+end
+
+local function approx(a, b)
+  return type(a) == "number" and type(b) == "number" and math.abs(a - b) < 0.001
+end
+
+local function startTaxi(x, y, z)
+  vehicle = vehicle or makeVehicle({ x = x, y = y, z = z })
+  M.onMission(string.format("start|taxi|econom|Anna|%.1f|%.1f|%.1f",
+    x or 100, y or 200, z or 5))
+end
+
+-- ===========================================================================
+-- 1. offers / start / loaded / prompt / end / abandoned / profile
+-- ===========================================================================
+do
+  resetState()
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  local offers = lastGui("KunetskaMissionOffers")
+  report("offers_emitted",
+    offers ~= nil and offers.format == "taxi" and offers.tariff == "econom"
+      and type(offers.offers) == "table" and #offers.offers == 3
+      and offers.offers[1].passenger == "Anna" and approx(offers.offers[1].distance, 120)
+      and approx(offers.offers[1].x, 10) and approx(offers.offers[1].y, 20) and approx(offers.offers[1].z, 5)
+      and offers.offers[2].passenger == "Boris" and offers.offers[3].passenger == "Cid",
+    offers and (tostring(offers.format) .. "/" .. tostring(offers.tariff) .. "/" .. tostring(#(offers.offers or {}))))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local startHud = lastGui("KunetskaMission")
+  local startPath = setPaths[#setPaths]
+  report("start_activates_and_sets_gps",
+    M._mission.active == true and M._mission.stage == "to_pickup"
+      and M._mission.target and approx(M._mission.target.x, 100)
+      and approx(M._mission.target.y, 200) and approx(M._mission.target.z, 5)
+      and startPath and startPath[1] and approx(startPath[1].x, 100)
+      and startHud and startHud.active == true and startHud.stage == "to_pickup",
+    startPath and tostring(startPath[1] and startPath[1].x))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("loaded|300|400|6|Магазин")
+  local loadPath = setPaths[#setPaths]
+  report("loaded_dropoff_and_taxi_dummy",
+    M._mission.stage == "to_dropoff" and M._mission.prompt == nil
+      and M._mission.destination == "Магазин"
+      and M._mission.target and approx(M._mission.target.x, 300)
+      and loadPath and loadPath[1] and approx(loadPath[1].x, 300)
+      and #seatLogs.setCalls == 1 and seatLogs.setCalls[1].vehId == "veh-taxi"
+      and seatLogs.setCalls[1].seatId == "fl" and seatLogs.setCalls[1].weight == 80
+      and M._mission.passengerDummy and M._mission.passengerDummy.seatId == "fl",
+    seatLogs.setCalls[1] and tostring(seatLogs.setCalls[1].seatId))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-del", x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Cargo|100|200|5")
+  M.onMission("loaded|300|400|6|Склад")
+  report("loaded_delivery_no_dummy",
+    M._mission.stage == "to_dropoff" and #seatLogs.setCalls == 0
+      and M._mission.passengerDummy == nil,
+    "sets=" .. tostring(#seatLogs.setCalls))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("prompt|wait_loading")
+  local loadingStage = M._mission.stage
+  M.onMission("loaded|300|400|6|Магазин")
+  local dummySet = M._mission.passengerDummy ~= nil
+  M.onMission("prompt|wait_loading")
+  report("prompt_wait_loading_stages_and_dummy_clear",
+    loadingStage == "loading" and M._mission.prompt == "wait_loading"
+      and dummySet and M._mission.stage == "unloading"
+      and M._mission.passengerDummy == nil and #seatLogs.clearCalls == 1
+      and seatLogs.clearCalls[1].seatId == "fl",
+    tostring(loadingStage) .. "/" .. tostring(M._mission.stage) .. "/clears=" .. tostring(#seatLogs.clearCalls))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("loaded|300|400|6|Магазин")
+  M.onMission("end|150|5|1200|60|completed")
+  local endHud = lastGui("KunetskaMission")
+  report("end_resets_dummy",
+    M._mission.active == false and M._mission.stage == nil
+      and M._mission.passengerDummy == nil and #seatLogs.clearCalls == 1
+      and endHud and endHud.active == false and endHud.ended == true
+      and approx(endHud.score, 150) and approx(endHud.stars, 5),
+    endHud and tostring(endHud.score))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("loaded|300|400|6|Магазин")
+  M.onMission("abandoned|passenger_left")
+  local abHud = lastGui("KunetskaMission")
+  report("abandoned_resets_dummy",
+    M._mission.active == false and M._mission.passengerDummy == nil
+      and #seatLogs.clearCalls == 1 and abHud and abHud.abandoned == true,
+    abHud and tostring(abHud.abandoned))
+
+  resetState()
+  M.onMission("profile|10|250|4.5|3|1|econom")
+  local prof = lastGui("KunetskaMissionProfile")
+  report("profile_parses_avg_stars_and_streak",
+    prof and prof.total == 10 and prof.score == 250 and prof.avg_stars == 4.5
+      and prof.best_streak == 3 and prof.failures == 1 and prof.tariff == "econom",
+    prof and tostring(prof.avg_stars))
+end
+
+-- ===========================================================================
+-- 2. Road point requests / POI names
+-- ===========================================================================
+do
+  resetState()
+  sent = {}
+  M.onMission("request_point|pickup|200|3000|10|20|123")
+  local pts = sentData("ke_mission_point")
+  local rings = { { 200, 500 }, { 500, 1200 }, { 1200, 3000 } }
+  local allZ = true
+  for _, raw in ipairs(pts) do
+    local parts = split(raw)
+    if #parts < 4 or not approx(tonumber(parts[3]), 123) then allZ = false end
+  end
+  report("request_point_pickup_three_calls",
+    #pts == 3 and allZ, "calls=" .. tostring(#pts))
+
+  resetState()
+  sent = {}
+  M.onMission("request_point|dropoff|500|3000|10|20|55")
+  local drops = sentData("ke_mission_point")
+  local dparts = drops[1] and split(drops[1])
+  report("request_point_dropoff_one_call",
+    #drops == 1 and dparts and approx(tonumber(dparts[3]), 55),
+    "calls=" .. tostring(#drops))
+
+  resetState()
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        { markerInfo = { bigmapMarker = { pos = { x = 1000, y = 1000, z = 0 }, name = "Far" } } },
+        { markerInfo = { bigmapMarker = { pos = { x = 12, y = 20, z = 0 }, name = "Station|Central\nLine" } } },
+      }
+    end,
+  }
+  local label = M._missionPoiName(10, 20, 0)
+  report("poi_name_substituted_and_pipe_cleaned",
+    label == "Station Central Line" and not label:find("|", 1, true)
+      and not label:find("\n", 1, true),
+    label)
+
+  local originalPoi = M._missionPoiName
+  M._missionPoiName = function() return "Main Street" end
+  sent = {}
+  M.onMission("request_point|dropoff|500|3000|10|20|55")
+  local labelled = sentData("ke_mission_point")[1] or ""
+  M._missionPoiName = originalPoi
+  local verified = labelled:sub(-#"|Main Street") == "|Main Street"
+  report("poi_name_used_in_sent_point", verified, labelled)
+end
+
+-- ===========================================================================
+-- 3. ke_mission_start HP + model sanitizing
+-- ===========================================================================
+do
+  resetState()
+  vehicle = makeVehicle({ id = "veh-hp", model = "covet", x = 0, y = 0, z = 0 })
+  _G.core_vehicles = {
+    getVehicleDetails = function(id)
+      lastVehDetailsId = id
+      return { configs = { Power = 247.6 } }
+    end,
+  }
+  sent = {}
+  local ok = M.ke_mission_start("taxi")
+  local call = sent[1]
+  report("mission_start_hp_from_core_vehicles",
+    ok == true and call and call.name == "ke_mission_start"
+      and call.data == "taxi|248|covet" and lastVehDetailsId == "veh-hp",
+    call and call.data)
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-hp", model = "covet", x = 0, y = 0, z = 0 })
+  sent = {}
+  local ok2 = M.ke_mission_start("delivery")
+  report("mission_start_hp_fallback_150",
+    ok2 == true and sent[1] and sent[1].data == "delivery|150|covet",
+    sent[1] and sent[1].data)
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-hp", model = "my | weird\tmodel", x = 0, y = 0, z = 0 })
+  sent = {}
+  M.ke_mission_start("taxi")
+  local parts = split(sent[1] and sent[1].data or "")
+  report("mission_start_model_sanitized",
+    #parts == 3 and parts[3] == "myweirdmodel" and not (sent[1].data:find("|", #parts[3], true)),
+    sent[1] and sent[1].data)
+end
+
+-- ===========================================================================
+-- 4. _missionTick: arrival, retry, doors, harshness, damage
+-- ===========================================================================
+do
+  resetState()
+  vehicle = makeVehicle({ x = 103, y = 200, z = 5, vx = 0, vy = 0, vz = 0 })
+  startTaxi(100, 200, 5)
+  fakeClock = 20
+  M._missionTick(0.1)
+  local afterFirst = countSent("ke_mission_arrive")
+  fakeClock = 20.1
+  M._missionTick(0.1)
+  local stillOne = countSent("ke_mission_arrive")
+  fakeClock = 22.6
+  M._missionTick(0.1)
+  local afterRetry = countSent("ke_mission_arrive")
+  local retryData = sentData("ke_mission_arrive")[1]
+  M.onMission("prompt|wait_loading")
+  fakeClock = 30
+  M._missionTick(0.1)
+  report("arrival_sent_once_then_retried_after_2_5s",
+    afterFirst == 1 and stillOne == 1 and afterRetry == 2
+      and retryData == "103.00|200.00|5.00"
+      and countSent("ke_mission_arrive") == 2,
+    string.format("first=%d still=%d retry=%d data=%s", afterFirst, stillOne, afterRetry, tostring(retryData)))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5, vx = 2, vy = 0, vz = 0 })
+  startTaxi(100, 200, 5)
+  fakeClock = 30
+  M._missionTick(0.1)
+  local fastCount = countSent("ke_mission_arrive")
+  vehicle.vx, vehicle.vy, vehicle.vz = 0, 0, 0
+  fakeClock = 30.6
+  M._missionTick(0.1)
+  report("arrival_requires_stopped_car",
+    fastCount == 0 and countSent("ke_mission_arrive") == 1,
+    "fast=" .. tostring(fastCount) .. " stopped=" .. tostring(countSent("ke_mission_arrive")))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 40
+  M._missionTick(0.1)
+  fakeClock = 40.5
+  M._missionTick(0.1)
+  local earlyClose = countSent("ke_mission_door") - 1
+  fakeClock = 41.9
+  M._missionTick(0.1)
+  fakeClock = 42.1
+  M._missionTick(0.1)
+  local openActions, closeActions = 0, 0
+  for _, a in ipairs(vehicleActions) do
+    if a == "latchesOpen" then openActions = openActions + 1 end
+    if a == "latchesClose" then closeActions = closeActions + 1 end
+  end
+  local doorEvents = sentData("ke_mission_door")
+  report("doors_open_then_close_once",
+    openActions == 1 and closeActions == 1 and earlyClose == 0
+      and #doorEvents == 2 and doorEvents[1] == "open" and doorEvents[2] == "close",
+    table.concat(doorEvents, ",") .. " actions=" .. table.concat(vehicleActions, ","))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 50
+  M._missionTick(0.1)
+  fakeClock = 51.9
+  M._missionTick(0.1)
+  local closeBeforeRetry = countSent("ke_mission_door")
+  M.onMission("prompt|wait_loading")
+  local retryFlag = M._mission.doorCloseSent == false and M._mission.doorRetries == 1
+  fakeClock = 52.2
+  M._missionTick(0.1)
+  report("door_close_retried_on_wait_loading",
+    closeBeforeRetry == 2 and retryFlag and countSent("ke_mission_door") == 3,
+    "before=" .. tostring(closeBeforeRetry) .. " after=" .. tostring(countSent("ke_mission_door")))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })
+  startTaxi(100, 200, 5)
+  fakeClock = 60
+  M._missionTick(0.05)
+  vehicle.vx = 12
+  fakeClock = 60.05
+  M._missionTick(0.05)
+  vehicle.vx = 14
+  fakeClock = 60.10
+  M._missionTick(0.05)
+  vehicle.vx = 16
+  fakeClock = 62.2
+  M._missionTick(0.05)
+  local damages = sentData("ke_mission_damage")
+  local harsh = 0
+  for _, d in ipairs(damages) do
+    if d == "0.5|harsh" then harsh = harsh + 1 end
+  end
+  report("harsh_sends_flag_and_rate_limit",
+    harsh == 2, "harsh=" .. tostring(harsh) .. " all=" .. table.concat(damages, ","))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })
+  startTaxi(100, 200, 5)
+  fakeClock = 70
+  M._missionTick(0.05)
+  vehicle.vx = 20
+  fakeClock = 70.05
+  M._missionTick(0.5)
+  vehicle.vx = 20
+  fakeClock = 70.55
+  M._missionTick(0.05)
+  vehicle.x = 100
+  vehicle.vx = 25
+  fakeClock = 70.6
+  M._missionTick(0.05)
+  report("harsh_ignores_hitch_and_teleport",
+    countSent("ke_mission_damage") == 0,
+    "damage=" .. tostring(countSent("ke_mission_damage")))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 0, deformation = 99 })
+  startTaxi(100, 200, 5)
+  fakeClock = 100
+  M._missionTick(0.1)
+  vehicle.sectionDamage = 1.5
+  fakeClock = 102.1
+  M._missionTick(0.1)
+  vehicle.sectionDamage = 2.0
+  fakeClock = 104.2
+  M._missionTick(0.1)
+  local dmg = sentData("ke_mission_damage")
+  report("damage_section_delta_reported",
+    #dmg == 2 and dmg[1] == "1.5" and dmg[2] == "0.5",
+    table.concat(dmg, ","))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = nil, deformation = 3.0 })
+  startTaxi(100, 200, 5)
+  fakeClock = 110
+  M._missionTick(0.1)
+  vehicle.deformation = 3.75
+  fakeClock = 112.1
+  M._missionTick(0.1)
+  local dmg2 = sentData("ke_mission_damage")
+  report("damage_deformation_fallback",
+    #dmg2 == 1 and dmg2[1] == "0.75", table.concat(dmg2, ","))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
+  startTaxi(100, 200, 5)
+  M._mission.stage = "awaiting_offers"
+  M._mission.dmgPrev = 0
+  M._mission.lastDmgCheckAt = 0
+  fakeClock = 120
+  M._missionTick(0.1)
+  report("damage_not_sent_outside_stages",
+    countSent("ke_mission_damage") == 0,
+    "damage=" .. tostring(countSent("ke_mission_damage")))
+end
+
+-- ===========================================================================
+-- 5. Marker ring, HUD toggle fallback, target changes, end clear
+-- ===========================================================================
+do
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local marker = M._markerState.mission
+  local createdTaxi = markerLogs.created[1]
+  report("marker_mission_ring_created",
+    marker ~= nil and createdTaxi and createdTaxi.kind == "ringMarker"
+      and M._markerState.missionKey == "100.0|200.0|5.0"
+      and marker.info and approx(marker.info.pos.x, 100) and approx(marker.info.pos.y, 200)
+      and approx(marker.info.radius, 8) and marker.info.mode == "final"
+      and marker.mode == "final" and marker.modeInfos.final.color
+      and approx(marker.modeInfos.final.color[1], 0.96)
+      and approx(marker.modeInfos.final.color[2], 0.77)
+      and approx(marker.modeInfos.final.color[3], 0.09),
+    marker and tostring(marker.kind) .. " key=" .. tostring(M._markerState.missionKey))
+
+  M.onMission("loaded|300|400|6|Магазин")
+  report("marker_mission_moves_on_target_change",
+    M._markerState.mission == marker and marker.info
+      and approx(marker.info.pos.x, 300) and approx(marker.info.pos.y, 400)
+      and M._markerState.missionKey == "300.0|400.0|6.0",
+    tostring(marker.info and marker.info.pos.x))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Cargo|10|20|3")
+  local dMarker = M._markerState.mission
+  report("marker_delivery_blue_color",
+    dMarker and dMarker.info and dMarker.modeInfos.final.color
+      and approx(dMarker.modeInfos.final.color[1], 0.23)
+      and approx(dMarker.modeInfos.final.color[2], 0.51)
+      and approx(dMarker.modeInfos.final.color[3], 0.97),
+    dMarker and dMarker.kind)
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local markerOff = M._markerState.mission
+  resetDrawStats()
+  local updatedBefore = markerLogs.updated
+  M.onPreRender(0.016)
+  local updatedAfter = markerLogs.updated
+  local columnsWithNative = drawStats.cylinders
+  M.ke_uiSetMarkers(0)
+  local clearedOff = #markerLogs.cleared
+  resetDrawStats()
+  M.onPreRender(0.016)
+  local columnsFallback = drawStats.cylinders
+  local markerAfterOff = M._markerState.mission
+  M.ke_uiSetMarkers(1)
+  local markerBack = M._markerState.mission
+  resetDrawStats()
+  M.onPreRender(0.016)
+  report("marker_toggle_off_fallback_and_back",
+    columnsWithNative == 0 and updatedAfter > updatedBefore
+      and markerAfterOff == nil and columnsFallback >= 2
+      and clearedOff >= 1 and markerBack ~= nil and markerBack ~= markerOff
+      and drawStats.cylinders == 0,
+    string.format("native=%d updated=%s offDraw=%d created=%d back=%s",
+      columnsWithNative, tostring(updatedAfter - updatedBefore), columnsFallback,
+      #markerLogs.created, tostring(markerBack ~= nil)))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local endingMarker = M._markerState.mission
+  M.onMission("end|150|5|1200|60|completed")
+  local wasCleared = false
+  for _, item in ipairs(markerLogs.cleared) do
+    if item == endingMarker then wasCleared = true end
+  end
+  report("marker_mission_cleared_on_end",
+    endingMarker ~= nil and M._markerState.mission == nil
+      and M._markerState.missionKey == nil and wasCleared,
+    "cleared=" .. tostring(wasCleared))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  guiEvents = {}
+  M.ke_mission_hud_ready()
+  local activeReplay = lastGui("KunetskaMission")
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  guiEvents = {}
+  M.ke_mission_hud_ready()
+  local offersReplay = lastGui("KunetskaMissionOffers")
+  guiEvents = {}
+  M.ke_uiHudReady()
+  local offersViaUi = lastGui("KunetskaMissionOffers")
+  report("hud_ready_replays_active_and_offers",
+    activeReplay and activeReplay.active == true
+      and offersReplay and #(offersReplay.offers or {}) == 3
+      and offersViaUi and #(offersViaUi.offers or {}) == 3,
+    "active=" .. tostring(activeReplay ~= nil) .. " offers=" .. tostring(offersReplay ~= nil)
+      .. " uiOffers=" .. tostring(offersViaUi ~= nil))
+end
+
+-- ===========================================================================
+-- 6. ke_stop / onClientEndMission must not lose a solo mission by accident
+-- ===========================================================================
+do
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local missionMarker = M._markerState.mission
+  setPathCalls = {}
+  M.ke_stop("race stopped")
+  local lastPath = setPathCalls[#setPathCalls]
+  report("on_stop_keeps_mission_and_restores_gps",
+    M._mission.active == true and M._mission.stage == "to_pickup"
+      and M._markerState.mission == missionMarker
+      and lastPath and lastPath[1] and approx(lastPath[1].x, 100),
+    "active=" .. tostring(M._mission.active) .. " path=" .. tostring(lastPath and lastPath[1] and lastPath[1].x))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("loaded|300|400|6|Магазин")
+  M.onClientEndMission()
+  report("client_end_mission_resets_and_clears_dummy",
+    M._mission.active == false and M._mission.passengerDummy == nil
+      and #seatLogs.clearCalls >= 1 and M._markerState.mission == nil,
+    "active=" .. tostring(M._mission.active) .. " clears=" .. tostring(#seatLogs.clearCalls))
+end
+
+_G.results_text = table.concat(results, "\n")
+_G.results_fail = failures

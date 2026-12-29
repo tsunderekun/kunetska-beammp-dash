@@ -22,27 +22,27 @@ A config stores rules and pool characteristics: format, spheres/abilities, repai
 
 ## Solo missions: Taxi and Delivery
 
-A player starts a mission from the HUD (Taxi/Delivery buttons on the Work screen). A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time. Taxi is available only in passenger cars (`passenger`); delivery is available only in pickups and vans (`pickup_van`).
+A player starts a mission from the HUD (Taxi/Delivery buttons on the Work screen). A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time. Taxi is available only in passenger cars (`passenger`); delivery is available only in pickups and vans (`pickup_van`); an unknown model or a missing `vehicle_classes.txt` is allowed (fail-open).
 
-At start the client picks three pickup points on the road network — near (200–500 m), mid (500–1200 m) and far (1200–3000 m) — and the server sends three offers with different passengers or cargo. The driver chooses a suitable card; before choosing, the order can be cancelled. If no offer is chosen before the offers timeout, the server drops the order.
+At start the client picks three pickup points on the road network — near (200–500 m), mid (500–1200 m) and far (1200–3000 m) — and the server sends three offers with different passengers or cargo. The driver chooses a suitable card; before choosing, the order can be cancelled (`abandoned`, no failure). If no offer is chosen within 90 s, the server drops the order without recording a failure. The server validates points: pickup within 0–3500 m of the player, dropoff within 4000 m of the pickup and 12000 m of the player.
 
-The cycle: drive to the pickup point (GPS route and target marker), stop (speed below 1 m/s within 10 m). The mod opens and closes the doors and trunk itself on an automatic cycle (~1.5 s after stopping); the driver only has to stop and wait for boarding or unloading. Then drive to the dropoff point (500–3000 m from the pickup) and stop again.
+The cycle: after accepting an offer, drive to the pickup point (GPS route and target marker) and stop within 10 m (2D check on `x,y`, client coordinates are checked against the server position). The mod opens and closes the doors and trunk itself through `latchesOpen`/`latchesClose` (no animation without the API); the client waits 1.8 s before closing. For taxi, a dummy passenger is seated via `gameplay_seatOccupants.setDummyOccupant` (BeamNG 0.40+), with a no-dummy fallback without the API. Then the client picks the dropoff point (500–3000 m from the pickup) and drives there; the nearest POI name (up to 150 m) is shown as the destination, and an empty label is replaced with "Map point" / «Точка на карте».
 
-During a mission the GPS leads to the current target, a marker stands above the point (yellow for taxi, blue for delivery), and the HUD card panel shows distance to target, estimated fare, a star rating and a Cancel order button.
+During a mission the GPS leads to the current target, the target marker is a native `ringMarker` (like the race finish); when the module is unavailable or markers are off, a debug beam is used instead (yellow for taxi, blue for delivery). The HUD card panel shows distance to target, estimated fare, a star rating and a Cancel order button.
 
-Tariffs follow taxi-app classes, based on the car's power:
+Tariffs follow taxi-app classes, based on the car's power in PS:
 
-| Tariff | Power | Base | Per km |
+| Tariff | Power (PS) | Base | Per km |
 |---|---|---|---|
-| Economy | up to 100 hp | 50 | 25 |
-| Comfort | up to 200 hp | 80 | 40 |
-| Comfort+ | up to 300 hp | 120 | 60 |
-| Business | above 300 hp | 200 | 100 |
-| Cargo (delivery) | — | 80 | 40 |
+| Economy | up to 100 | 50 | 25 |
+| Comfort | up to 200 | 80 | 40 |
+| Comfort+ | up to 300 | 120 | 60 |
+| Business | above 300 | 200 | 100 |
+| Cargo (delivery) | always `cargo` | 80 | 40 |
 
-A 5-star rating: start at 5, minus one star per collision (damage tick >3%), half a star for harsh driving (acceleration >18 m/s², reported at most once every 2 s). Above 50% damage the passenger leaves — the mission fails with zero pay. Delivery scoring multiplies the fare by cargo condition (100 minus damage); above 80% damage the cargo is destroyed.
+A 5-star rating: start at 5, −1★ per damage event >3% and −1★ for harsh driving (acceleration >18 m/s², the `harsh` event at most once every 2 s, minimum 1★, plus 0.5% damage). Above 50% taxi damage the passenger leaves (`passenger_left`) with zero pay. Delivery scoring multiplies the fare by cargo condition (100 minus damage); above 80% damage the cargo is destroyed (`cargo_destroyed`) with zero pay. Completion reasons: `completed`, `passenger_left`, `cargo_destroyed`, `abandoned`, `timeout`; cancelling an active mission gives `abandoned` with score 0, and the active mission timeout (1200 s) gives `timeout` with score 0. Cancel before acceptance and the offers timeout write no `mission_complete` and are not failures.
 
-Each mission writes `mission_complete` to `events.ndjson` and feeds the leaderboard (active season and overall standings). The driver profile window in the HUD shows average rating, mission count, earnings, best streak and failures. The protocol is in [contracts/missions.md](../contracts/missions.md) (Russian).
+`mission_complete` is written to `events.ndjson` (wrapped as `{"ts","type","data"}`) for a completed or failed active mission, lands in the `mission_results` table and feeds the leaderboard (active season and overall standings). Driver stats `mission_stats` are stored by player name in `runtime/mission_stats.json` and survive a restart; the HUD driver profile shows average rating, mission count, earnings, best streak and failures, with the active mission tariff taking priority over the stored one. Missions are enabled only when both switches are on: the `missions` module (`modules.runtime missions=1`) and `missions_enabled=1` in `settings.txt` (the Work card). The protocol is in [contracts/missions.md](../contracts/missions.md) (Russian).
 
 Use the Calendar tab to schedule races, free roam or custom events. Set a description, start time, announcement lead time and optional end time. A race stores a snapshot of a built-in or custom config. Editing or deleting the config later leaves that snapshot intact.
 

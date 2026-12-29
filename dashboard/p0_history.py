@@ -225,13 +225,16 @@ def _process_event(conn, event):
         pid = core._pid(data.get('pid'))
         if pid is None:
             return
+        score = core._number(data.get('score'), None, True)
+        if score is None:
+            return
         active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
         season_id = active['id'] if active else None
         conn.execute('''INSERT INTO mission_results(pid,name,format,tariff,score,stars,
                 distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
             (pid, core._name(data.get('name'), str(pid)),
              core._name(data.get('format')), core._name(data.get('tariff')),
-             core._number(data.get('score'), 0, True) or 0,
+             score,
              core._number(data.get('stars'), 0, True) or 0,
              core._number(data.get('distance'), 0) or 0,
              core._number(data.get('time'), 0) or 0,

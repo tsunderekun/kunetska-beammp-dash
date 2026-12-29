@@ -74,6 +74,7 @@ ALLOWED_IDENTICAL_EN = {
     'Reset',
     'Sedan',
     'Start',
+    'Taxi',
     'Total',
     'stale',
     'Action',
