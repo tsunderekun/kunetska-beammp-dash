@@ -133,50 +133,40 @@
     <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
       <div class="kl-work-content">
         <template v-if="offersOpen && offersList.length > 0">
-          <div class="km-panel km-panel--inline" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
-            <div class="km-offers">
-              <div class="km-offers-title">{{ t('Выберите заказ', 'Choose an order') }}</div>
-              <div class="km-offers-list">
-                <button v-for="offer in offersList" :key="offer.index"
-                  type="button" class="km-offer-card"
-                  @click="acceptOffer(offer.index)">
-                  <span class="km-offer-passenger">{{ offer.passenger }}</span>
-                  <span class="km-offer-distance">{{ offer.distance >= 1000 ? (offer.distance / 1000).toFixed(1) + ' км' : offer.distance + ' м' }}</span>
-                </button>
-              </div>
-              <button type="button" class="km-offers-decline" @click="declineOffers()">{{ t('Отказаться', 'Decline') }}</button>
+          <div class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
+            <header class="km-head">
+              <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
+              <span class="km-title">{{ t('ВЫБЕРИТЕ ЗАКАЗ', 'CHOOSE AN ORDER') }}</span>
+            </header>
+            <div class="km-offers-list">
+              <button v-for="offer in offersList" :key="offer.index" type="button"
+                class="km-offer-card" :class="{ 'km-offer-card--delivery': missionFormat === 'delivery' }"
+                @click="acceptOffer(offer.index)">
+                <span class="km-offer-name">{{ offer.passenger }}</span>
+                <span class="km-offer-dist">{{ formatOfferDistance(offer.distance) }}</span>
+              </button>
             </div>
+            <button type="button" class="km-cancel" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
           </div>
         </template>
         <template v-else-if="missionActive">
-          <div v-if="missionActive" class="km-panel km-panel--inline km-active" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Миссия', 'Mission')">
+          <div class="km-active" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Миссия', 'Mission')">
             <header class="km-head">
-              <span class="km-dot" :class="`km-dot--${missionFormat}`"></span>
-              <span class="km-title">{{ missionFormat === 'taxi' ? t('ТАКСИ', 'TAXI') : t('ДОСТАВКА', 'DELIVERY') }}</span>
-              <span class="km-tariff">{{ missionTariffLabel }}</span>
+              <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
+              <span class="km-title">{{ missionHeading }}</span>
+              <span class="km-stars">{{ starsDisplay }}</span>
             </header>
-            <div class="km-active-stage">{{ stageLabel }}</div>
-            <div v-if="missionPassenger" class="km-passenger">
-              {{ missionFormat === 'taxi' ? t('Пассажир: ', 'Passenger: ') : t('Груз: ', 'Cargo: ') }}{{ missionPassenger }}
-            </div>
-            <div v-if="missionDestination && missionStage !== 'to_pickup'" class="km-dest">
-              {{ t('До: ', 'To: ') }}{{ missionDestination }}
+            <div class="km-body">
+              <div class="km-row"><span class="km-label">{{ t('Пассажир', 'Passenger') }}</span><span class="km-value">{{ missionPassenger }}</span></div>
+              <div v-if="missionDestination && missionStage !== 'to_pickup'" class="km-row"><span class="km-label">{{ t('До', 'To') }}</span><span class="km-value">{{ missionDestination }}</span></div>
+              <div class="km-row"><span class="km-label">{{ t('Стадия', 'Stage') }}</span><span class="km-value">{{ stageLabel }}</span></div>
             </div>
             <div class="km-stats">
-              <div class="km-stat">
-                <span class="km-stat-value">{{ distanceLabel }}</span>
-                <span class="km-stat-label">{{ t('до цели', 'to target') }}</span>
-              </div>
-              <div class="km-stat">
-                <span class="km-stat-value">{{ estimatedFare }} ₽</span>
-                <span class="km-stat-label">{{ t('расчёт', 'estimate') }}</span>
-              </div>
+              <div class="km-stat"><span class="km-stat-num">{{ distanceLabel }}</span><span class="km-stat-cap">{{ t('до цели', 'to target') }}</span></div>
+              <div class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('расчёт', 'estimate') }}</span></div>
             </div>
-            <div class="km-stars">{{ starsDisplay }}</div>
             <div v-if="promptLabel" class="km-prompt" role="status">{{ promptLabel }}</div>
-            <button type="button" class="km-cancel-btn" @click="cancelMission">
-              {{ t('Отменить заказ', 'Cancel order') }}
-            </button>
+            <button type="button" class="km-cancel" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
           </div>
         </template>
         <template v-else>
@@ -818,11 +808,11 @@
   <Teleport to="body">
     <Transition name="krc-fade">
       <div v-if="profileOpen && profileData" class="km-overlay" @click.self="closeProfile">
-        <div class="km-panel km-profile" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Профиль таксиста', 'Driver profile')">
-          <header class="km-head">
-            <span class="km-dot"></span>
-            <span class="km-title">{{ t('ПРОФИЛЬ ТАКСИСТА', 'DRIVER PROFILE') }}</span>
-            <button type="button" class="km-close" @click="closeProfile" :aria-label="t('Закрыть', 'Close')">×</button>
+        <div class="krp-panel km-profile" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Профиль таксиста', 'Driver profile')">
+          <header class="krp-head">
+            <span class="krp-dot"></span>
+            <span class="krp-title">{{ t('ПРОФИЛЬ ТАКСИСТА', 'DRIVER PROFILE') }}</span>
+            <button type="button" class="kr-close" @click="closeProfile" :aria-label="t('Закрыть', 'Close')">×</button>
           </header>
           <div class="km-profile-grid">
             <div class="km-profile-item"><span class="km-profile-value">{{ profileData.avgStars.toFixed(1) }}★</span><span class="km-profile-label">{{ t('Рейтинг', 'Rating') }}</span></div>
@@ -1081,8 +1071,8 @@ const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
 const { missionActive, missionFormat, missionTariff, missionStage,
   missionPassenger, missionDestination, missionStars, missionScore,
   missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-  missionTariffLabel, stageLabel, starsDisplay, promptLabel,
-  estimatedFare, distanceLabel,
+  missionTariffLabel, missionHeading, stageLabel, starsDisplay, promptLabel,
+  estimatedFare, distanceLabel, formatOfferDistance,
   applyMission, applyMissionOffers, applyMissionProfile,
   startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission } = missions
 

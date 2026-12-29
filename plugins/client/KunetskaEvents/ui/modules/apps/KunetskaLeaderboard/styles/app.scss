@@ -2763,13 +2763,7 @@
 .kl-work-actions .kl-action-btn:active {
   transform: scale(0.97);
 }
-/* Mission panel inlined into the Work screen (profile overlay reuses km-panel). */
-.km-panel--inline {
-  min-width: 0;
-  max-width: none;
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.12);
-}
+/* Mission panels in the Work screen; profile overlay reuses krp-panel. */
 .km-overlay {
   position: fixed;
   inset: 0;
@@ -2780,36 +2774,32 @@
   padding: 1rem;
   pointer-events: none;
 }
-.km-panel {
+.km-active {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  min-width: 13rem;
-  max-width: min(18rem, 86vw);
-  padding: 0.65rem 0.8rem 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgb(0 0 0 / calc(0.96 * var(--kl-hud-opacity, 1)));
+  background: rgba(0, 0, 0, 0.85);
   color: #f0f0f0;
   font-family: "Overpass Mono", var(--fnt-mono), monospace;
   font-size: 0.78rem;
+  overflow: hidden;
   pointer-events: auto;
   user-select: none;
 }
 .km-head {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.84);
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
 }
 .km-dot {
   flex: 0 0 auto;
-  width: 0.45rem;
-  height: 0.45rem;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #f5c518;
 }
@@ -2818,110 +2808,157 @@
 }
 .km-title {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
   font-weight: 800;
-}
-.km-tariff {
-  flex: 0 0 auto;
-  padding: 0.05rem 0.3rem;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.8);
-}
-.km-active { display: flex; flex-direction: column; gap: 0.35rem; }
-.km-active-stage { font-size: 0.86rem; font-weight: 800; color: #fff; }
-.km-passenger,
-.km-dest {
-  font-size: 0.76rem;
-  color: rgba(255, 255, 255, 0.86);
-  overflow-wrap: anywhere;
+  letter-spacing: 0.05em;
+  color: #fff;
 }
 .km-stars {
-  font-size: 0.95rem;
-  letter-spacing: 0.06em;
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
   color: #f5c518;
 }
-.km-prompt {
-  padding: 0.25rem 0.4rem;
-  border: 1px solid rgba(245, 197, 24, 0.5);
-  border-radius: 5px;
-  background: rgba(245, 197, 24, 0.14);
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: #ffd95a;
-}
-.km-stats {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem;
-  padding: 0.5rem 0; border-top: 1px solid rgba(255, 255, 255, 0.1); border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-.km-stat { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
-.km-stat-value { font-size: 1.05rem; font-weight: 800; color: #f5c518; }
-.km-stat-label { font-size: 0.72rem; color: rgba(255, 255, 255, 0.55); }
-.km-cancel-btn {
-  width: 100%; padding: 0.45rem 0.8rem; border: 1px solid rgba(255, 82, 82, 0.5); border-radius: 5px;
-  background: rgba(255, 82, 82, 0.12); color: #ff6b6b; font: inherit;
-  font-size: 0.78rem; font-weight: 700; cursor: pointer;
-}
-.km-cancel-btn:hover { background: rgba(255, 82, 82, 0.2); }
-.km-cancel-btn:focus-visible { outline: 2px solid rgba(255, 82, 82, 0.6); }
-/* Mission offer picker: three compact cards inside the Work screen panel. */
-.km-offers {
+.km-body {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.3rem;
+  padding: 0.5rem 0.9rem;
 }
-.km-offers-title {
+.km-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.km-label {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+.km-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
   font-size: 0.82rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.9);
+}
+.km-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.km-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.55rem 0.5rem;
+}
+.km-stat + .km-stat {
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+.km-stat-num {
+  font-size: 1.1rem;
   font-weight: 800;
-  color: #fff;
+  font-variant-numeric: tabular-nums;
+  color: #f5c518;
+}
+.km-stat-cap {
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+.km-prompt {
+  padding: 0.5rem 0.9rem;
+  text-align: center;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+.km-cancel {
+  width: 100%;
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-top: 1px solid rgba(255, 82, 82, 0.3);
+  background: transparent;
+  color: rgba(255, 100, 100, 0.8);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.km-cancel:hover {
+  background: rgba(255, 82, 82, 0.1);
+  color: #ff6b6b;
 }
 .km-offers-list {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem 0.15rem;
 }
 .km-offer-card {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 5px;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: 3px solid #f5c518;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.05);
   color: rgba(255, 255, 255, 0.9);
   font: inherit;
-  font-size: 0.78rem;
-  cursor: pointer;
+  font-size: 0.82rem;
   text-align: left;
-  width: 100%;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .km-offer-card:hover {
   background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.25);
 }
-.km-offer-card:focus-visible {
-  outline: 2px solid #ffa64d;
-  outline-offset: 2px;
+.km-offer-card--delivery {
+  border-left-color: #3b82f6;
 }
-.km-offer-passenger {
+.km-offer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86rem;
   font-weight: 700;
+  color: #fff;
 }
-.km-offer-distance {
-  color: rgba(255, 255, 255, 0.6);
+.km-offer-dist {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 1rem;
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.km-offers-decline {
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.5);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0.3rem;
-}
-.km-offers-decline:focus-visible {
+.km-offer-card::after { content: '›'; flex: 0 0 auto; margin-left: 0.5rem; font-size: 1rem; line-height: 1; color: rgba(255, 255, 255, 0.35); transition: color 120ms ease, transform 120ms ease; }
+.km-offer-card:hover::after { color: #fff; transform: translateX(2px); }
+.km-offer-card:focus-visible,
+.km-cancel:focus-visible {
   outline: 2px solid #ffa64d;
   outline-offset: 2px;
 }
 .km-profile {
   width: min(22rem, 88vw);
+}
+.km-profile .kr-close {
+  margin-left: auto;
 }
 .km-profile-grid {
   display: grid;
@@ -2948,32 +2985,12 @@
   letter-spacing: 0.03em;
   color: rgba(255, 255, 255, 0.62);
 }
-.km-close {
-  flex: 0 0 auto;
-  width: 1.5rem;
-  height: 1.5rem;
-  line-height: 1;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #f0f0f0;
-  font: inherit;
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-.km-close:hover {
-  background: rgba(255, 255, 255, 0.16);
-}
-.km-close:focus-visible,
 .kl-lobby-actions .kl-action-btn:focus-visible,
 .kl-work-actions .kl-action-btn:focus-visible {
   outline: 2px solid #ffa64d;
   outline-offset: 2px;
 }
 @media (max-width: 520px) {
-  .km-panel {
-    max-width: 94vw;
-  }
   .km-profile-grid {
     grid-template-columns: 1fr;
   }

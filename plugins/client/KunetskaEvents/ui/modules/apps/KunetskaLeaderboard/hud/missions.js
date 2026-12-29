@@ -31,6 +31,16 @@ export function createMissions(core) {
     return e ? t(e[0], e[1]) : ''
   })
 
+  const missionHeading = computed(() => {
+    const kind = missionFormat.value === 'taxi' ? t('ТАКСИ', 'TAXI') : t('ДОСТАВКА', 'DELIVERY')
+    return missionTariffLabel.value ? `${kind} · ${missionTariffLabel.value}` : kind
+  })
+
+  function formatOfferDistance(distance) {
+    const d = Math.round(Number(distance) || 0)
+    return d >= 1000 ? (d / 1000).toFixed(1) + ' ' + t('км', 'km') : d + ' ' + t('м', 'm')
+  }
+
   const TARIFF_RATES = {
     econom: { base: 50, perKm: 25 },
     comfort: { base: 80, perKm: 40 },
@@ -155,8 +165,8 @@ export function createMissions(core) {
     missionActive, missionFormat, missionTariff, missionStage,
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-    missionTariffLabel, stageLabel, starsDisplay, promptLabel,
-    estimatedFare, distanceLabel,
+    missionTariffLabel, missionHeading, stageLabel, starsDisplay, promptLabel,
+    estimatedFare, distanceLabel, formatOfferDistance,
     applyMission, applyMissionOffers, applyMissionProfile,
     startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission,
   }
