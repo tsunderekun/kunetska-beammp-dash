@@ -12,6 +12,9 @@ export function createMissions(core) {
   const missionStars = ref(5)
   const missionScore = ref(0)
   const missionPrompt = ref('')
+  const missionDistance = ref(0)
+  const offersOpen = ref(false)
+  const offersList = ref([])
   const profileOpen = ref(false)
   const profileData = ref(null)
 
@@ -26,6 +29,28 @@ export function createMissions(core) {
   const missionTariffLabel = computed(() => {
     const e = TARIFF_LABELS[missionTariff.value]
     return e ? t(e[0], e[1]) : ''
+  })
+
+  const TARIFF_RATES = {
+    econom: { base: 50, perKm: 25 },
+    comfort: { base: 80, perKm: 40 },
+    comfortPlus: { base: 120, perKm: 60 },
+    business: { base: 200, perKm: 100 },
+    cargo: { base: 80, perKm: 40 },
+  }
+
+  const estimatedFare = computed(() => {
+    if (!missionActive.value) return 0
+    const rates = TARIFF_RATES[missionTariff.value]
+    if (!rates) return 0
+    const km = missionDistance.value / 1000
+    return Math.round(rates.base + km * rates.perKm)
+  })
+
+  const distanceLabel = computed(() => {
+    const d = missionDistance.value
+    if (d >= 1000) return (d / 1000).toFixed(1) + ' км'
+    return Math.round(d) + ' м'
   })
 
   const stageLabel = computed(() => {
@@ -67,7 +92,34 @@ export function createMissions(core) {
     missionStars.value = Math.max(0, Math.min(5, Math.round(toNumber(payload.stars, 5))))
     missionScore.value = Math.max(0, Math.round(toNumber(payload.score, 0)))
     missionPrompt.value = String(payload.prompt || '')
+    missionDistance.value = Math.max(0, toNumber(payload.distance_to_target, 0))
     if (!missionActive.value) missionPrompt.value = ''
+    if (missionActive.value) {
+      offersOpen.value = false
+      offersList.value = []
+    }
+  }
+
+  function applyMissionOffers(payload) {
+    if (!payload || !Array.isArray(payload.offers)) return
+    offersList.value = payload.offers.map((o, i) => ({
+      index: i + 1,
+      passenger: String(o.passenger || ''),
+      distance: Math.round(Number(o.distance) || 0),
+      x: Number(o.x) || 0, y: Number(o.y) || 0, z: Number(o.z) || 0,
+    }))
+    offersOpen.value = offersList.value.length > 0
+    missionActive.value = false
+  }
+
+  function acceptOffer(index) {
+    offersOpen.value = false
+    engineLua(`ke_mission_accept('${index}')`)
+  }
+
+  function declineOffers() {
+    offersOpen.value = false
+    offersList.value = []
   }
 
   function applyMissionProfile(payload) {
@@ -91,6 +143,10 @@ export function createMissions(core) {
     engineLua('ke_mission_profile()')
   }
 
+  function cancelMission() {
+    engineLua('ke_mission_cancel()')
+  }
+
   function closeProfile() {
     profileOpen.value = false
   }
@@ -98,9 +154,10 @@ export function createMissions(core) {
   return {
     missionActive, missionFormat, missionTariff, missionStage,
     missionPassenger, missionDestination, missionStars, missionScore,
-    missionPrompt, profileOpen, profileData,
+    missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
     missionTariffLabel, stageLabel, starsDisplay, promptLabel,
-    applyMission, applyMissionProfile,
-    startMission, requestProfile, closeProfile,
+    estimatedFare, distanceLabel,
+    applyMission, applyMissionOffers, applyMissionProfile,
+    startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission,
   }
 }

@@ -10,23 +10,31 @@ Payload pipe-delimited, первый поле — тип:
 
 ```text
 request_point|<pickup|dropoff>|<min_dist>|<max_dist>|<origin_x>|<origin_y>|<origin_z>
+offers|<taxi|delivery>|<tariff>|<offer1>|<offer2>|<offer3>
 start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
 loaded|<dx>|<dy>|<dz>|<destination>
-prompt|<open_door|wait_loading|close_door>
+prompt|<wait_loading>
 end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
 abandoned|<passenger_left|cargo_destroyed|abandoned>
 profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
 ```
 
-Точку подбора (200–800 м от игрока) и точку доставки (500–3000 м от подбора)
-выбирает клиент на дорожной сети карты в ответ на `request_point`; сервер сам
-координаты не генерирует.
+Каждый offer в `offers` (~-разделённые подполя):
+`passenger_name|distance_m|px|py|pz`
+
+Три точки подбора (близко 200–500 м, средне 500–1200 м, далеко 1200–3000 м)
+выбирает клиент на дорожной сети в ответ на `request_point`; сервер формирует
+три предложения с разными пассажирами/грузами. Водитель принимает одно
+через `ke_mission_accept` (индекс 1–3), после чего сервер отправляет `start`
+с выбранной точкой. Точку доставки (500–3000 м от подбора) клиент выбирает
+также через `request_point` → `ke_mission_point` (одна точка → `loaded`).
 
 ## События клиента (C→S)
 
 ```text
 ke_mission_start          <taxi|delivery>|<hp>
-ke_mission_point          <x>|<y>|<z>
+ke_mission_point          <x>|<y>|<z>  (3 раза для pickup, 1 для dropoff)
+ke_mission_accept         <index 1-3>
 ke_mission_arrive         <x>|<y>|<z>
 ke_mission_door           <open|close>
 ke_mission_damage         <damage_pct>

@@ -89,6 +89,27 @@
       "state_files": []
     },
     {
+      "id": "missions",
+      "name": "Соло-миссии",
+      "description": "Соло-миссии: такси и доставка",
+      "version": "1.0.0",
+      "server": true,
+      "client": true,
+      "enabled": true,
+      "requires": [
+        {
+          "id": "core",
+          "version": ">=1.0.0,<2.0.0"
+        }
+      ],
+      "optional": true,
+      "restart_policy": "server_restart_and_client_reconnect",
+      "settings": {
+        "missions_enabled": true
+      },
+      "state_files": []
+    },
+    {
       "id": "hud",
       "name": "HUD и интерфейс клиента",
       "version": "1.0.0",

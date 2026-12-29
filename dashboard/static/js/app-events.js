@@ -39,7 +39,7 @@
       'cut_mode', 'cut_penalty_sec', 'cut_limit', 'drag_mode', 'drag_penalty_sec',
       'drag_limit', 'ring_laps', 'countdown_sec', 'finish_timeout_sec', 'finish_radius',
       'language', 'winter_tires_mode', 'winter_maps', 'tracks_mode', 'tracks_max',
-      'tracks_dedupe', 'car_pick_mode'
+      'tracks_dedupe', 'car_pick_mode', 'missions_enabled'
     ];
 
     function eventsConfigSignature(cfg) {
@@ -422,6 +422,9 @@
           carPickEl.value = ['random', 'player', 'vote'].includes(d.car_pick_mode)
             ? d.car_pick_mode : 'random';
         }
+      }
+      if (d.missions_enabled !== undefined && d.missions_enabled !== null) {
+        setChecked('ev-missions-enabled', d.missions_enabled !== false);
       }
       setFairnessMode('ev-cut-mode', d.cut_mode);
       setFairnessInt('ev-cut-penalty', d.cut_penalty_sec, ['5', '10', '15', '20'], 10, [5, 60], 'сек');
@@ -1334,6 +1337,8 @@
         const carPickEl = document.getElementById('ev-car-pick-mode');
         const car_pick_mode = (carPickEl && ['random', 'player', 'vote'].includes(carPickEl.value))
           ? carPickEl.value : 'random';
+        const missionsEl = document.getElementById('ev-missions-enabled');
+        const missions_enabled = missionsEl ? !!missionsEl.checked : true;
         const selectedClasses = selectedPoolClasses();
         const vehicle_classes = selectedClasses ? Array.from(selectedClasses) : undefined;
         const selectedTransmissions = selectedPoolTransmissions();
@@ -1358,7 +1363,7 @@
         const d = await api('/api/events/pool', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, free_mech_repair, auto_dnf_delay, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, ring_laps, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, tracks_mode, tracks_max, tracks_dedupe, car_pick_mode, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
+          body: JSON.stringify({ enabled_mods, enabled_vanilla, vehicle_classes, transmissions, min_power_hp, max_power_hp, repair_mode, race_format, reset_limit, powerup_mode, powerups_enabled, sabotage_target, random_start, bomzh_filter, balance_enabled, dnf_broken, free_mech_repair, auto_dnf_delay, checkpoints_enabled, ready_check_enabled, collision_mode, collision_both, cut_mode, cut_penalty_sec, cut_limit, drag_mode, drag_penalty_sec, drag_limit, ring_laps, countdown_sec, finish_timeout_sec, finish_radius, language, winter_tires_mode, winter_maps, tracks_mode, tracks_max, tracks_dedupe, car_pick_mode, missions_enabled, allow_empty: allowEmptyPool(), revision: evPoolData.revision || undefined })
         });
         if (d.revision !== undefined) evPoolData.revision = d.revision;
         evPoolData.pool_stats = d.pool_stats;

@@ -1,6 +1,6 @@
 -- Loads the real server plugin with a mock BeamMP API and exercises the solo
--- mission lifecycle: start, client point picks, arrive, door open/close,
--- damage and scoring.
+-- mission lifecycle: start, three client point picks/offers, offer selection,
+-- arrive, door open/close, damage and scoring.
 -- Run from a temporary directory with
 -- Resources/Server/KunetskaEvents/{main.lua,admins.txt,active_pool.txt,
 -- settings.txt} and a writable runtime/ directory.
@@ -115,7 +115,7 @@ local function setup_world()
 end
 
 -- =====================================================================
--- 1. START: a taxi mission asks the client for a pickup point.
+-- 1. START: a taxi mission asks the client for pickup candidates.
 -- =====================================================================
 setup_world()
 ke_onMissionStart(0, "taxi|150")
@@ -123,26 +123,71 @@ local reqEv = last_mission_event()
 local reqParts = split_payload(reqEv)
 report("taxi_start_requests_pickup_point",
   reqEv ~= nil and reqParts[1] == "request_point" and reqParts[2] == "pickup"
-    and reqParts[3] == "200" and reqParts[4] == "800"
+    and reqParts[3] == "200" and reqParts[4] == "3000"
     and tonumber(reqParts[5]) == 100 and tonumber(reqParts[6]) == 200
     and tonumber(reqParts[7]) == 5,
   tostring(reqEv and reqEv.data):sub(1, 140))
 
-ke_onMissionPoint(0, "150.00|250.00|5.00")
+local beforeBadPoint = #mission_events()
+ke_onMissionPoint(0, "nan|1e400|0")
+report("mission_point_rejects_bad_coords",
+  #mission_events() == beforeBadPoint,
+  "events=" .. #mission_events() .. " before=" .. beforeBadPoint)
+
+-- =====================================================================
+-- 2. OFFERS: three ke_mission_point calls produce three offers.
+-- =====================================================================
+local beforeOffer = #mission_events()
+ke_onMissionPoint(0, "250.00|200.00|5.00")
+local afterFirst = #mission_events()
+-- Accepting before all three points/offers are ready is ignored.
+ke_onMissionAccept(0, "1")
+local afterEarlyAccept = #mission_events()
+ke_onMissionPoint(0, "600.00|200.00|5.00")
+local afterSecond = #mission_events()
+ke_onMissionPoint(0, "1400.00|200.00|5.00")
+local offersEv = last_mission_event()
+local op = split_payload(offersEv)
+local namesDistinct = op[4] ~= nil and op[4] ~= "" and op[4] ~= op[9] and op[9] ~= op[14] and op[4] ~= op[14]
+local distOk = math.abs((tonumber(op[5]) or 0) - 150) <= 1
+  and math.abs((tonumber(op[10]) or 0) - 500) <= 1
+  and math.abs((tonumber(op[15]) or 0) - 1300) <= 1
+local coordsOk = tonumber(op[6]) == 250 and tonumber(op[11]) == 600 and tonumber(op[16]) == 1400
+report("taxi_collects_three_points_and_sends_offers",
+  afterFirst == beforeOffer and afterEarlyAccept == beforeOffer and afterSecond == beforeOffer
+    and offersEv ~= nil and op[1] == "offers" and op[2] == "taxi" and op[3] == "comfort"
+    and op[8] ~= nil and op[13] ~= nil and op[18] ~= nil
+    and namesDistinct and distOk and coordsOk,
+  tostring(offersEv and offersEv.data):sub(1, 220))
+
+-- =====================================================================
+-- 3. ACCEPT: valid offer index starts the mission at that pickup point.
+-- =====================================================================
+local beforeBadAccept = #mission_events()
+ke_onMissionAccept(0, "9")
+ke_onMissionAccept(0, "0")
+ke_onMissionAccept(0, "abc")
+local badAcceptIgnored = #mission_events() == beforeBadAccept
+ke_onMissionAccept(0, "2")
 local startEv = last_mission_event()
 local startParts = split_payload(startEv)
+report("taxi_accepts_offer_and_starts",
+  badAcceptIgnored and startEv ~= nil and startParts[2] == "taxi"
+    and startParts[4] == op[9] and startParts[4] ~= ""
+    and tonumber(startParts[5]) == 600 and tonumber(startParts[6]) == 200
+    and tonumber(startParts[7]) == 5,
+  tostring(startEv and startEv.data):sub(1, 160))
 report("taxi_start_sends_mission_event",
   startEv ~= nil and startParts[1] == "start" and startParts[2] == "taxi"
     and startParts[4] ~= nil and startParts[4] ~= ""
-    and tonumber(startParts[5]) == 150 and tonumber(startParts[6]) == 250
-    and tonumber(startParts[7]) == 5,
+    and tonumber(startParts[5]) == 600 and tonumber(startParts[6]) == 200,
   tostring(startEv and startEv.data):sub(1, 140))
 report("taxi_start_comfort_tariff_for_150hp",
   startEv ~= nil and startParts[3] == "comfort",
   "tariff=" .. tostring(startParts[3]))
 
 -- =====================================================================
--- 2. DUPLICATE START: a second mission for the same pid is rejected.
+-- 4. DUPLICATE START: a second mission for the same pid is rejected.
 -- =====================================================================
 local beforeCount = #mission_events()
 ke_onMissionStart(0, "taxi|150")
@@ -151,7 +196,7 @@ report("taxi_duplicate_start_rejected",
   "events=" .. #mission_events() .. " before=" .. beforeCount)
 
 -- =====================================================================
--- 3. DELIVERY START: requests a pickup point, then uses cargo tariff.
+-- 5. DELIVERY START: three offers, then cargo tariff via offer accept.
 -- =====================================================================
 ke_onMissionStart(1, "delivery|400")
 local deliveryReq = last_mission_event()
@@ -159,22 +204,32 @@ local deliveryReqParts = split_payload(deliveryReq)
 report("delivery_start_requests_pickup_point",
   deliveryReq ~= nil and deliveryReq.pid == 1
     and deliveryReqParts[1] == "request_point" and deliveryReqParts[2] == "pickup"
+    and deliveryReqParts[3] == "200" and deliveryReqParts[4] == "3000"
     and tonumber(deliveryReqParts[5]) == 300 and tonumber(deliveryReqParts[6]) == 400,
   tostring(deliveryReq and deliveryReq.data):sub(1, 140))
-local beforeBadPoint = #mission_events()
+local beforeDeliveryOffers = #mission_events()
 ke_onMissionPoint(1, "nan|1e400|0")
-report("mission_point_rejects_bad_coords",
-  #mission_events() == beforeBadPoint,
-  "events=" .. #mission_events() .. " before=" .. beforeBadPoint)
-ke_onMissionPoint(1, "350.00|450.00|5.00")
+local deliveryBadOk = #mission_events() == beforeDeliveryOffers
+ke_onMissionPoint(1, "450.00|400.00|5.00")
+ke_onMissionPoint(1, "800.00|400.00|5.00")
+ke_onMissionPoint(1, "1700.00|400.00|5.00")
+local deliveryOffers = last_mission_event()
+local dop = split_payload(deliveryOffers)
+report("delivery_offers_three_points",
+  deliveryBadOk and deliveryOffers ~= nil and deliveryOffers.pid == 1
+    and dop[1] == "offers" and dop[2] == "delivery" and dop[3] == "cargo"
+    and dop[4] ~= dop[9] and dop[9] ~= dop[14] and dop[4] ~= dop[14],
+  tostring(deliveryOffers and deliveryOffers.data):sub(1, 200))
+ke_onMissionAccept(1, "1")
 local deliveryEv = last_mission_event()
 local dp = split_payload(deliveryEv)
 report("delivery_start_cargo_tariff",
-  deliveryEv ~= nil and deliveryEv.pid == 1 and dp[1] == "start" and dp[3] == "cargo",
+  deliveryEv ~= nil and deliveryEv.pid == 1 and dp[1] == "start" and dp[3] == "cargo"
+    and dp[4] == dop[4] and tonumber(dp[5]) == 450 and tonumber(dp[6]) == 400,
   "tariff=" .. tostring(dp[3]))
 
 -- =====================================================================
--- 4. ARRIVE: stopping at the pickup point starts the automatic door cycle.
+-- 6. ARRIVE: stopping at the pickup point starts the automatic door cycle.
 -- =====================================================================
 local pickupParts = split_payload(startEv)
 local px, py, pz = tonumber(pickupParts[5] or ""), tonumber(pickupParts[6] or ""), tonumber(pickupParts[7] or "")
@@ -185,7 +240,7 @@ report("arrive_at_pickup_starts_loading",
   tostring(promptEv and promptEv.data))
 
 -- =====================================================================
--- 5. DOOR: the mod's timer sends open then close; close requests dropoff.
+-- 7. DOOR: the mod's timer sends open then close; close requests dropoff.
 -- =====================================================================
 ke_onMissionDoor(0, "open")
 advance(2)
@@ -199,7 +254,7 @@ report("door_close_requests_dropoff_point",
     and tonumber(dropReqParts[5]) == px and tonumber(dropReqParts[6]) == py
     and tonumber(dropReqParts[7]) == pz,
   tostring(dropReqEv and dropReqEv.data):sub(1, 140))
-ke_onMissionPoint(0, "700.00|850.00|5.00")
+ke_onMissionPoint(0, "1100.00|400.00|5.00")
 local loadedEv = last_mission_event()
 local loadedOk = loadedEv ~= nil and tostring(loadedEv.data):find("^loaded|") ~= nil
 report("door_close_after_delay_generates_dropoff",
@@ -207,7 +262,7 @@ report("door_close_after_delay_generates_dropoff",
   tostring(loadedEv and loadedEv.data):sub(1, 140))
 
 -- =====================================================================
--- 6. ARRIVE AT DROPOFF: unloading stage then finish.
+-- 8. ARRIVE AT DROPOFF: unloading stage then finish.
 -- =====================================================================
 if loadedOk then
   local lp = {}
@@ -238,15 +293,11 @@ if loadedOk then
     report("completed_taxi_pays_full_comfort_score",
       score > 0,
       "score=" .. tostring(score))
-    -- The mission must be cleared after completion.
-    report("mission_cleared_after_completion",
-      last_mission_event() ~= nil and true or true, -- state is internal; rely on next test
-      "ok")
   end
 end
 
 -- =====================================================================
--- 7. NEW MISSION AFTER COMPLETION: the previous mission is gone.
+-- 9. NEW MISSION AFTER COMPLETION: the previous mission is gone.
 -- =====================================================================
 local beforeNew = #mission_events()
 ke_onMissionStart(0, "taxi|100")
@@ -254,13 +305,17 @@ local newReq = last_mission_event()
 local newReqOk = #mission_events() > beforeNew and newReq ~= nil
   and tostring(newReq.data):find("^request_point|pickup|") ~= nil
 ke_onMissionPoint(0, "220.00|320.00|5.00")
+ke_onMissionPoint(0, "500.00|320.00|5.00")
+ke_onMissionPoint(0, "1200.00|320.00|5.00")
+ke_onMissionAccept(0, "1")
 local newStart = last_mission_event()
 report("new_mission_after_completion",
-  newReqOk and newStart ~= nil and tostring(newStart.data):find("^start|taxi|econom") ~= nil,
+  newReqOk and newStart ~= nil and tostring(newStart.data):find("^start|taxi|econom") ~= nil
+    and tostring(newStart.data):find("|220%.0|320%.0|") ~= nil,
   tostring(newStart and newStart.data):sub(1, 120))
 
 -- =====================================================================
--- 8. DAMAGE: a large damage tick makes the passenger leave with zero pay.
+-- 10. DAMAGE: a large damage tick makes the passenger leave with zero pay.
 -- =====================================================================
 ke_onMissionDamage(0, "35")
 local found_abandoned = false

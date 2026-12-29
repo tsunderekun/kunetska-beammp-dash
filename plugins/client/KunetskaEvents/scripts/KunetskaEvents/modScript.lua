@@ -40,6 +40,8 @@ if not ke_vote_car then function ke_vote_car(model) return false end end
 
 if not ke_mission_start then function ke_mission_start(format) return false end end
 if not ke_mission_profile then function ke_mission_profile() return false end end
+if not ke_mission_accept then function ke_mission_accept(index) return false end end
+if not ke_mission_cancel then function ke_mission_cancel() return false end end
 if not ke_mission_hud_ready then function ke_mission_hud_ready() end end
 
 -- registerCoreModule is deprecated in newer builds but still the reliable way

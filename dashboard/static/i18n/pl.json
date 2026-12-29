@@ -1549,5 +1549,7 @@
   "Включить или выключить всю группу": "Włącz lub wyłącz całą grupę",
   "Включено {value} из 15": "Włączono {value} z 15",
   "Такси": "Taksówka",
-  "Доставка": "Dostawa"
+  "Доставка": "Dostawa",
+  "Соло-миссии (такси и доставка)": "Misje solo (taxi i dostawa)",
+  "Работа": "Praca"
 }

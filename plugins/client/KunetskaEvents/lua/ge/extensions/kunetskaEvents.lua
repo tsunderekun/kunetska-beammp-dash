@@ -4705,12 +4705,18 @@ end
 M._updateActiveGpsTarget = function()
     pcall(function()
         if not (core_groundMarkers and core_groundMarkers.setPath) then return end
+        local mission = M._mission
         if M._race.checkpointsEnabled and M._race.currentCpIdx <= #M._race.checkpoints then
             -- setPath accepts a single waypoint, but a table is safest across
             -- game versions (vec3 can be a table or userdata).
             core_groundMarkers.setPath({ M._race.checkpoints[M._race.currentCpIdx] })
         elseif M._race.finishPos then
             core_groundMarkers.setPath({ M._race.finishPos })
+        elseif mission and mission.active and mission.target then
+            -- Solo mission target shares the GPS waypoint with the race; the
+            -- race always wins while it owns the route.
+            local t = mission.target
+            core_groundMarkers.setPath({ vec3(t.x, t.y, t.z) })
         else
             core_groundMarkers.setPath(nil)
         end
@@ -9615,6 +9621,22 @@ function M.onPreRender(dt)
         end
         if ms.cp or ms.finish then M._markerUpdate(dt) end
 
+        -- Solo mission target beam (yellow taxi / blue delivery). Drawn like
+        -- the finish beam so it is visible from a distance.
+        local mission = M._mission
+        if mission and mission.active and mission.target then
+            pcall(function()
+                local t = mission.target
+                local isDelivery = mission.format == "delivery"
+                local color = isDelivery
+                    and ColorF(0.23, 0.51, 0.97, 0.45)
+                    or ColorF(0.96, 0.77, 0.09, 0.45)
+                local base = vec3(t.x, t.y, t.z)
+                debugDrawer:drawCylinder(base, vec3(t.x, t.y, t.z + 75), 1.5, color)
+                debugDrawer:drawCylinder(base, vec3(t.x, t.y, t.z + 0.5), 8, color)
+            end)
+        end
+
         if M._race.raceActive and not M._race.localFinished then
             if vp then
                 if M._rt.shieldTimer > 0 then
@@ -9713,6 +9735,8 @@ end
 
 -- ================= SOLO MISSIONS: Beam.Taxi / Beam.Delivery =================
 -- Server wire protocol (ke_mission, pipe-delimited):
+--   offers|<taxi|delivery>|<tariff>|<offer1>|<offer2>|<offer3>
+--     each offer: passenger_name|distance_m|px|py|pz
 --   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
 --   loaded|<dx>|<dy>|<dz>|<destination>
 --   prompt|<open_door|wait_loading|close_door>
@@ -9720,13 +9744,14 @@ end
 --   abandoned|<reason>
 --   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
 --   request_point|<pickup|dropoff>|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
--- The reply is sent via ke_mission_point (<x>|<y>|<z>).
+-- Pickup replies with three ke_mission_point calls (near/mid/far); dropoff
+-- replies with one. Accepting an offer sends ke_mission_accept <1-3>.
 M._resetMission = function(emit)
     M._mission = {
         active = false, format = nil, tariff = nil,
         stage = nil, pickup = nil, dropoff = nil,
-        passenger = nil, destination = nil,
-        stars = 5, score = 0, target = nil,
+        passenger = nil, destination = nil, offers = nil,
+        stars = 5, score = 0, target = nil, distance_to_target = 0,
         doorOpenAt = nil, damage = 0, sharp = 0,
         lastVel = nil, arriveSent = false, lastCheckAt = 0,
         prompt = nil,
@@ -9738,40 +9763,51 @@ M._resetMission = function(emit)
 end
 M._resetMission()
 
--- Server asks the client to choose a mission point on the road network. When
--- the map has no drivable road in the requested ring (or the graph is
--- unavailable), fall back to the old random ring so the mission never stalls.
+-- Server asks the client to choose mission points on the road network. Pickup
+-- returns three offers at different distances (near/mid/far); dropoff returns
+-- one point in the requested ring. When the map has no drivable road in a ring
+-- (or the graph is unavailable), fall back to a random point in that ring so
+-- the mission never stalls.
 M._missionPickRoadPoint = function(pointType, minDist, maxDist, ox, oy, oz)
     local kind = tostring(pointType or "pickup"):lower()
-    local mn = tonumber(minDist) or (kind == "dropoff" and 500 or 200)
-    local mx = tonumber(maxDist) or (kind == "dropoff" and 3000 or 800)
-    if mn ~= mn or mx ~= mx then mn, mx = 200, 800 end
-    if mn < 0 then mn = 0 end
-    if mx < mn then mn, mx = mx, mn end
     local x0, y0, z0 = tonumber(ox) or 0, tonumber(oy) or 0, tonumber(oz) or 0
+    local origin = vec3(x0, y0, z0)
     local function send(px, py, pz)
         pcall(TriggerServerEvent, "ke_mission_point",
             string.format("%.2f|%.2f|%.2f", px, py, pz))
     end
-    local done = false
-    local ok, err = pcall(function()
-        local origin = vec3(x0, y0, z0)
-        local roads = collectRoadCandidates(origin, mn, mx, true)
-        if #roads > 0 then
-            local pick = roads[math.random(1, #roads)]
-            if pick and pick.pos then
-                send(pick.pos.x, pick.pos.y, pick.pos.z)
-                done = true
+    local function pick(mn, mx)
+        local sentOk = false
+        local ok, err = pcall(function()
+            local roads = collectRoadCandidates(origin, mn, mx, true)
+            if #roads > 0 then
+                local pick = roads[math.random(1, #roads)]
+                if pick and pick.pos then
+                    send(pick.pos.x, pick.pos.y, pick.pos.z)
+                    sentOk = true
+                end
             end
+        end)
+        if not ok and logClientError then
+            logClientError("mission_pick_road_point", err)
         end
-    end)
-    if not ok and logClientError then
-        logClientError("mission_pick_road_point", err)
+        if sentOk then return end
+        local angle = math.random() * math.pi * 2
+        local radius = mn + math.random() * math.max(0, mx - mn)
+        send(x0 + math.cos(angle) * radius, y0 + math.sin(angle) * radius, z0)
     end
-    if done then return end
-    local angle = math.random() * math.pi * 2
-    local radius = mn + math.random() * math.max(0, mx - mn)
-    send(x0 + math.cos(angle) * radius, y0 + math.sin(angle) * radius, z0)
+    if kind == "pickup" then
+        pick(200, 500)
+        pick(500, 1200)
+        pick(1200, 3000)
+        return
+    end
+    local mn = tonumber(minDist) or 500
+    local mx = tonumber(maxDist) or 3000
+    if mn ~= mn or mx ~= mx then mn, mx = 500, 3000 end
+    if mn < 0 then mn = 0 end
+    if mx < mn then mn, mx = mx, mn end
+    pick(mn, mx)
 end
 
 M._emitMissionHud = function()
@@ -9785,6 +9821,19 @@ M._emitMissionHud = function()
                 passenger = m.passenger, destination = m.destination,
                 stars = m.stars, score = m.score,
                 prompt = m.prompt,
+                distance_to_target = m.distance_to_target or 0,
+            })
+        end
+    end)
+end
+
+M._emitMissionOffers = function()
+    local m = M._mission
+    if not m or type(m.offers) ~= "table" or #m.offers == 0 then return end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMissionOffers", {
+                offers = m.offers, format = m.format, tariff = m.tariff,
             })
         end
     end)
@@ -9797,7 +9846,27 @@ function M.onMission(raw)
         p[#p + 1] = token
     end
     local kind = p[1] or ""
-    if kind == "start" then
+    if kind == "offers" then
+        M._resetMission()
+        local m = M._mission
+        m.format = p[2] or ""
+        m.tariff = p[3] or ""
+        local offers = {}
+        for n = 1, 3 do
+            local base = 4 + (n - 1) * 5
+            if p[base] ~= nil and p[base + 4] ~= nil then
+                offers[#offers + 1] = {
+                    passenger = tostring(p[base] or ""),
+                    distance = tonumber(p[base + 1]) or 0,
+                    x = tonumber(p[base + 2]) or 0,
+                    y = tonumber(p[base + 3]) or 0,
+                    z = tonumber(p[base + 4]) or 0,
+                }
+            end
+        end
+        m.offers = offers
+        M._emitMissionOffers()
+    elseif kind == "start" then
         M._resetMission()
         local m = M._mission
         m.active = true
@@ -9810,6 +9879,7 @@ function M.onMission(raw)
         m.target = m.pickup
         m.arriveSent = false
         m.prompt = nil
+        if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
         M._emitMissionHud()
     elseif kind == "loaded" then
         local m = M._mission
@@ -9823,6 +9893,7 @@ function M.onMission(raw)
         m.doorStartedAt = nil
         m.doorOpenSent = false
         m.doorCloseSent = false
+        if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
         M._emitMissionHud()
     elseif kind == "prompt" then
         local m = M._mission
@@ -9856,6 +9927,7 @@ function M.onMission(raw)
             end
         end)
         M._resetMission()
+        if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
     elseif kind == "abandoned" then
         local m = M._mission
         local payload = {
@@ -9869,6 +9941,7 @@ function M.onMission(raw)
             end
         end)
         M._resetMission()
+        if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
     elseif kind == "profile" then
         local prof = {
             total = tonumber(p[2]) or 0,
@@ -9895,6 +9968,12 @@ M._missionTick = function(dt)
     local now = os.clock()
     local pos = veh:getPosition()
     local vel = veh:getVelocity()
+
+    -- 2D distance to the current target for the HUD readout.
+    if pos and m.target then
+        local ddx, ddy = pos.x - m.target.x, pos.y - m.target.y
+        m.distance_to_target = math.sqrt(ddx * ddx + ddy * ddy)
+    end
 
     -- 1. Arrival check every 0.5 s.
     if (m.stage == "to_pickup" or m.stage == "to_dropoff") and m.target and not m.arriveSent
@@ -10003,10 +10082,31 @@ function ke_mission_profile()
 end
 M.ke_mission_profile = ke_mission_profile
 
+function ke_mission_accept(index)
+    if TriggerServerEvent then
+        pcall(TriggerServerEvent, "ke_mission_accept", tostring(index))
+        return true
+    end
+    return false
+end
+M.ke_mission_accept = ke_mission_accept
+
+function ke_mission_cancel()
+    if TriggerServerEvent then
+        TriggerServerEvent("ke_mission_abandon", "")
+        return true
+    end
+    return false
+end
+M.ke_mission_cancel = ke_mission_cancel
+
 function ke_mission_hud_ready()
     -- HUD смонтировался поздно: переотправь состояние
     if M._mission and M._mission.active then
         M._emitMissionHud()
+    end
+    if M._mission and type(M._mission.offers) == "table" and #M._mission.offers > 0 then
+        M._emitMissionOffers()
     end
 end
 M.ke_mission_hud_ready = ke_mission_hud_ready

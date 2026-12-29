@@ -22,11 +22,14 @@ HARNESS = ROOT / 'scripts' / 'tests' / 'lua' / 'mission_server_harness.lua'
 
 REQUIRED_PASSES = (
     'taxi_start_requests_pickup_point',
+    'mission_point_rejects_bad_coords',
+    'taxi_collects_three_points_and_sends_offers',
+    'taxi_accepts_offer_and_starts',
     'taxi_start_sends_mission_event',
     'taxi_start_comfort_tariff_for_150hp',
     'taxi_duplicate_start_rejected',
     'delivery_start_requests_pickup_point',
-    'mission_point_rejects_bad_coords',
+    'delivery_offers_three_points',
     'delivery_start_cargo_tariff',
     'arrive_at_pickup_starts_loading',
     'door_close_requests_dropoff_point',

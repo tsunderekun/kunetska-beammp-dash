@@ -2828,11 +2828,8 @@
   font-size: 0.72rem;
   color: rgba(255, 255, 255, 0.8);
 }
-.km-stage {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: #fff;
-}
+.km-active { display: flex; flex-direction: column; gap: 0.35rem; }
+.km-active-stage { font-size: 0.86rem; font-weight: 800; color: #fff; }
 .km-passenger,
 .km-dest {
   font-size: 0.76rem;
@@ -2852,6 +2849,76 @@
   font-size: 0.88rem;
   font-weight: 700;
   color: #ffd95a;
+}
+.km-stats {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem;
+  padding: 0.5rem 0; border-top: 1px solid rgba(255, 255, 255, 0.1); border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.km-stat { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
+.km-stat-value { font-size: 1.05rem; font-weight: 800; color: #f5c518; }
+.km-stat-label { font-size: 0.72rem; color: rgba(255, 255, 255, 0.55); }
+.km-cancel-btn {
+  width: 100%; padding: 0.45rem 0.8rem; border: 1px solid rgba(255, 82, 82, 0.5); border-radius: 5px;
+  background: rgba(255, 82, 82, 0.12); color: #ff6b6b; font: inherit;
+  font-size: 0.78rem; font-weight: 700; cursor: pointer;
+}
+.km-cancel-btn:hover { background: rgba(255, 82, 82, 0.2); }
+.km-cancel-btn:focus-visible { outline: 2px solid rgba(255, 82, 82, 0.6); }
+/* Mission offer picker: three compact cards inside the Work screen panel. */
+.km-offers {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.km-offers-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fff;
+}
+.km-offers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.km-offer-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.9);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.km-offer-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.km-offer-card:focus-visible {
+  outline: 2px solid #ffa64d;
+  outline-offset: 2px;
+}
+.km-offer-passenger {
+  font-weight: 700;
+}
+.km-offer-distance {
+  color: rgba(255, 255, 255, 0.6);
+}
+.km-offers-decline {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.5);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0.3rem;
+}
+.km-offers-decline:focus-visible {
+  outline: 2px solid #ffa64d;
+  outline-offset: 2px;
 }
 .km-profile {
   width: min(22rem, 88vw);

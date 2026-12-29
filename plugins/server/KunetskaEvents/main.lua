@@ -80,6 +80,7 @@ KE.const.EVENTS_ROTATE_BYTES = 8 * 1024 * 1024
 local moduleFlags = {
     core = true,
     race = true,
+    missions = true,
     time = true,
     powerups = true,
     hud = true,
@@ -12137,6 +12138,46 @@ function KE.mission.pick(list)
     return tostring(list[math.random(1, #list)] or "")
 end
 
+function KE.mission.pickMany(list, count)
+    local pool = {}
+    if type(list) == "table" then
+        for i = 1, #list do pool[i] = list[i] end
+    end
+    local out = {}
+    for i = 1, count do
+        if #pool == 0 then break end
+        local idx = math.random(1, #pool)
+        out[#out + 1] = tostring(pool[idx] or "")
+        table.remove(pool, idx)
+    end
+    return out
+end
+
+function KE.mission.sendOffers(playerID, m)
+    local cargo = m.format == "delivery"
+    local names = KE.mission.pickMany(cargo and KE.const.MISSION_CARGO or KE.const.MISSION_NAMES, 3)
+    local origin = m.origin or { x = 0, y = 0, z = 0 }
+    local offers, encoded = {}, {}
+    for i = 1, 3 do
+        local point = m.pending_points and m.pending_points[i]
+        if point then
+            local distance = KE.mission.distance(origin, point)
+            local name = names[i]
+            if not name or name == "" then
+                name = (cargo and "Cargo " or "Passenger ") .. tostring(i)
+            end
+            offers[i] = { passenger = name, distance = distance, point = point }
+            encoded[#encoded + 1] = string.format("%s|%.0f|%.1f|%.1f|%.1f",
+                name, distance, point.x, point.y, point.z)
+        end
+    end
+    if #offers < 3 then return end
+    m.offers = offers
+    m.stage = "awaiting_offers"
+    KE.mission.send(playerID, "offers|" .. tostring(m.format or "") .. "|" .. tostring(m.tariff or "")
+        .. "|" .. table.concat(encoded, "|"))
+end
+
 function KE.mission.send(pid, payload)
     MP.TriggerClientEvent(pid, "ke_mission", payload)
 end
@@ -12187,6 +12228,7 @@ function KE.mission.finish(pid, reason, zero)
 end
 
 function ke_onMissionStart(playerID, data)
+    if not moduleFlags.missions then return end
     local players = MP.GetPlayers() or {}
     if not players[playerID] then return end
     local parts = KE.mission.split(data)
@@ -12211,32 +12253,32 @@ function ke_onMissionStart(playerID, data)
         tariff = "business"
     end
     local origin = KE.mission.playerPos(playerID)
-    local cargo = format == "delivery"
-    local passenger = cargo and KE.mission.pick(KE.const.MISSION_CARGO)
-        or KE.mission.pick(KE.const.MISSION_NAMES)
     local destination = KE.mission.pick(KE.const.MISSION_DESTINATIONS)
     state.missions[playerID] = {
         format = format,
         tariff = tariff,
-        stage = "awaiting_pickup_point",
+        stage = "awaiting_offers",
         pickup = nil,
         dropoff = nil,
-        passenger = passenger,
+        origin = origin,
+        passenger = nil,
         destination = destination,
+        pending_points = {},
+        offers = nil,
         started_at = os.time(),
         stars = 5,
         damage_pct = 0,
         distance = 0,
         door_open_at = nil,
     }
-    KE.mission.send(playerID, string.format("request_point|pickup|200|800|%.1f|%.1f|%.1f",
+    KE.mission.send(playerID, string.format("request_point|pickup|200|3000|%.1f|%.1f|%.1f",
         origin.x, origin.y, origin.z))
 end
 
 function ke_onMissionPoint(playerID, data)
     local m = state.missions[playerID]
     if not m then return end
-    local waitingPickup = m.stage == "awaiting_pickup_point"
+    local waitingPickup = m.stage == "awaiting_offers"
     local waitingDropoff = m.stage == "awaiting_dropoff_point"
     if not waitingPickup and not waitingDropoff then return end
     local parts = KE.mission.split(data)
@@ -12249,11 +12291,12 @@ function ke_onMissionPoint(playerID, data)
     end
     local point = { x = x, y = y, z = z }
     if waitingPickup then
-        m.pickup = point
-        m.stage = "to_pickup"
-        KE.mission.send(playerID, string.format("start|%s|%s|%s|%.1f|%.1f|%.1f",
-            tostring(m.format or ""), tostring(m.tariff or ""),
-            tostring(m.passenger or ""), point.x, point.y, point.z))
+        m.pending_points = m.pending_points or {}
+        if #m.pending_points >= 3 then return end
+        m.pending_points[#m.pending_points + 1] = point
+        if #m.pending_points == 3 then
+            KE.mission.sendOffers(playerID, m)
+        end
     else
         m.dropoff = point
         m.distance = KE.mission.distance(m.pickup or { x = 0, y = 0, z = 0 }, point)
@@ -12261,6 +12304,25 @@ function ke_onMissionPoint(playerID, data)
         KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s",
             point.x, point.y, point.z, tostring(m.destination or "")))
     end
+end
+
+function ke_onMissionAccept(playerID, data)
+    local m = state.missions[playerID]
+    if not m or m.stage ~= "awaiting_offers" then return end
+    local index = tonumber(data)
+    if not index or index ~= math.floor(index) or index < 1 or index > 3 then return end
+    local offers = m.offers
+    if type(offers) ~= "table" or #offers < index then return end
+    local offer = offers[index]
+    if not offer or not offer.point then return end
+    m.pickup = { x = offer.point.x, y = offer.point.y, z = offer.point.z }
+    m.passenger = tostring(offer.passenger or "")
+    m.stage = "to_pickup"
+    m.pending_points = nil
+    m.offers = nil
+    KE.mission.send(playerID, string.format("start|%s|%s|%s|%.1f|%.1f|%.1f",
+        tostring(m.format or ""), tostring(m.tariff or ""),
+        tostring(m.passenger or ""), m.pickup.x, m.pickup.y, m.pickup.z))
 end
 
 function ke_onMissionArrive(playerID, data)
@@ -12443,6 +12505,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_tick", "ke_onTick")
     MP.RegisterEvent("ke_mission_start", "ke_onMissionStart")
     MP.RegisterEvent("ke_mission_point", "ke_onMissionPoint")
+    MP.RegisterEvent("ke_mission_accept", "ke_onMissionAccept")
     MP.RegisterEvent("ke_mission_arrive", "ke_onMissionArrive")
     MP.RegisterEvent("ke_mission_door", "ke_onMissionDoor")
     MP.RegisterEvent("ke_mission_damage", "ke_onMissionDamage")

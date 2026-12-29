@@ -132,18 +132,51 @@
     <!-- Screen: Work (solo taxi/delivery missions). -->
     <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
       <div class="kl-work-content">
-        <template v-if="missionActive">
-          <div class="km-panel km-panel--inline" role="region" :aria-label="t('Миссия', 'Mission')">
+        <template v-if="offersOpen && offersList.length > 0">
+          <div class="km-panel km-panel--inline" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
+            <div class="km-offers">
+              <div class="km-offers-title">{{ t('Выберите заказ', 'Choose an order') }}</div>
+              <div class="km-offers-list">
+                <button v-for="offer in offersList" :key="offer.index"
+                  type="button" class="km-offer-card"
+                  @click="acceptOffer(offer.index)">
+                  <span class="km-offer-passenger">{{ offer.passenger }}</span>
+                  <span class="km-offer-distance">{{ offer.distance >= 1000 ? (offer.distance / 1000).toFixed(1) + ' км' : offer.distance + ' м' }}</span>
+                </button>
+              </div>
+              <button type="button" class="km-offers-decline" @click="declineOffers()">{{ t('Отказаться', 'Decline') }}</button>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="missionActive">
+          <div v-if="missionActive" class="km-panel km-panel--inline km-active" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" :aria-label="t('Миссия', 'Mission')">
             <header class="km-head">
               <span class="km-dot" :class="`km-dot--${missionFormat}`"></span>
               <span class="km-title">{{ missionFormat === 'taxi' ? t('ТАКСИ', 'TAXI') : t('ДОСТАВКА', 'DELIVERY') }}</span>
               <span class="km-tariff">{{ missionTariffLabel }}</span>
             </header>
-            <div class="km-stage">{{ stageLabel }}</div>
-            <div v-if="missionPassenger" class="km-passenger">{{ missionFormat === 'taxi' ? t('Пассажир: ', 'Passenger: ') : t('Груз: ', 'Cargo: ') }}{{ missionPassenger }}</div>
-            <div v-if="missionDestination && missionStage !== 'to_pickup'" class="km-dest">{{ t('До: ', 'To: ') }}{{ missionDestination }}</div>
+            <div class="km-active-stage">{{ stageLabel }}</div>
+            <div v-if="missionPassenger" class="km-passenger">
+              {{ missionFormat === 'taxi' ? t('Пассажир: ', 'Passenger: ') : t('Груз: ', 'Cargo: ') }}{{ missionPassenger }}
+            </div>
+            <div v-if="missionDestination && missionStage !== 'to_pickup'" class="km-dest">
+              {{ t('До: ', 'To: ') }}{{ missionDestination }}
+            </div>
+            <div class="km-stats">
+              <div class="km-stat">
+                <span class="km-stat-value">{{ distanceLabel }}</span>
+                <span class="km-stat-label">{{ t('до цели', 'to target') }}</span>
+              </div>
+              <div class="km-stat">
+                <span class="km-stat-value">{{ estimatedFare }} ₽</span>
+                <span class="km-stat-label">{{ t('расчёт', 'estimate') }}</span>
+              </div>
+            </div>
             <div class="km-stars">{{ starsDisplay }}</div>
             <div v-if="promptLabel" class="km-prompt" role="status">{{ promptLabel }}</div>
+            <button type="button" class="km-cancel-btn" @click="cancelMission">
+              {{ t('Отменить заказ', 'Cancel order') }}
+            </button>
           </div>
         </template>
         <template v-else>
@@ -1047,10 +1080,11 @@ const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
 
 const { missionActive, missionFormat, missionTariff, missionStage,
   missionPassenger, missionDestination, missionStars, missionScore,
-  missionPrompt, profileOpen, profileData,
+  missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
   missionTariffLabel, stageLabel, starsDisplay, promptLabel,
-  applyMission, applyMissionProfile,
-  startMission, requestProfile, closeProfile } = missions
+  estimatedFare, distanceLabel,
+  applyMission, applyMissionOffers, applyMissionProfile,
+  startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission } = missions
 
 // Auto-switch screens: joining a race flips to the leaderboard, starting a
 // solo mission flips to the work panel, so the relevant content is always
@@ -1061,6 +1095,9 @@ watch(phase, (val, old) => {
   }
 })
 watch(missionActive, (val) => {
+  if (val) setScreen('work')
+})
+watch(offersOpen, (val) => {
   if (val) setScreen('work')
 })
 
@@ -1266,6 +1303,7 @@ onMounted(() => {
   events.on('KunetskaCarPick', applyCarPick)
   events.on('KunetskaCarVote', applyCarVote)
   events.on('KunetskaMission', applyMission)
+  events.on('KunetskaMissionOffers', applyMissionOffers)
   events.on('KunetskaMissionProfile', applyMissionProfile)
   events.on('KunetskaLanguage', applyLanguage)
   events.on('KunetskaModules', applyModules)
@@ -1385,6 +1423,7 @@ onUnmounted(() => {
   events.off('KunetskaCarPick', applyCarPick)
   events.off('KunetskaCarVote', applyCarVote)
   events.off('KunetskaMission', applyMission)
+  events.off('KunetskaMissionOffers', applyMissionOffers)
   events.off('KunetskaMissionProfile', applyMissionProfile)
   events.off('KunetskaLanguage', applyLanguage)
   events.off('KunetskaModules', applyModules)
