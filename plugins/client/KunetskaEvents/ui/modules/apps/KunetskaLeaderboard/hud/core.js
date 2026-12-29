@@ -63,6 +63,7 @@ const serverLang = ref('en')
 // Server module flag (ke_modules hud=0/1). Off hides the leaderboard and every
 // extra panel; ready-check, car pick and car vote stay usable.
 const modulesHud = ref(true)
+const modulesMissions = ref(true)
 const settingsOpen = ref(false)
 // Two-step reset: the first click arms the destructive action, the second one
 // applies it. Closing the popover or cancelling disarms it.
@@ -269,6 +270,9 @@ function applyModuleState(payload) {
   const raw = payload.hud
   if (raw === false || raw === 0 || raw === '0' || raw === 'false') modulesHud.value = false
   else if (raw === true || raw === 1 || raw === '1' || raw === 'true') modulesHud.value = true
+  const rawMissions = payload.missions
+  if (rawMissions === false || rawMissions === 0 || rawMissions === '0' || rawMissions === 'false') modulesMissions.value = false
+  else if (rawMissions === true || rawMissions === 1 || rawMissions === '1' || rawMissions === 'true') modulesMissions.value = true
   if (!modulesHud.value) {
     settingsOpen.value = false
     resetArmed.value = false
@@ -331,7 +335,7 @@ function toNumber(value, fallback = 0) {
   return { HUD_PREFS_KEY, HUD_OPACITY_MIN, HUD_OPACITY_MAX, HUD_OPACITY_DEFAULT,
     HUD_OPACITY_STEPS, HUD_SCALES, ABILITY_POSITIONS, ABILITY_POSITION_DEFAULT, HUD_PREFS_DEFAULTS,
     SCREENS, hudScreen, hudScreenLabel, switchScreen, setScreen, prevScreen, nextScreen,
-    hudPrefs, serverLang, modulesHud, settingsOpen, resetArmed, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
+    hudPrefs, serverLang, modulesHud, modulesMissions, settingsOpen, resetArmed, isCompact, lang, t, clampOpacity, normalizeAbilityPos,
     hudStyleVars, opacityPercent, abilitiesPosClass, applyHudOpacity, loadHudPrefs,
     saveHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
     onOpacityInput, setOpacity, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs,

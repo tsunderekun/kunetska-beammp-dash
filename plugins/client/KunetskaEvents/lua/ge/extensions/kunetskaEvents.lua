@@ -2,6 +2,7 @@
 local M = {}
 M.modulesHud = true
 M.modulesTime = true
+M.modulesMissions = true
 
 -- ================= UI LANGUAGE =================
 -- English is the default. A server `ke_language` ("ru"/"en") changes the
@@ -124,7 +125,10 @@ end
 M._emitModules = function()
     pcall(function()
         if guihooks and guihooks.trigger then
-            guihooks.trigger("KunetskaModules", { hud = M.modulesHud == true })
+            guihooks.trigger("KunetskaModules", {
+                hud = M.modulesHud == true,
+                missions = M.modulesMissions ~= false,
+            })
         end
     end)
 end
@@ -9985,6 +9989,7 @@ M._emitMissionOffers = function()
 end
 
 function M.onMission(raw)
+    if M.modulesMissions == false then return end
     if type(raw) ~= "string" or raw == "" then return end
     local p = {}
     for token in (raw .. "|"):gmatch("([^|]*)|") do
@@ -10119,6 +10124,7 @@ function M.onMission(raw)
     end
 end
 M._missionTick = function(dt)
+    if M.modulesMissions == false then return end
     local m = M._mission
     if not m or not m.active then return end
     local veh = be and be:getPlayerVehicle(0)
@@ -10266,6 +10272,7 @@ end
 
 -- Global HUD bridges for solo missions (stubs in scripts/KunetskaEvents/modScript.lua).
 function ke_mission_start(format)
+    if M.modulesMissions == false then return false end
     local veh = be and be:getPlayerVehicle(0)
     if not veh then return false end
     local hp = nil
@@ -10303,6 +10310,7 @@ end
 M.ke_mission_start = ke_mission_start
 
 function ke_mission_profile()
+    if M.modulesMissions == false then return false end
     pcall(function()
         if TriggerServerEvent then
             TriggerServerEvent("ke_mission_profile_request", "")
@@ -10313,6 +10321,7 @@ end
 M.ke_mission_profile = ke_mission_profile
 
 function ke_mission_accept(index)
+    if M.modulesMissions == false then return false end
     if TriggerServerEvent then
         pcall(TriggerServerEvent, "ke_mission_accept", tostring(index))
         return true
@@ -10322,6 +10331,7 @@ end
 M.ke_mission_accept = ke_mission_accept
 
 function ke_mission_cancel()
+    if M.modulesMissions == false then return false end
     if TriggerServerEvent then
         TriggerServerEvent("ke_mission_abandon", "")
         return true
@@ -13159,6 +13169,12 @@ function M.ke_modules(raw)
             end
         elseif key == "time" then
             M.modulesTime = value ~= "0"
+        elseif key == "missions" then
+            M.modulesMissions = value ~= "0"
+            if not M.modulesMissions then
+                M._resetMission(true)
+                if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+            end
         end
     end
     -- The handshake can change the mode mid-session: update an already mounted

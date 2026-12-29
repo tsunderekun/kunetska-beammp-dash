@@ -939,5 +939,91 @@ report("missions_module_flag_blocks_start",
   #mission_events() == 0,
   "events=" .. #mission_events())
 
+-- With missions=0 every mission handler is inert and tick neither closes an
+-- active mission nor writes completion stats.
+local function upvalue_of(fn, name)
+  if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then return nil end
+  for i = 1, 64 do
+    local key, value = debug.getupvalue(fn, i)
+    if not key then break end
+    if key == name then return value end
+  end
+  return nil
+end
+local missionFlagsRef = upvalue_of(ke_onMissionStart, "moduleFlags")
+local missionStateRef = upvalue_of(ke_onMissionStart, "state")
+local function active_mission(stage, extra)
+  local m = {
+    format = "taxi", tariff = "econom", stage = stage,
+    pickup = { x = 100, y = 200, z = 5 },
+    dropoff = { x = 300, y = 200, z = 5 },
+    started_at = os.time(), stars = 5, damage_pct = 0, distance = 0,
+    pending_points = { { x = 1, y = 1, z = 1 }, { x = 2, y = 2, z = 2 } },
+    offers = { { passenger = "A", point = { x = 100, y = 200, z = 5 } } },
+  }
+  for k, v in pairs(extra or {}) do m[k] = v end
+  missionStateRef.missions[0] = m
+  return m
+end
+local function mission_event_count()
+  local n = 0
+  for _, ev in ipairs(events) do
+    if ev.event == "ke_mission" then n = n + 1 end
+  end
+  return n
+end
+local flagReady = missionFlagsRef ~= nil and missionStateRef ~= nil and missionFlagsRef.missions == false
+local handlerChecks = {
+  { name = "point", run = function() active_mission("awaiting_offers"); ke_onMissionPoint(0, "300.00|200.00|5.00") end },
+  { name = "accept", run = function() active_mission("awaiting_offers"); ke_onMissionAccept(0, "1") end },
+  { name = "arrive", run = function()
+      set_vehicle(0, 100, 200, 5); active_mission("to_pickup"); ke_onMissionArrive(0, "100|200|5")
+    end },
+  { name = "door", run = function()
+      set_vehicle(0, 100, 200, 5); active_mission("loading", { door_open_at = os.time() })
+      advance(2); ke_onMissionDoor(0, "close")
+    end },
+  { name = "damage", run = function() active_mission("to_pickup"); ke_onMissionDamage(0, "60") end },
+  { name = "abandon", run = function() active_mission("to_pickup"); ke_onMissionAbandon(0, "") end },
+  { name = "profile_request", run = function() active_mission("to_pickup"); ke_onMissionProfileRequest(0, "") end },
+}
+local handlersOk, handlersDetail = flagReady, flagReady and "" or "missing moduleFlags/state upvalue"
+for _, check in ipairs(handlerChecks) do
+  events = {}
+  sent = {}
+  check.run()
+  if mission_event_count() ~= 0 or #sent ~= 0 then
+    handlersOk = false
+    handlersDetail = check.name .. " events=" .. mission_event_count() .. " chat=" .. #sent
+    break
+  end
+end
+events = {}
+sent = {}
+ke_onMissionStart(0, "taxi|150")
+if mission_event_count() ~= 0 or #sent ~= 0 then
+  handlersOk = false
+  handlersDetail = "start events=" .. mission_event_count() .. " chat=" .. #sent
+end
+report("missions_module_flag_blocks_all_handlers", handlersOk, handlersDetail)
+
+local statsBeforeTick = read_file(runtime .. "mission_stats.json")
+local tickOk, tickDetail = flagReady, flagReady and "" or "missing moduleFlags/state upvalue"
+if flagReady then
+  events = {}
+  sent = {}
+  active_mission("to_pickup", { started_at = os.time() })
+  advance(1300)
+  ke_onTick()
+  local stillActive = missionStateRef.missions[0] ~= nil
+    and missionStateRef.missions[0].stage == "to_pickup"
+  local statsAfterTick = read_file(runtime .. "mission_stats.json")
+  tickOk = mission_event_count() == 0 and #sent == 0 and stillActive
+    and statsAfterTick == statsBeforeTick
+  tickDetail = "events=" .. mission_event_count() .. " chat=" .. #sent
+    .. " active=" .. tostring(stillActive) .. " stats_same=" .. tostring(statsAfterTick == statsBeforeTick)
+end
+report("missions_module_flag_blocks_tick", tickOk, tickDetail)
+
 results_text = table.concat(lines, "\n")
 results_fail = failures

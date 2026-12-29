@@ -25,6 +25,14 @@ class HudModuleFlagTests(unittest.TestCase):
         start = setup.index('function applyModules(payload)')
         end = setup.index('const toggleGroups', start)
         self.assertIn('clearMissionUi()', setup[start:end])
+        self.assertIn('modulesMissions', setup[start:end])
+
+    def test_missions_flag_hides_work_actions_and_explains(self):
+        template = hud_assets().template
+        self.assertIn("t('Соло-миссии отключены', 'Solo missions are disabled')", template)
+        self.assertIn('<template v-if="modulesMissions && offersOpen && offersList.length > 0">', template)
+        self.assertIn('<template v-else-if="modulesMissions && missionActive">', template)
+        self.assertIn('<div v-if="modulesMissions" class="kl-work-actions">', template)
 
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_disable_keeps_active_prompts_and_drops_stale_overlays(self):
@@ -50,6 +58,26 @@ class HudModuleFlagTests(unittest.TestCase):
             (root / 'run.js').write_text(setup + """
                 import assert from 'node:assert/strict'
                 assert.equal(modulesHud.value, true)
+                assert.equal(modulesMissions.value, true)
+                applyModuleState({ missions: false })
+                assert.equal(modulesMissions.value, false)
+                assert.equal(modulesHud.value, true)
+                applyModuleState({})
+                assert.equal(modulesMissions.value, false)
+                applyModuleState({ missions: '0' })
+                assert.equal(modulesMissions.value, false)
+                applyModuleState({ missions: '1' })
+                assert.equal(modulesMissions.value, true)
+                applyModuleState({ missions: 0 })
+                assert.equal(modulesMissions.value, false)
+                applyModuleState({ missions: true })
+                assert.equal(modulesMissions.value, true)
+                applyModules({ hud: true, missions: false })
+                assert.equal(modulesHud.value, true)
+                assert.equal(modulesMissions.value, false)
+                assert.equal(missionActive.value, false)
+                applyModules({ hud: true, missions: true })
+                assert.equal(modulesMissions.value, true)
                 applyRaceFormat({ format: 'heat_final' })
                 assert.equal(raceFormat.value, 'heatfinal')
                 const prompts = [readyOpen, carPickOpen, carVoteOpen]

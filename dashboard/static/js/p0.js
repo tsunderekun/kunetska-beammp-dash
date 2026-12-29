@@ -56,6 +56,8 @@
     missionsTop: [],
     missionsSummary: null,
     missionsModuleEnabled: true,
+    missionsPendingRestart: false,
+    missionsError: null,
     missionsLoaded: false,
     modulePresets: [],
     racePresets: [],
@@ -979,6 +981,7 @@
       p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
       if (data && data.flags && typeof data.flags.missions === 'boolean') {
         state.missionsModuleEnabled = data.flags.missions;
+        state.missionsPendingRestart = !!(data && data.pending_restart);
         p0RenderMissionsModuleState();
       }
       return data;
@@ -1280,25 +1283,39 @@
 
   function p0MissionFormatLabel(format) {
     var label = ({ taxi: 'Такси', delivery: 'Доставка' })[format];
-    return label ? p0T(label) : (format || '—');
+    return label ? p0T(label) : p0T('Нет данных');
   }
 
   function p0MissionTariffLabel(tariff) {
     var label = ({ econom: 'Эконом', comfort: 'Комфорт', comfortPlus: 'Комфорт+', business: 'Бизнес', cargo: 'Груз' })[tariff];
-    return label ? p0T(label) : (tariff || '—');
+    return label ? p0T(label) : p0T('Нет данных');
   }
 
   function p0MissionReasonLabel(reason) {
     var label = ({ completed: 'Завершена', timeout: 'Таймаут', abandoned: 'Прервана',
       passenger_left: 'Пассажир ушёл', cargo_destroyed: 'Груз уничтожен' })[reason];
-    return label ? p0T(label) : (reason || '—');
+    return label ? p0T(label) : p0T('Нет данных');
   }
 
   function p0MissionDistance(value) {
+    if (value === null || value === undefined || value === '') return '—';
     var n = Number(value);
     if (!isFinite(n) || n < 0) return '—';
     if (n >= 1000) return (n / 1000).toFixed(1) + ' ' + p0T('км');
     return Math.round(n) + ' ' + p0T('м');
+  }
+
+  // Locale-independent travel time: m:ss or h:mm:ss.
+  function p0MissionTime(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    var n = Number(value);
+    if (!isFinite(n) || n < 0) return '—';
+    var total = Math.round(n);
+    var hours = Math.floor(total / 3600);
+    var mins = Math.floor((total % 3600) / 60);
+    var secs = total % 60;
+    if (hours > 0) return hours + ':' + p0Pad2(mins) + ':' + p0Pad2(secs);
+    return mins + ':' + p0Pad2(secs);
   }
 
   function p0NormIncident(raw) {
@@ -1453,6 +1470,8 @@
     'p0-players-body': ['Игрок:', 'Заездов:', 'Побед:', 'Подиумов:', 'Лучшее время:', ''],
     'p0-incidents-body': ['Время:', 'Заезд:', 'Игрок:', 'Тип:', 'Деталь:', 'Другой игрок:'],
     'p0-season-body': ['Место:', 'Игрок:', 'Очки:'],
+    'p0-missions-body': ['Дата:', 'Водитель:', 'Формат:', 'Тариф:', 'Звёзды:', 'Счёт:', 'Дистанция:', 'Время в пути:', 'Итог:'],
+    'p0-missions-top-body': ['Водитель:', 'Миссий:', 'Счёт:', 'Средний рейтинг:'],
     'modsTableBody': ['', '', '', 'Версия:', 'Размер:', 'Изменён:', 'Статус:', ''],
     'serverPluginsTableBody': ['', 'Описание:', 'Размер:', 'Статус:', '']
   };
@@ -1764,6 +1783,24 @@
     }).join('');
   }
 
+  var P0_MODULE_LABELS = {
+    core: 'Ядро',
+    race: 'Заезды',
+    time: 'Время суток',
+    powerups: 'Бонусы и свободная езда',
+    hud: 'HUD и интерфейс клиента',
+    history: 'История и статистика',
+    missions: 'Соло-миссии',
+    admin: 'Управление и доступ'
+  };
+
+  function p0ModuleLabel(module) {
+    var id = module && module.id;
+    var label = P0_MODULE_LABELS[id];
+    if (label) return p0T(label);
+    return (module && (module.name || module.id)) || '';
+  }
+
   function p0ModuleSide(module) {
     var sides = [];
     if (module.server) sides.push(p0T('сервер'));
@@ -1812,8 +1849,8 @@
         actionCell = '<span class="p0-dim">' + p0Esc(p0T('Нет переключателя')) + '</span>';
       }
       return '<tr>' +
-        '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="' + p0Esc(p0T('Выбрать модули')) + ': ' + p0Esc(module.name || module.id) + '">' : '') + '</td>' +
-        '<td><strong>' + p0Esc(({core: p0T('Ядро'), race: p0T('Заезды'), time: p0T('Время суток'), powerups: p0T('Бонусы и свободная езда'), hud: p0T('HUD и интерфейс клиента'), history: p0T('История и статистика'), missions: p0T('Соло-миссии'), admin: p0T('Управление и доступ')})[module.id] || module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
+        '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="' + p0Esc(p0T('Выбрать модули')) + ': ' + p0Esc(p0ModuleLabel(module)) + '">' : '') + '</td>' +
+        '<td><strong>' + p0Esc(p0ModuleLabel(module)) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
         '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
         '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? p0T('в составе') + ' ' + (state.bundleVersion || module.version) : (module.version || '—')) + '</td>' +
         '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + p0Esc(p0T(stateLabel)) + '</span>' + healthExtra + '</td>' +
@@ -2990,6 +3027,7 @@
         p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
         if (data.flags && typeof data.flags.missions === 'boolean') {
           state.missionsModuleEnabled = data.flags.missions;
+          state.missionsPendingRestart = !!(data && data.pending_restart);
           p0RenderMissionsModuleState();
         }
         state.moduleRevision = data.revision || '';
@@ -3044,14 +3082,25 @@
     var serverRestart = selected.some(function (module) {
       return String(module.restart_policy || '') !== 'dashboard_reload';
     });
-    var lines = ['Изменить: ' + selected.map(function (module) { return module.name || module.id; }).join(', ') + '.',
-      'Обязательные зависимости: ' + (prerequisites.length ? prerequisites.join(', ') : 'нет') + '.',
-      'Активные зависимые модули: ' + (affected.length ? affected.join(', ') : 'нет') + '.',
-      serverRestart ? 'Требуется перезапуск сервера; автоматического перезапуска не будет.'
-        : 'Изменение применяется сразу в панели, перезапуск сервера не нужен.',
-      'Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.' + (client ? ' Меняется client capability в manifest.' : '')];
-    return p0Confirm({ title: action === 'enable' ? 'Включить модули?' : 'Выключить модули?',
-      text: lines.join('\n'), okLabel: action === 'enable' ? 'Включить' : 'Выключить' }).then(function (ok) {
+    var reconnect = selected.some(function (module) {
+      return String(module.restart_policy || '') === 'server_restart_and_client_reconnect';
+    });
+    var none = p0T('нет');
+    var restartLine = reconnect
+      ? p0T('Требуется перезапуск сервера и переподключение клиентов; автоматического перезапуска не будет.')
+      : (serverRestart
+        ? p0T('Требуется перезапуск сервера; автоматического перезапуска не будет.')
+        : p0T('Изменение применяется сразу в панели, перезапуск сервера не нужен.'));
+    var lines = [
+      p0PresetT('Изменить: {list}.', { list: selected.map(p0ModuleLabel).join(', ') }),
+      p0PresetT('Обязательные зависимости: {list}.', { list: prerequisites.length ? prerequisites.join(', ') : none }),
+      p0PresetT('Активные зависимые модули: {list}.', { list: affected.length ? affected.join(', ') : none }),
+      restartLine,
+      p0T('Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.') +
+        (client ? ' ' + p0T('Меняется client capability в manifest.') : '')
+    ];
+    return p0Confirm({ title: p0T(action === 'enable' ? 'Включить модули?' : 'Выключить модули?'),
+      text: lines.join('\n'), okLabel: p0T(action === 'enable' ? 'Включить' : 'Выключить') }).then(function (ok) {
       if (!ok) return null;
       var path, payload;
       if (ids.length === 1) {
@@ -3259,92 +3308,133 @@
   }
 
   function p0RenderMissionsModuleState() {
+    var disabled = state.missionsModuleEnabled === false;
     var banner = $('p0-missions-module-off');
-    if (banner) banner.hidden = state.missionsModuleEnabled !== false;
+    if (banner) banner.hidden = !disabled;
+    var text = $('p0-missions-module-off-text');
+    if (text) text.textContent = p0T('Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули», затем перезапустите сервер и переподключите клиентов.');
+    var pending = $('p0-missions-module-off-pending');
+    if (pending) {
+      pending.hidden = !(disabled && state.missionsPendingRestart === true);
+      pending.textContent = p0T('Изменения модуля вступят в силу после перезапуска сервера и переподключения клиентов.');
+    }
+    var saved = $('p0-missions-module-off-saved');
+    var hasData = !!(state.missionsSummary && p0Num(state.missionsSummary.total, 0) > 0);
+    if (saved) {
+      saved.hidden = !(disabled && hasData);
+      saved.textContent = p0T('Показана сохранённая статистика.');
+    }
   }
 
   function p0RenderMissions() {
-    var summary = state.missionsSummary || {};
     var setText = function (id, value) {
       var el = $(id);
       if (el) el.textContent = String(value);
     };
-    setText('p0-missions-total', p0Num(summary.total, 0));
+    var body = $('p0-missions-body');
+    var topBody = $('p0-missions-top-body');
+    var retry = '<button type="button" class="btn btn-sm" data-p0-action="missions-retry">' + p0Esc(p0T('Повторить')) + '</button>';
+    if (state.missionsError) {
+      ['p0-missions-total', 'p0-missions-completed', 'p0-missions-failed', 'p0-missions-earned',
+        'p0-missions-avg-stars', 'p0-missions-drivers', 'p0-missions-avg-distance'].forEach(function (id) {
+        setText(id, '—');
+      });
+      if (body) body.innerHTML = '<tr class="p0-empty"><td colspan="9"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
+      if (topBody) topBody.innerHTML = '<tr class="p0-empty"><td colspan="4"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
+      p0RenderMissionsModuleState();
+      return;
+    }
+    var summary = state.missionsSummary || {};
+    var total = p0Num(summary.total, 0);
+    var empty = total === 0;
+    setText('p0-missions-total', total);
     setText('p0-missions-completed', p0Num(summary.completed, 0));
     setText('p0-missions-failed', p0Num(summary.failed, 0));
     setText('p0-missions-earned', p0Num(summary.earned, 0));
-    setText('p0-missions-avg-stars', p0Num(summary.avg_stars, 0).toFixed(1));
+    setText('p0-missions-avg-stars', empty ? '—' : p0Num(summary.avg_stars, 0).toFixed(1));
     setText('p0-missions-drivers', p0Num(summary.drivers, 0));
-    setText('p0-missions-avg-distance', p0MissionDistance(summary.avg_distance));
+    setText('p0-missions-avg-distance', empty ? '—' : p0MissionDistance(summary.avg_distance));
     p0RenderMissionsModuleState();
 
-    var body = $('p0-missions-body');
     if (body) {
       var rows = Array.isArray(state.missions) ? state.missions : [];
       body.innerHTML = rows.length ? rows.map(function (mission) {
-        var name = mission.name || ('PID ' + p0Pick(mission, ['pid'], '—'));
+        var pid = p0Pick(mission, ['pid'], '');
+        var name = mission.name || ('PID ' + (pid !== '' ? pid : '—'));
+        var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);
         return '<tr>' +
           '<td class="p0-mono p0-nowrap">' + p0Esc(p0Date(mission.ts)) + '</td>' +
-          '<td>' + p0Esc(name) + '</td>' +
+          '<td><span class="p0-truncate" title="' + p0Esc(name) + '">' + nameCell + '</span></td>' +
           '<td>' + p0Esc(p0MissionFormatLabel(mission.format)) + '</td>' +
           '<td>' + p0Esc(p0MissionTariffLabel(mission.tariff)) + '</td>' +
           '<td class="p0-mono">' + p0Esc(p0Num(mission.stars, 0)) + '</td>' +
           '<td class="p0-mono">' + p0Esc(p0Num(mission.score, 0)) + '</td>' +
           '<td class="p0-mono">' + p0Esc(p0MissionDistance(mission.distance)) + '</td>' +
-          '<td class="p0-mono p0-nowrap">' + p0Esc(p0Duration(mission.time)) + '</td>' +
+          '<td class="p0-mono p0-nowrap">' + p0Esc(p0MissionTime(mission.time)) + '</td>' +
           '<td>' + p0Esc(p0MissionReasonLabel(mission.reason)) + '</td>' +
           '</tr>';
       }).join('') : p0EmptyRow(9, p0T('Миссий пока нет'));
     }
 
-    var topBody = $('p0-missions-top-body');
     if (topBody) {
       var top = Array.isArray(state.missionsTop) ? state.missionsTop : [];
       topBody.innerHTML = top.length ? top.map(function (driver) {
-        var name = driver.name || ('PID ' + p0Pick(driver, ['pid'], '—'));
+        var pid = p0Pick(driver, ['pid'], '');
+        var name = driver.name || ('PID ' + (pid !== '' ? pid : '—'));
+        var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);
         return '<tr>' +
-          '<td>' + p0Esc(name) + '</td>' +
+          '<td><span class="p0-truncate" title="' + p0Esc(name) + '">' + nameCell + '</span></td>' +
           '<td class="p0-mono">' + p0Esc(p0Num(driver.missions, 0)) + '</td>' +
           '<td class="p0-mono">' + p0Esc(p0Num(driver.score, 0)) + '</td>' +
           '<td class="p0-mono">' + p0Esc(p0Num(driver.avg_stars, 0).toFixed(1)) + '</td>' +
           '</tr>';
-      }).join('') : p0EmptyRow(4, p0T('Миссий пока нет'));
+      }).join('') : p0EmptyRow(4, p0T('Водителей пока нет'));
     }
   }
 
   function p0LoadMissions() {
     return p0Guard('missions', function () {
-      return p0Api('/api/p0/missions?limit=50').then(function (data) {
+      var pane = $('pane-missions');
+      var refresh = $('p0-missions-refresh');
+      if (pane) pane.setAttribute('aria-busy', 'true');
+      if (refresh) {
+        refresh.setAttribute('aria-busy', 'true');
+        refresh.disabled = true;
+      }
+      var finish = function () {
+        if (pane) pane.removeAttribute('aria-busy');
+        if (refresh) {
+          refresh.removeAttribute('aria-busy');
+          refresh.disabled = false;
+        }
+      };
+      return Promise.resolve().then(function () {
+        return p0Api('/api/p0/missions?limit=50');
+      }).then(function (data) {
         state.missionsSummary = (data && data.summary) || {};
         state.missionsTop = p0Array(data, ['top_drivers']);
         state.missions = p0Array(data, ['missions']);
         state.missionsModuleEnabled = !(data && data.module_enabled === false);
+        state.missionsPendingRestart = !!(data && data.pending_restart);
+        state.missionsError = null;
         state.missionsLoaded = true;
         p0RenderMissions();
         p0SetNote('p0-missions-note', '', '');
       }).catch(function (err) {
-        state.missionsLoaded = true;
-        var body = $('p0-missions-body');
-        if (body) {
-          body.innerHTML = '<tr class="p0-empty"><td colspan="9"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' +
-            '<button type="button" class="btn btn-sm" data-p0-action="missions-retry">' + p0Esc(p0T('Повторить')) + '</button></td></tr>';
-        }
-        var topBody = $('p0-missions-top-body');
-        if (topBody) topBody.innerHTML = p0EmptyRow(4, p0T('Миссий пока нет'));
+        state.missionsSummary = null;
+        state.missionsTop = [];
+        state.missions = [];
+        state.missionsError = err;
+        state.missionsLoaded = false;
+        p0RenderMissions();
         p0Fail('p0-missions-note', err, p0T('Работа'));
-      });
+      }).then(finish, finish);
     });
   }
 
   function p0InitMissionsTab() {
     var pane = $('pane-missions');
-    if (!pane) return;
-    if (typeof MutationObserver !== 'undefined') {
-      new MutationObserver(function () {
-        if (pane.classList.contains('active')) p0LoadMissions();
-      }).observe(pane, { attributes: true, attributeFilter: ['class'] });
-    }
-    if (pane.classList.contains('active')) p0LoadMissions();
+    if (pane && pane.classList.contains('active')) p0LoadMissions();
   }
 
   function p0LoadPlayers() {
@@ -5761,7 +5851,7 @@
     if (state.crashHealth) p0RenderCrashDiagnostics(state.crashHealth, state.crashEvents, state.crashSnapshots);
     if (state.manifest) p0RenderMods(state.manifest);
     if (state.analyticsSummary) p0RenderAnalytics(state.analyticsSummary, state.analyticsPlayers);
-    if (state.missionsLoaded) p0RenderMissions();
+    if (state.missionsLoaded || state.missionsError) p0RenderMissions();
     if (state.integritySummary) p0RenderIntegrity(state.integritySummary);
   });
 

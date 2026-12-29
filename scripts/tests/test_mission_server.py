@@ -77,6 +77,8 @@ REQUIRED_PASSES = (
     'disconnect_clears_active_mission_keeps_stats',
     'missions_enabled_setting_does_not_block_start',
     'missions_module_flag_blocks_start',
+    'missions_module_flag_blocks_all_handlers',
+    'missions_module_flag_blocks_tick',
 )
 
 

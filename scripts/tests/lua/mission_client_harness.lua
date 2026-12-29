@@ -771,6 +771,110 @@ do
 end
 
 -- ===========================================================================
+-- 5b. modules handshake: missions=0 resets and gates the client, 1 restores
+-- ===========================================================================
+do
+  resetState()
+  M.ke_modules("hud=1;time=1;missions=1")
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("loaded|300|400|6|Магазин")
+  local hadDummy = M._mission.passengerDummy ~= nil
+  local gpsCleared = false
+  local realSetPath = core_groundMarkers.setPath
+  core_groundMarkers.setPath = function(path)
+    if path == nil then gpsCleared = true end
+    return realSetPath(path)
+  end
+  guiEvents = {}
+  sent = {}
+  M.ke_modules("hud=1;time=1;missions=0")
+  core_groundMarkers.setPath = realSetPath
+  local modOff = lastGui("KunetskaModules")
+  local clearedHud = lastGui("KunetskaMission")
+  local activeResetOk = M.modulesMissions == false
+    and modOff and modOff.missions == false and modOff.hud == true
+    and hadDummy and M._mission.active == false and M._mission.stage == nil
+    and M._mission.passengerDummy == nil and #seatLogs.clearCalls >= 1
+    and M._markerState.mission == nil and gpsCleared
+    and clearedHud and clearedHud.active == false and #sent == 0
+
+  resetState()
+  M.ke_modules("hud=1;time=1;missions=1")
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  local hadOffers = type(M._mission.offers) == "table" and #M._mission.offers == 3
+  guiEvents = {}
+  M.ke_modules("hud=1;time=1;missions=0")
+  local offersResetOk = hadOffers and M._mission.offers == nil and M._mission.active == false
+    and #seatLogs.clearCalls == 0 and countGui("KunetskaMission") >= 1
+  report("modules_missions_off_resets_mission_and_offers",
+    activeResetOk and offersResetOk,
+    "active=" .. tostring(activeResetOk) .. " offers=" .. tostring(offersResetOk))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-hp", model = "covet", x = 100, y = 200, z = 5 })
+  M.ke_modules("hud=1;time=1;missions=1")
+  M.ke_modules("hud=1;time=1;missions=0")
+  sent = {}
+  local startOk = M.ke_mission_start("taxi")
+  local profileOk = M.ke_mission_profile()
+  local acceptOk = M.ke_mission_accept(1)
+  local cancelOk = M.ke_mission_cancel()
+  report("modules_missions_off_blocks_bridges",
+    startOk == false and profileOk == false and acceptOk == false and cancelOk == false
+      and #sent == 0,
+    "start=" .. tostring(startOk) .. " profile=" .. tostring(profileOk)
+      .. " accept=" .. tostring(acceptOk) .. " cancel=" .. tostring(cancelOk)
+      .. " sent=" .. #sent)
+
+  guiEvents = {}
+  sent = {}
+  setPaths = {}
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  M.onMission("loaded|300|400|6|Магазин")
+  M.onMission("prompt|wait_loading")
+  M.onMission("end|150|5|1200|60|completed")
+  M.onMission("abandoned|passenger_left")
+  M.onMission("profile|10|250|4.5|3|1|econom")
+  M.onMission("request_point|pickup|200|3000|10|20|5")
+  report("modules_missions_off_ignores_server_events",
+    M._mission.active == false and M._mission.offers == nil and #sent == 0
+      and countGui("KunetskaMission") == 0 and countGui("KunetskaMissionOffers") == 0
+      and countGui("KunetskaMissionProfile") == 0 and #setPaths == 0,
+    "sent=" .. #sent .. " missionGui=" .. countGui("KunetskaMission")
+      .. " paths=" .. #setPaths)
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  M.ke_modules("hud=1;time=1;missions=0")
+  guiEvents = {}
+  sent = {}
+  M._mission.active = true
+  M._mission.stage = "to_pickup"
+  M._mission.target = { x = 100, y = 200, z = 5 }
+  M._mission.lastCheckAt = 0
+  fakeClock = 500
+  M._missionTick(0.1)
+  report("modules_missions_off_stops_tick",
+    #sent == 0 and countGui("KunetskaMission") == 0,
+    "sent=" .. #sent .. " gui=" .. countGui("KunetskaMission"))
+
+  resetState()
+  guiEvents = {}
+  M.ke_modules("hud=1;time=1;missions=1")
+  local modOn = lastGui("KunetskaModules")
+  vehicle = makeVehicle({ id = "veh-hp", model = "covet", x = 100, y = 200, z = 5 })
+  sent = {}
+  local startBack = M.ke_mission_start("taxi")
+  report("modules_missions_on_restores_flag_and_bridge",
+    M.modulesMissions == true and modOn and modOn.missions == true
+      and startBack == true and #sent == 1 and sent[1].name == "ke_mission_start",
+    "flag=" .. tostring(M.modulesMissions) .. " payload=" .. tostring(modOn and modOn.missions)
+      .. " start=" .. tostring(startBack) .. " sent=" .. #sent)
+end
+
+-- ===========================================================================
 -- 6. ke_stop / onClientEndMission must not lose a solo mission by accident
 -- ===========================================================================
 do

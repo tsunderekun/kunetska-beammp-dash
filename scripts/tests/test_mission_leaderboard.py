@@ -167,12 +167,36 @@ class MissionLeaderboardTests(unittest.TestCase):
             _mission(1, 'not-a-number'),
             {'ts': 1000, 'type': 'mission_complete', 'data': {
                 'pid': 'bad', 'score': 50}},
+            _mission(1, -1),
+            _mission(1, 5001),
+            _mission(1, 100, stars=6),
+            _mission(1, 100, stars=-1),
+            _mission(1, 100, distance=-1),
+            _mission(1, 100, distance=50001),
+            _mission(1, 100, time=-1),
+            _mission(1, 100, stars='bad'),
+            _mission(1, 100, distance='bad'),
+            _mission(1, 100, time='bad'),
         ])
         p0_history._ingest(self.db, self.events)
         with p0_core._connect(self.db) as conn:
             count = conn.execute('SELECT COUNT(*) FROM mission_results').fetchone()[0]
             self.assertEqual(0, count)
         self.assertEqual([], self._leaderboard()['leaderboard'])
+
+    def test_mission_bounds_accept_boundary_values(self):
+        _append_events(self.events, [
+            _mission(1, 0, stars=0, distance=0, time=0, reason='timeout'),
+            _mission(2, 5000, stars=5, distance=50000, time=3600),
+        ])
+        result = p0_history._ingest(self.db, self.events)
+        self.assertEqual(2, result['read'])
+        with p0_core._connect(self.db) as conn:
+            rows = conn.execute(
+                'SELECT pid,score,stars,distance,time FROM mission_results ORDER BY pid').fetchall()
+            self.assertEqual(
+                [(1, 0, 0, 0, 0), (2, 5000, 5, 50000, 3600)],
+                [(r['pid'], r['score'], r['stars'], r['distance'], r['time']) for r in rows])
 
     def test_empty_data_keeps_leaderboard_empty(self):
         with open(self.events, 'w', encoding='utf-8'):

@@ -12396,6 +12396,7 @@ function KE.mission.finish(pid, reason, zero)
 end
 
 function KE.mission.tick()
+    if not moduleFlags.missions then return end
     local now = os.time()
     local offerTimeouts, activeTimeouts = {}, {}
     for pid, m in pairs(state.missions or {}) do
@@ -12481,6 +12482,7 @@ function ke_onMissionStart(playerID, data)
 end
 
 function ke_onMissionPoint(playerID, data)
+    if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
     local waitingPickup = m.stage == "awaiting_offers"
@@ -12520,6 +12522,7 @@ function ke_onMissionPoint(playerID, data)
 end
 
 function ke_onMissionAccept(playerID, data)
+    if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m or m.stage ~= "awaiting_offers" then return end
     local index = tonumber(data)
@@ -12540,6 +12543,7 @@ function ke_onMissionAccept(playerID, data)
 end
 
 function ke_onMissionArrive(playerID, data)
+    if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
     if m.stage ~= "to_pickup" and m.stage ~= "to_dropoff" then return end
@@ -12561,6 +12565,7 @@ function ke_onMissionArrive(playerID, data)
 end
 
 function ke_onMissionDoor(playerID, data)
+    if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
     local action = tostring(data or ""):lower()
@@ -12597,6 +12602,7 @@ function ke_onMissionDoor(playerID, data)
 end
 
 function ke_onMissionDamage(playerID, data)
+    if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
     local stage = m.stage
@@ -12634,6 +12640,7 @@ function ke_onMissionDamage(playerID, data)
 end
 
 function ke_onMissionAbandon(playerID, data)
+    if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
     if m.stage == "awaiting_offers" then
@@ -12646,6 +12653,7 @@ function ke_onMissionAbandon(playerID, data)
 end
 
 function ke_onMissionProfileRequest(playerID, data)
+    if not moduleFlags.missions then return end
     local st = state.mission_stats[KE.mission.playerKey(playerID)]
     local total = st and tonumber(st.total) or 0
     local score = st and tonumber(st.score) or 0

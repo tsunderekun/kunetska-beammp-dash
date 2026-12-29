@@ -362,6 +362,8 @@
 
     // Navigation Switcher
     function switchNavTab(tabId) {
+      const activeEl = document.activeElement;
+      const focusWasInPane = !!(activeEl && activeEl.closest && activeEl.closest('.tab-pane'));
       if (tabId === 'server-mods') tabId = 'modules';
       if (tabId === 'chat') {
         tabId = 'status';
@@ -397,6 +399,7 @@
         if (tabId === 'events' && window.P0) { window.P0.onShowEvents(); }
         if (tabId === 'calendar' && window.P0) { window.P0.onShowCalendar(); }
         if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
+        if (tabId === 'missions' && window.P0) { window.P0.onShowMissions(); }
        if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
        if (tabId === 'modules') {
          if (window.P0) { window.P0.onShowModules(); }
@@ -408,6 +411,18 @@
 
       // On a phone the drawer should get out of the way after choosing a tab.
       closeMobileSidebar();
+
+      if (focusWasInPane) {
+        const navTab = document.getElementById('nav-tab-' + tabId);
+        const heading = document.querySelector(`#pane-${tabId} .page-title`);
+        const target = (navTab && isVisibleNavTab(navTab)) ? navTab : heading;
+        if (target && typeof target.focus === 'function') {
+          if (!/^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(target.tagName || '') && !target.hasAttribute('tabindex')) {
+            target.setAttribute('tabindex', '-1');
+          }
+          target.focus({ preventScroll: true });
+        }
+      }
     }
 
     // The phone top bar shows the current section; the server name lives in

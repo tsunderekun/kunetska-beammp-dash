@@ -1547,10 +1547,10 @@ main#main-content:focus { outline: none; }
 .p0-empty-banner[hidden], #pane-system .table-container[hidden] { display: none; }
 .p0-system-roles .table-container { max-width: 620px; }
 @media (max-width: 900px) {
-  #pane-system .table-container table, #pane-modules .table-container table, #pane-history .table-container table { min-width: 0; }
-  #pane-system .table-container, #pane-modules .table-container, #pane-history .table-container { overflow-x: visible; }
-  #pane-system table, #pane-modules table, #pane-history table { display: block; width: 100%; }
-  #pane-system thead, #pane-modules thead, #pane-history thead {
+  #pane-system .table-container table, #pane-modules .table-container table, #pane-history .table-container table, #pane-missions .table-container table { min-width: 0; }
+  #pane-system .table-container, #pane-modules .table-container, #pane-history .table-container, #pane-missions .table-container { overflow-x: visible; }
+  #pane-system table, #pane-modules table, #pane-history table, #pane-missions table { display: block; width: 100%; }
+  #pane-system thead, #pane-modules thead, #pane-history thead, #pane-missions thead {
     position: absolute;
     display: block;
     width: 1px;
@@ -1563,10 +1563,10 @@ main#main-content:focus { outline: none; }
     white-space: nowrap;
     border: 0;
   }
-  #pane-system tbody, #pane-system tr, #pane-system td, #pane-modules tbody, #pane-modules tr, #pane-modules td, #pane-history tbody, #pane-history tr, #pane-history td { display: block; min-width: 0; }
-  #pane-system tr, #pane-modules tr, #pane-history tr { border-bottom: 1px solid var(--rc-border-subtle); padding: 8px 0; }
-  #pane-system td, #pane-modules td, #pane-history td { text-align: left; padding: 4px 8px; overflow-wrap: anywhere; white-space: normal; }
-  #pane-system .p0-actions, #pane-modules .p0-actions, #pane-history .p0-actions {
+  #pane-system tbody, #pane-system tr, #pane-system td, #pane-modules tbody, #pane-modules tr, #pane-modules td, #pane-history tbody, #pane-history tr, #pane-history td, #pane-missions tbody, #pane-missions tr, #pane-missions td { display: block; min-width: 0; }
+  #pane-system tr, #pane-modules tr, #pane-history tr, #pane-missions tr { border-bottom: 1px solid var(--rc-border-subtle); padding: 8px 0; }
+  #pane-system td, #pane-modules td, #pane-history td, #pane-missions td { text-align: left; padding: 4px 8px; overflow-wrap: anywhere; white-space: normal; }
+  #pane-system .p0-actions, #pane-modules .p0-actions, #pane-history .p0-actions, #pane-missions .p0-actions {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-start;
@@ -1576,11 +1576,11 @@ main#main-content:focus { outline: none; }
     text-align: left;
     white-space: normal;
   }
-  #pane-system .p0-actions .btn, #pane-modules .p0-actions .btn, #pane-history .p0-actions .btn { margin: 0; }
-  #pane-system .p0-truncate, #pane-modules .p0-truncate, #pane-history .p0-truncate { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  #pane-system .p0-total { white-space: normal; overflow-wrap: anywhere; }
-  #pane-system .card-title, #pane-modules .card-title, #pane-history .card-title { min-width: 0; flex-wrap: wrap; }
-  #pane-system .p0-toolbar, #pane-system .p0-toolbar > * { min-width: 0; max-width: 100%; }
+  #pane-system .p0-actions .btn, #pane-modules .p0-actions .btn, #pane-history .p0-actions .btn, #pane-missions .p0-actions .btn { margin: 0; }
+  #pane-system .p0-truncate, #pane-modules .p0-truncate, #pane-history .p0-truncate, #pane-missions .p0-truncate { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  #pane-system .p0-total, #pane-missions .p0-total { white-space: normal; overflow-wrap: anywhere; }
+  #pane-system .card-title, #pane-modules .card-title, #pane-history .card-title, #pane-missions .card-title { min-width: 0; flex-wrap: wrap; }
+  #pane-system .p0-toolbar, #pane-system .p0-toolbar > *, #pane-missions .p0-toolbar, #pane-missions .p0-toolbar > * { min-width: 0; max-width: 100%; }
 }
 
 /* Solo missions (Work tab) ------------------------------------------------- */
@@ -1603,7 +1603,8 @@ main#main-content:focus { outline: none; }
 @media (max-width: 900px) {
   #pane-system tbody[data-p0-mobile] > tr > td::before,
   #pane-modules tbody[data-p0-mobile] > tr > td::before,
-  #pane-history tbody[data-p0-mobile] > tr > td::before {
+  #pane-history tbody[data-p0-mobile] > tr > td::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td::before {
     margin-right: 6px;
     color: var(--rc-text-muted);
     font-family: var(--rc-font-mono);
@@ -1612,31 +1613,44 @@ main#main-content:focus { outline: none; }
   }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(1)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(1)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(1)::before { content: var(--p0-l1, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(1)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(1)::before { content: var(--p0-l1, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(2)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(2)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(2)::before { content: var(--p0-l2, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(2)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(2)::before { content: var(--p0-l2, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(3)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(3)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(3)::before { content: var(--p0-l3, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(3)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(3)::before { content: var(--p0-l3, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(4)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(4)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(4)::before { content: var(--p0-l4, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(4)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(4)::before { content: var(--p0-l4, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(5)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(5)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(5)::before { content: var(--p0-l5, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(5)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(5)::before { content: var(--p0-l5, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(6)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(6)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(6)::before { content: var(--p0-l6, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(6)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(6)::before { content: var(--p0-l6, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(7)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(7)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(7)::before { content: var(--p0-l7, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(7)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(7)::before { content: var(--p0-l7, ''); }
   #pane-system tbody[data-p0-mobile] > tr > td:nth-child(8)::before,
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(8)::before,
-  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(8)::before { content: var(--p0-l8, ''); }
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(8)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(8)::before { content: var(--p0-l8, ''); }
+  #pane-system tbody[data-p0-mobile] > tr > td:nth-child(9)::before,
+  #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(9)::before,
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(9)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(9)::before { content: var(--p0-l9, ''); }
   #pane-system tbody[data-p0-mobile] > tr.p0-empty > td::before,
   #pane-modules tbody[data-p0-mobile] > tr.p0-empty > td::before,
-  #pane-history tbody[data-p0-mobile] > tr.p0-empty > td::before { content: none; }
+  #pane-history tbody[data-p0-mobile] > tr.p0-empty > td::before,
+  #pane-missions tbody[data-p0-mobile] > tr.p0-empty > td::before { content: none; }
 }
 
 /* Mods and server plugins become cards on narrow screens. */

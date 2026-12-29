@@ -83,7 +83,7 @@ Limitations: one client checks the overlay, one vote, early finish and the winne
 
 ## Solo missions
 
-There is no separate automated script for missions; run this scenario manually on a disposable test server. Enable the `missions` module in the Modules & plugins tab (`modules.runtime missions=1`), restart the server and reconnect the client.
+There is no separate automated script for missions; run this scenario manually on a disposable test server. First check the disabled module: with `modules.runtime missions=0` (or the `missions` module off in the Modules & plugins tab), after a server restart and client reconnect the Work screen shows "Solo missions are disabled", the Taxi and Delivery buttons do not start missions and send no `ke_mission_*`, and the server ignores mission events. Then enable the `missions` module (`modules.runtime missions=1`), restart the server and reconnect the client — missions work again.
 
 1. On the Work screen start Taxi in a passenger car and Delivery in a pickup/van: three offers arrive with different names, and the active card shows distance, fare, stars and Cancel order. Check cancelling before acceptance: `abandoned` with no `mission_results` row and no failure in the profile.
 2. Accept an offer, drive to the pickup point and stop within 10 m. The doors/trunk open automatically for about 1.8 s; in taxi a dummy passenger appears (BeamNG 0.40+), with a no-animation/no-dummy fallback when the API is unavailable. Check the GPS route and ring marker (debug beam fallback).

@@ -42,7 +42,7 @@ ke_mission_abandon        (без payload; до принятия — отмен�
 ke_mission_profile_request  (без payload)
 ```
 
-`<hp>` в `ke_mission_start` — мощность в PS (диапазон 20..2000). `<label>` в `ke_mission_point` — название ближайшей точки интереса карты (POI, до 150 м от точки) или пусто. Сервер очищает label (не более 60 символов, без `|` и переводов строк) и при пустом значении подставляет локализованное «Точка на карте» / «Map point» в `destination` команды `loaded`.
+`<hp>` в `ke_mission_start` — мощность в PS (диапазон 20..2000). `<label>` в `ke_mission_point` — название ближайшей точки интереса карты (POI, до 150 м от точки) или пусто. Сервер очищает label (не более 60 байт UTF-8, без `|` и переводов строк; обрезка по байтам UTF-8 безопасна и не разрывает символ) и при пустом значении подставляет локализованное «Точка на карте» / «Map point» в `destination` команды `loaded`.
 
 ## Тарифы
 
@@ -90,11 +90,11 @@ ke_mission_profile_request  (без payload)
 
 Записи `mission_complete` попадают в таблицу `mission_results` (`pid`, `name`, `format`, `tariff`, `score`, `stars`, `distance`, `time`, `reason`, `ts`, `season_id`) и складываются в общий лидерборд и очки активного сезона (`season_points`).
 
-Статистика водителя `mission_stats` хранится по имени игрока в `runtime/mission_stats.json` и переживает рестарт. Профиль отдаёт `total`, `score`, `avg_stars`, `best_streak`, `failures`, `tariff`; тариф активной миссии приоритетнее сохранённого.
+Статистика водителя `mission_stats` хранится по имени игрока в `runtime/mission_stats.json` и переживает рестарт. Это серверная статистика только для HUD-профиля водителя: профиль отдаёт `total`, `score`, `avg_stars`, `best_streak`, `failures`, `tariff`; тариф активной миссии приоритетнее сохранённого. Вкладка панели «Работа» читает не этот файл, а таблицу `mission_results` из SQLite через `GET /api/p0/missions` (см. [p0.md](p0.md)): сводку, последние миссии и топ водителей.
 
 ## Флаги
 
-Миссии включаются и отключаются только модулем `missions` во вкладке «Модули и плагины» (`modules.json` и `modules.runtime`, строка `missions=1/0`). При `missions=0` сервер не принимает `ke_mission_start` и события активных миссий, не выдаёт офферы и не пишет `mission_complete`, а клиент получает `missions=0` в `ke_modules`. Настройка `missions_enabled` в `settings.txt` не используется. Флаг применяется после рестарта BeamMP и переподключения клиента.
+Миссии включаются и отключаются только модулем `missions` во вкладке «Модули и плагины» (`modules.json` и `modules.runtime`, строка `missions=1/0`). При `missions=0` сервер игнорирует все обработчики миссий (`ke_mission_start`, `ke_mission_point`, `ke_mission_accept`, `ke_mission_arrive`, `ke_mission_door`, `ke_mission_damage`, `ke_mission_abandon`, `ke_mission_profile_request`) и не тикает активные миссии, не выдаёт офферы и не пишет `mission_complete`. Клиент получает `missions=0` в `ke_modules`, скрывает/блокирует экран «Работа» в HUD (показывает сообщение «Соло-миссии отключены» / «Solo missions are disabled» и не отправляет `ke_mission_*`). Настройка `missions_enabled` в `settings.txt` не используется. Флаг применяется после рестарта BeamMP и переподключения клиента.
 
 ## Очистка
 

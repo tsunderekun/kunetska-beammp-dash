@@ -225,19 +225,37 @@ def _process_event(conn, event):
         pid = core._pid(data.get('pid'))
         if pid is None:
             return
-        score = core._number(data.get('score'), None, True)
-        if score is None:
+        raw_score = data.get('score')
+        if isinstance(raw_score, float) and not raw_score.is_integer():
             return
+        score = core._number(raw_score, None, True)
+        if score is None or score < 0 or score > 5000:
+            return
+        stars = 0
+        if 'stars' in data:
+            raw_stars = data.get('stars')
+            if isinstance(raw_stars, float) and not raw_stars.is_integer():
+                return
+            stars = core._number(raw_stars, None, True)
+            if stars is None or stars < 0 or stars > 5:
+                return
+        distance = 0
+        if 'distance' in data:
+            distance = core._number(data.get('distance'), None)
+            if distance is None or distance < 0 or distance > 50000:
+                return
+        duration = 0
+        if 'time' in data:
+            duration = core._number(data.get('time'), None)
+            if duration is None or duration < 0:
+                return
         active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
         season_id = active['id'] if active else None
         conn.execute('''INSERT INTO mission_results(pid,name,format,tariff,score,stars,
                 distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
             (pid, core._name(data.get('name'), str(pid)),
              core._name(data.get('format')), core._name(data.get('tariff')),
-             score,
-             core._number(data.get('stars'), 0, True) or 0,
-             core._number(data.get('distance'), 0) or 0,
-             core._number(data.get('time'), 0) or 0,
+             score, stars, distance, duration,
              core._name(data.get('reason')), ts, season_id))
         _touch_player(conn, pid, data.get('name'), ts)
         if season_id is not None:
@@ -257,6 +275,17 @@ def _missions_module_enabled(runtime):
     except ImportError:
         import p0_modules
     return p0_modules._module_flag_enabled(manifest_path, 'missions')
+
+
+def _missions_pending_restart(db_path):
+    try:
+        from . import p0_modules
+    except ImportError:
+        import p0_modules
+    try:
+        return bool(p0_modules._module_pending(db_path))
+    except Exception:
+        return False
 
 
 def _ingest(db_path, events_path):
@@ -297,7 +326,16 @@ def register_history_routes(app, runtime):
     @runtime.p0_endpoint()
     def p0_missions():
         limit = core._int_arg('limit', 50, 1, 200)
-        season_id = request.args.get('season_id', type=int)
+        raw_season = request.args.get('season_id')
+        if raw_season is None:
+            season_id = None
+        else:
+            try:
+                season_id = int(raw_season)
+            except (TypeError, ValueError, OverflowError):
+                return core._response_error('season_id must be a positive integer', 400)
+            if season_id < 1:
+                return core._response_error('season_id must be a positive integer', 400)
         summary = {'total': 0, 'completed': 0, 'failed': 0,
                    'earned': 0, 'avg_stars': 0, 'avg_distance': 0, 'drivers': 0}
         top_drivers = []
@@ -316,6 +354,8 @@ def register_history_routes(app, runtime):
                     "SUM(CASE WHEN reason='completed' AND score>0 THEN 1 ELSE 0 END) AS completed, "
                     "SUM(CASE WHEN reason='completed' AND score>0 THEN 0 ELSE 1 END) AS failed, "
                     "COALESCE(SUM(score), 0) AS earned, "
+                    # Average across all recorded missions (including failed),
+                    # matching the driver profile in /api/p0/leaderboard.
                     "COALESCE(AVG(stars), 0) AS avg_stars, "
                     "COALESCE(AVG(distance), 0) AS avg_distance, "
                     "COUNT(DISTINCT pid) AS drivers "
@@ -352,6 +392,7 @@ def register_history_routes(app, runtime):
                         params + [limit])]
         return jsonify({'success': True,
                         'module_enabled': _missions_module_enabled(runtime),
+                        'pending_restart': _missions_pending_restart(db_path),
                         'summary': summary, 'top_drivers': top_drivers,
                         'missions': missions, 'season_id': season_id})
 

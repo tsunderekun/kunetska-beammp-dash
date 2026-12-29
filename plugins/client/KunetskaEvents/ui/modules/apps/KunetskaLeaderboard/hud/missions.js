@@ -1,7 +1,8 @@
 import { computed, ref } from 'vue'
 
 export function createMissions(core) {
-  const { engineLua, toNumber, t } = core
+  const { engineLua, toNumber, t, modulesMissions } = core
+  const moduleDisabled = () => modulesMissions && modulesMissions.value === false
 
   const missionActive = ref(false)
   const missionFormat = ref('')
@@ -170,6 +171,7 @@ export function createMissions(core) {
   }
 
   function applyMissionOffers(payload) {
+    if (moduleDisabled()) return
     if (!payload || !Array.isArray(payload.offers)) return
     missionFormat.value = String(payload.format || missionFormat.value)
     missionTariff.value = String(payload.tariff || missionTariff.value)
@@ -185,19 +187,21 @@ export function createMissions(core) {
   }
 
   function acceptOffer(index) {
-    if (acceptBusy.value) return
+    if (moduleDisabled() || acceptBusy.value) return
     armBusy('accept')
     offersOpen.value = false
     engineLua(`ke_mission_accept('${index}')`)
   }
 
   function declineOffers() {
+    if (moduleDisabled()) return
     offersOpen.value = false
     offersList.value = []
     cancelMission()
   }
 
   function applyMissionProfile(payload) {
+    if (moduleDisabled()) return
     if (!payload || typeof payload !== 'object') return
     profileData.value = {
       total: Math.max(0, Math.round(toNumber(payload.total, 0))),
@@ -212,19 +216,19 @@ export function createMissions(core) {
   }
 
   function startMission(format) {
-    if (missionBusy.value) return
+    if (moduleDisabled() || missionBusy.value) return
     armBusy('start')
     engineLua(`ke_mission_start('${format}')`)
   }
 
   function requestProfile() {
-    if (profileBusy.value) return
+    if (moduleDisabled() || profileBusy.value) return
     armBusy('profile')
     engineLua('ke_mission_profile()')
   }
 
   function cancelMission() {
-    if (cancelBusy.value) return
+    if (moduleDisabled() || cancelBusy.value) return
     armBusy('cancel')
     engineLua('ke_mission_cancel()')
   }

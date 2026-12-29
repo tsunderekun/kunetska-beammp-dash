@@ -132,7 +132,7 @@
     <!-- Screen: Work (solo taxi/delivery missions). -->
     <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
       <div class="kl-work-content">
-        <template v-if="offersOpen && offersList.length > 0">
+        <template v-if="modulesMissions && offersOpen && offersList.length > 0">
           <div class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
             <header class="km-head">
               <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
@@ -149,7 +149,7 @@
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
           </div>
         </template>
-        <template v-else-if="missionActive">
+        <template v-else-if="modulesMissions && missionActive">
           <section class="km-active" role="region" aria-labelledby="km-mission-title">
             <header class="km-head">
               <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
@@ -171,8 +171,8 @@
         </template>
         <template v-else>
           <div class="kl-work-idle">
-            <p class="kl-work-hint">{{ t('Нет активной миссии', 'No active mission') }}</p>
-            <div class="kl-work-actions">
+            <p class="kl-work-hint">{{ modulesMissions ? t('Нет активной миссии', 'No active mission') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
+            <div v-if="modulesMissions" class="kl-work-actions">
               <button type="button" class="kl-action-btn" :disabled="missionBusy" :aria-busy="missionBusy" @click="startMission('taxi')">{{ t('Такси', 'Taxi') }}</button>
               <button type="button" class="kl-action-btn" :disabled="missionBusy" :aria-busy="missionBusy" @click="startMission('delivery')">{{ t('Доставка', 'Delivery') }}</button>
               <button type="button" class="kl-action-btn" :disabled="profileBusy" :aria-busy="profileBusy" @click="requestProfile()">{{ t('Профиль', 'Profile') }}</button>
@@ -989,7 +989,7 @@ const race = createRace(core, state, { effects, result, boost, abilities, ring, 
 const missions = createMissions(core)
 
 const { hudScreen, hudScreenLabel, prevScreen, nextScreen, setScreen,
-  hudPrefs, modulesHud, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
+  hudPrefs, modulesHud, modulesMissions, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
   applyHudOpacity, loadHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
   onOpacityInput, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs, resetHudPrefs,
   toggleSettings, closeSettings, applyLanguage, applyModuleState,
@@ -1097,6 +1097,7 @@ watch(offersOpen, (val) => {
 // later hud=1 starts clean instead of reviving stale overlays.
 function applyModules(payload) {
   const next = applyModuleState(payload)
+  if (!modulesMissions.value) clearMissionUi()
   if (next) return
   applyIntro({ show: false })
   applyCountdown({ show: false })

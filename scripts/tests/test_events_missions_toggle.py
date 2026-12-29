@@ -22,8 +22,11 @@ class _Runtime:
         self.db_path = db_path
         self.module_manifest_path = manifest_path
         self.audits = []
+        self.admin = True
 
     def guard(self, admin=False, mutate=False):
+        if admin and not self.admin:
+            return {}, 403
         return None
 
     def audited(self, action, detail):
@@ -43,7 +46,8 @@ class EventsMissionsToggleTests(unittest.TestCase):
         p0_core._init_db(self.db)
         self.app = Flask(__name__)
         self.app.secret_key = 'test-secret'
-        p0_modules.register_module_routes(self.app, _Runtime(self.app, self.db, self.manifest))
+        self.runtime_state = _Runtime(self.app, self.db, self.manifest)
+        p0_modules.register_module_routes(self.app, self.runtime_state)
         self.client = self.app.test_client()
 
     def _manifest(self):
@@ -64,21 +68,38 @@ class EventsMissionsToggleTests(unittest.TestCase):
         module = next(item for item in payload['modules'] if item['id'] == 'missions')
         self.assertIs(True, module['optional'])
         self.assertIs(True, payload['flags']['missions'])
+        self.assertIs(False, payload['pending_restart'])
+        self.assertEqual('ok', payload['health'])
 
     def test_disable_and_enable_write_manifest_and_runtime(self):
         response = self.client.post('/api/p0/modules/missions/disable', json={})
         self.assertEqual(200, response.status_code, response.get_json())
         self.assertIn('missions', response.get_json()['changed'])
+        self.assertIs(True, response.get_json()['pending_restart'])
         self.assertIs(False, self._manifest_module('missions')['enabled'])
         self.assertIn('missions=0', self._runtime_lines())
         payload = self.client.get('/api/p0/modules').get_json()
         self.assertIs(False, payload['flags']['missions'])
+        self.assertIs(True, payload['pending_restart'])
+        self.assertEqual('pending_restart', payload['health'])
+        self.assertEqual('pending_restart',
+                         next(item for item in payload['modules']
+                              if item['id'] == 'missions')['health'])
 
         response = self.client.post('/api/p0/modules/missions/enable', json={})
         self.assertEqual(200, response.status_code, response.get_json())
         self.assertIs(True, self._manifest_module('missions')['enabled'])
         self.assertIn('missions=1', self._runtime_lines())
+        self.assertIs(True, response.get_json()['pending_restart'])
         self.assertIs(True, self.client.get('/api/p0/modules').get_json()['flags']['missions'])
+
+    def test_non_admin_cannot_toggle_missions(self):
+        self.runtime_state.admin = False
+        response = self.client.post('/api/p0/modules/missions/disable', json={})
+        self.assertEqual(403, response.status_code, response.get_json())
+        self.assertIs(True, self._manifest_module('missions')['enabled'])
+        self.assertFalse(os.path.exists(self.runtime))
+        self.assertEqual(200, self.client.get('/api/p0/modules').status_code)
 
     def test_bulk_toggle_updates_missions_runtime_flag(self):
         response = self.client.post('/api/p0/modules/bulk',

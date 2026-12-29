@@ -22,8 +22,23 @@ LOCALES = ('ru', 'en', 'de', 'es', 'fr', 'pl', 'pt-br')
 NEW_KEYS = (
     'Соло-миссии',
     'Соло-миссии: такси и доставка',
-    'Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули».',
+    'Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули», затем перезапустите сервер и переподключите клиентов.',
+    'Изменения модуля вступят в силу после перезапуска сервера и переподключения клиентов.',
+    'Показана сохранённая статистика.',
     'Открыть «Модули»',
+    'Водителей пока нет',
+    'Водитель:',
+    'Тариф:',
+    'Звёзды:',
+    'Счёт:',
+    'Время в пути:',
+    'Итог:',
+    'Миссий:',
+    'Средний рейтинг:',
+    'Изменить: {list}.',
+    'Требуется перезапуск сервера и переподключение клиентов; автоматического перезапуска не будет.',
+    'Включить модули?',
+    'Выключить модули?',
     'Всего миссий',
     'Провалов',
     'Заработано',
@@ -84,7 +99,11 @@ class MissionsApiTests(unittest.TestCase):
                 self.runtime_original = handle.read()
         self.addCleanup(self._restore_runtime)
 
+        self._saved_settings = {}
         with p0_core._connect(self.db) as conn:
+            for key in ('role:missions_admin', 'role:missions_viewer', 'modules_pending_restart'):
+                row = conn.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+                self._saved_settings[key] = row['value'] if row else None
             conn.execute('DELETE FROM mission_results')
             conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
                          ('role:missions_admin', 'admin'))
@@ -121,6 +140,12 @@ class MissionsApiTests(unittest.TestCase):
     def _clear_missions(self):
         with p0_core._connect(self.db) as conn:
             conn.execute('DELETE FROM mission_results')
+            for key, value in self._saved_settings.items():
+                if value is None:
+                    conn.execute('DELETE FROM settings WHERE key=?', (key,))
+                else:
+                    conn.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                 (key, value))
 
     def _insert_rows(self):
         with p0_core._connect(self.db) as conn:
@@ -146,6 +171,64 @@ class MissionsApiTests(unittest.TestCase):
         self.assertEqual([], payload['top_drivers'])
         self.assertEqual([], payload['missions'])
         self.assertIsNone(payload['season_id'])
+        self.assertIs(False, payload['pending_restart'])
+
+    def test_pending_restart_and_season_validation(self):
+        with p0_core._connect(self.db) as conn:
+            conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
+                         ('modules_pending_restart', '1'))
+        self.assertIs(True, self._missions()['pending_restart'])
+        for query in ('?season_id=abc', '?season_id=0', '?season_id=-1', '?season_id='):
+            with self.subTest(query=query):
+                response = self.client.get('/api/p0/missions' + query)
+                self.assertEqual(400, response.status_code, response.get_json())
+                body = response.get_json()
+                self.assertIs(False, body['success'])
+                self.assertTrue(body['error'])
+
+    def test_anonymous_gets_401_and_viewer_gets_200(self):
+        anonymous = dashboard.app.test_client()
+        response = anonymous.get('/api/p0/missions')
+        self.assertEqual(401, response.status_code, response.get_json())
+        with p0_core._connect(self.db) as conn:
+            conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
+                         ('role:missions_viewer', 'viewer'))
+        viewer = dashboard.app.test_client()
+        with viewer.session_transaction() as session:
+            session['user'] = 'missions_viewer'
+            session['auth_type'] = 'local'
+        response = viewer.get('/api/p0/missions')
+        self.assertEqual(200, response.status_code, response.get_json())
+
+    def test_invalid_mission_events_are_ignored(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'missions.db')
+            p0_core._init_db(db)
+            base = {'pid': 1, 'name': 'P1', 'format': 'taxi', 'tariff': 'comfort',
+                    'score': 100, 'stars': 5, 'distance': 1500, 'time': 95,
+                    'reason': 'completed'}
+            bad = [
+                {'score': -1}, {'score': 5001}, {'score': 'bad'}, {'score': 100.5},
+                {'stars': 6}, {'stars': -1}, {'stars': 'bad'}, {'stars': 4.5},
+                {'distance': -1}, {'distance': 50001}, {'distance': 'bad'},
+                {'time': -1}, {'time': 'bad'},
+            ]
+            with p0_core._connect(db) as conn:
+                for override in bad:
+                    data = dict(base, **override)
+                    p0_history._process_event(conn, {
+                        'ts': 1000, 'type': 'mission_complete', 'data': data})
+                for override in ({'score': 0, 'stars': 0, 'distance': 0, 'time': 0},
+                                 {'score': 5000, 'stars': 5, 'distance': 50000, 'time': 3600}):
+                    data = dict(base, **override)
+                    p0_history._process_event(conn, {
+                        'ts': 1000, 'type': 'mission_complete', 'data': data})
+            with p0_core._connect(db) as conn:
+                rows = conn.execute(
+                    'SELECT score,stars,distance,time FROM mission_results ORDER BY id').fetchall()
+            self.assertEqual([(0, 0, 0.0, 0.0), (5000, 5, 50000.0, 3600.0)],
+                             [(row['score'], row['stars'], row['distance'], row['time'])
+                              for row in rows])
 
     def test_summary_top_drivers_and_latest_missions(self):
         self._write_runtime(True)
@@ -198,6 +281,24 @@ class MissionsApiTests(unittest.TestCase):
         self.assertIn('id="pane-missions"', html)
         self.assertNotIn('ev-missions-enabled', html)
 
+    def test_events_pool_has_no_missions_enabled(self):
+        cfg, _vehicles = dashboard._build_events_pool_config([])
+        self.assertNotIn('missions_enabled', cfg)
+        with tempfile.TemporaryDirectory() as temp:
+            pool_path = os.path.join(temp, 'pool_config.json')
+            settings_path = os.path.join(temp, 'settings.txt')
+            with open(pool_path, 'w', encoding='utf-8') as handle:
+                json.dump({'missions_enabled': False, 'language': 'en'}, handle)
+            with mock.patch.object(dashboard, 'EVENTS_POOL_CFG_PATH', pool_path), \
+                    mock.patch.object(dashboard, 'EVENTS_SETTINGS_PATH', settings_path):
+                legacy, _vehicles = dashboard._build_events_pool_config([])
+                self.assertNotIn('missions_enabled', legacy)
+                dashboard.write_events_settings_file(legacy)
+            with open(settings_path, encoding='utf-8') as handle:
+                self.assertNotIn('missions_enabled', handle.read())
+        events_api_path = ROOT / 'dashboard' / 'events_api.py'
+        self.assertNotIn('missions_enabled', events_api_path.read_text(encoding='utf-8'))
+
 
 class MissionsMissingTableTests(unittest.TestCase):
     def test_missing_mission_table_returns_empty_payload(self):
@@ -232,13 +333,20 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('role="tabpanel"', self.pane)
         self.assertIn('class="page-title"', self.pane)
         for element_id in ('p0-missions-refresh', 'p0-missions-module-off',
-                           'p0-missions-module-off-text', 'p0-missions-open-modules',
+                           'p0-missions-module-off-text', 'p0-missions-module-off-pending',
+                           'p0-missions-module-off-saved', 'p0-missions-open-modules',
                            'p0-missions-kpis', 'p0-missions-body',
                            'p0-missions-top-body', 'p0-missions-note'):
             with self.subTest(element_id=element_id):
                 self.assertIn('id="%s"' % element_id, self.pane)
         self.assertIn('id="p0-missions-open-modules"', self.pane)
         self.assertIn("switchNavTab('modules')", self.pane)
+        self.assertIn('id="p0-missions-kpis" aria-live="polite"', self.pane)
+        self.assertIn('<tbody id="p0-missions-body" data-i18n-skip>', self.pane)
+        self.assertIn('<tbody id="p0-missions-top-body" data-i18n-skip>', self.pane)
+        self.assertIn(
+            'Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули», '
+            'затем перезапустите сервер и переподключите клиентов.', self.pane)
 
     def test_race_settings_no_longer_has_missions_checkbox(self):
         self.assertNotIn('ev-missions-enabled', self.html)
@@ -248,10 +356,21 @@ class MissionsMarkupTests(unittest.TestCase):
 
     def test_script_loads_api_and_localizes_module_and_bulk(self):
         self.assertIn("'/api/p0/missions?limit=50'", self.p0)
-        self.assertIn('missions: p0T(', self.p0)
+        self.assertIn("missions: 'Соло-миссии'", self.p0)
         self.assertIn('missions-retry', self.p0)
         self.assertIn('p0InitMissionsTab', self.p0)
         self.assertIn('p0RenderMissions', self.p0)
+        self.assertIn('p0MissionTime', self.p0)
+        self.assertIn('p0ModuleLabel', self.p0)
+        self.assertIn('p0PlayerLink(name, pid)', self.p0)
+        self.assertIn('state.missionsError', self.p0)
+        self.assertIn("setAttribute('aria-busy', 'true')", self.p0)
+        self.assertNotIn('.observe(pane,', self.p0)
+        self.assertIn("if (tabId === 'missions' && window.P0) { window.P0.onShowMissions(); }",
+                      read_asset('js/app-core.js'))
+        self.assertIn('#pane-missions tbody[data-p0-mobile]', self.css)
+        self.assertIn('#pane-missions tbody[data-p0-mobile] > tr > td:nth-child(9)::before',
+                      self.css)
         self.assertIn('#pane-missions', self.css)
 
     def test_i18n_keys_present_in_all_locales(self):

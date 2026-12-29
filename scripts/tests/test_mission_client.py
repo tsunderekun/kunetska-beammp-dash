@@ -48,6 +48,11 @@ EXPECTED = [
     'PASS marker_toggle_off_fallback_and_back',
     'PASS marker_mission_cleared_on_end',
     'PASS hud_ready_replays_active_and_offers',
+    'PASS modules_missions_off_resets_mission_and_offers',
+    'PASS modules_missions_off_blocks_bridges',
+    'PASS modules_missions_off_ignores_server_events',
+    'PASS modules_missions_off_stops_tick',
+    'PASS modules_missions_on_restores_flag_and_bridge',
     'PASS on_stop_keeps_mission_and_restores_gps',
     'PASS client_end_mission_resets_and_clears_dummy',
 ]

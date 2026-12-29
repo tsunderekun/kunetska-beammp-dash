@@ -1727,7 +1727,6 @@ def _build_events_pool_config(mod_vehicles):
         'tracks_max': EVENTS_TRACKS_MAX_DEFAULT,
         'tracks_dedupe': EVENTS_TRACKS_DEDUPE_DEFAULT,
         'car_pick_mode': EVENTS_CAR_PICK_MODE_DEFAULT,
-        'missions_enabled': True,
         'language': EVENTS_LANGUAGE_DEFAULT
     }
     warnings = []
@@ -1774,8 +1773,7 @@ def _build_events_pool_config(mod_vehicles):
         if 'max_power_hp' in saved:
             cfg['max_power_hp'] = _sanitize_power_limit(saved['max_power_hp'])
         for key in ('random_start', 'bomzh_filter', 'collision_both', 'dnf_broken',
-                    'checkpoints_enabled', 'ready_check_enabled', 'balance_enabled',
-                    'missions_enabled'):
+                    'checkpoints_enabled', 'ready_check_enabled', 'balance_enabled'):
             if key in saved:
                 cfg[key] = _dep._as_bool(saved.get(key), cfg[key])
         if 'free_mech_repair' in saved:
@@ -2216,7 +2214,6 @@ def write_events_settings_file(cfg):
         f"tracks_max={_sanitize_tracks_max(cfg.get('tracks_max'))}",
         f"tracks_dedupe={'1' if _sanitize_tracks_dedupe(cfg.get('tracks_dedupe')) else '0'}",
         f"car_pick_mode={_sanitize_car_pick_mode(cfg.get('car_pick_mode'))}",
-        f"missions_enabled={'1' if _dep._as_bool(cfg.get('missions_enabled'), True) else '0'}",
     ]
     _dep._atomic_write_text(_dep.EVENTS_SETTINGS_PATH, '\n'.join(lines) + '\n')
 
@@ -3051,7 +3048,6 @@ def api_events_pool():
             'tracks_max': cfg.get('tracks_max', EVENTS_TRACKS_MAX_DEFAULT),
             'tracks_dedupe': cfg.get('tracks_dedupe', EVENTS_TRACKS_DEDUPE_DEFAULT),
             'car_pick_mode': cfg.get('car_pick_mode', EVENTS_CAR_PICK_MODE_DEFAULT),
-            'missions_enabled': cfg.get('missions_enabled', True),
             'revision': _events_pool_revision(cfg),
             'current_map': _dep._events_current_map_path(),
             'winter_tires_active': _events_winter_tires_enabled(cfg)
@@ -3238,8 +3234,6 @@ def api_events_pool():
                     current('tracks_dedupe', EVENTS_TRACKS_DEDUPE_DEFAULT)),
                 'car_pick_mode': _sanitize_car_pick_mode(
                     current('car_pick_mode', EVENTS_CAR_PICK_MODE_DEFAULT)),
-                'missions_enabled': _dep._as_bool(
-                    current('missions_enabled', True), True),
                 'language': _sanitize_language(current('language')),
             }
             if repair_mode == 'checkpoint':
@@ -3519,7 +3513,7 @@ def apply_race_preset_config(config):
             'countdown_sec', 'ready_check_enabled', 'language',
             'winter_tires_mode', 'winter_maps',
             'tracks_mode', 'tracks_max', 'tracks_dedupe',
-            'car_pick_mode', 'missions_enabled',
+            'car_pick_mode',
         }
         current.update({key: value for key, value in config.items()
                         if key not in blocked})

@@ -190,6 +190,7 @@ ALLOWED_IDENTICAL_EN = {
     'Player joined',
     'in the HUD or',
     'Material You 3',
+    'Missions',
     'Players online',
     'Server offline',
     '(in game: button',
