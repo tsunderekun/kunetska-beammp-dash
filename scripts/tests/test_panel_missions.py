@@ -1,6 +1,8 @@
 """Work (solo missions) tab: API summary/history, module flag, markup and i18n."""
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +14,7 @@ from scripts.tests.dashboard_fixture import app as dashboard
 from scripts.dashboard_assets import read_asset
 from dashboard import p0_core
 from dashboard import p0_history
+from dashboard import p0_modules
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,7 +181,7 @@ class MissionsApiTests(unittest.TestCase):
             conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
                          ('modules_pending_restart', '1'))
         self.assertIs(True, self._missions()['pending_restart'])
-        for query in ('?season_id=abc', '?season_id=0', '?season_id=-1', '?season_id='):
+        for query in ('?season_id=abc', '?season_id=0', '?season_id=-1', '?season_id=1.5', '?season_id='):
             with self.subTest(query=query):
                 response = self.client.get('/api/p0/missions' + query)
                 self.assertEqual(400, response.status_code, response.get_json())
@@ -251,6 +254,77 @@ class MissionsApiTests(unittest.TestCase):
         self.assertEqual(2, len(limited['missions']))
         self.assertEqual([5000, 4000], [row['ts'] for row in limited['missions']])
 
+    def test_limit_clamps_to_default_range_and_keeps_summary(self):
+        self._write_runtime(True)
+        rows = [
+            ((i % 5) + 1, 'P%d' % i, 'taxi', 'econom', i % 7, i % 6,
+             100 + i, 60 + i, 'completed', 1000 + i, 1)
+            for i in range(205)
+        ]
+        with p0_core._connect(self.db) as conn:
+            conn.executemany(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                rows)
+        cases = (
+            ('', 50), ('?limit=', 50), ('?limit=abc', 50), ('?limit=1.5', 50),
+            ('?limit=0', 1), ('?limit=-1', 1), ('?limit=1', 1),
+            ('?limit=2', 2), ('?limit=200', 200), ('?limit=999', 200),
+        )
+        first_payload = None
+        for query, expected in cases:
+            with self.subTest(query=query):
+                payload = self._missions(query)
+                self.assertEqual(expected, len(payload['missions']))
+                self.assertEqual(1000 + 204, payload['missions'][0]['ts'])
+                self.assertEqual(205, payload['summary']['total'])
+                if first_payload is None:
+                    first_payload = payload
+                self.assertEqual(first_payload['summary'], payload['summary'])
+                self.assertEqual(first_payload['top_drivers'], payload['top_drivers'])
+
+    def test_xss_strings_round_trip_through_api(self):
+        self._write_runtime(True)
+        name = '<img src=x onerror=alert(1)>'
+        reason = '"><script>alert(2)</script>'
+        tariff = '"><script>alert(3)</script>'
+        with p0_core._connect(self.db) as conn:
+            conn.execute(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (7, name, 'taxi', tariff, 10, 5, 100.0, 60, reason, 9000, 1))
+        response = self.client.get('/api/p0/missions')
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual('application/json', response.mimetype)
+        payload = response.get_json()
+        mission = next(row for row in payload['missions'] if row['ts'] == 9000)
+        self.assertEqual(name, mission['name'])
+        self.assertEqual(reason, mission['reason'])
+        self.assertEqual(tariff, mission['tariff'])
+
+    def test_module_enabled_handles_missing_empty_and_broken_runtime(self):
+        try:
+            os.remove(self.runtime)
+        except OSError:
+            pass
+        self.assertIs(True, self._missions()['module_enabled'])
+        for content, expected in (
+            ('', True),
+            ('# comment\n\ngarbage\nmissions=maybe\nmissions=\ncore=1\n', True),
+            ('core=1\nmissions=0\nbroken-line\n', False),
+            ('core=1\nmissions=1\n', True),
+        ):
+            with self.subTest(content=content):
+                os.makedirs(os.path.dirname(self.runtime), exist_ok=True)
+                with open(self.runtime, 'w', encoding='utf-8') as handle:
+                    handle.write(content)
+                payload = self._missions()
+                self.assertIs(expected, payload['module_enabled'])
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(p0_modules, '_module_runtime_path', return_value=directory):
+                payload = self._missions()
+                self.assertIs(True, payload['module_enabled'])
+
     def test_season_filter_scopes_summary_and_rows(self):
         self._write_runtime(True)
         self._insert_rows()
@@ -312,6 +386,8 @@ class MissionsMissingTableTests(unittest.TestCase):
             self.assertEqual(0, payload['summary']['total'])
             self.assertEqual([], payload['top_drivers'])
             self.assertEqual([], payload['missions'])
+            self.assertIs(True, payload['module_enabled'])
+            self.assertIs(False, payload['pending_restart'])
 
 
 class MissionsMarkupTests(unittest.TestCase):
@@ -373,6 +449,124 @@ class MissionsMarkupTests(unittest.TestCase):
                       self.css)
         self.assertIn('#pane-missions', self.css)
 
+    def test_missions_render_escapes_fields_and_module_banner(self):
+        start = self.p0.index('function p0RenderMissionsModuleState()')
+        end = self.p0.index('function p0LoadMissions()', start)
+        block = self.p0[start:end]
+        for line in (
+            "'<td><span class=\"p0-truncate\" title=\"' + p0Esc(name) + '\">' + nameCell + '</span></td>' +",
+            "'<td>' + p0Esc(p0MissionFormatLabel(mission.format)) + '</td>' +",
+            "'<td>' + p0Esc(p0MissionTariffLabel(mission.tariff)) + '</td>' +",
+            "'<td>' + p0Esc(p0MissionReasonLabel(mission.reason)) + '</td>' +",
+            "'<td class=\"p0-mono\">' + p0Esc(p0MissionDistance(mission.distance)) + '</td>' +",
+            "'<td class=\"p0-mono p0-nowrap\">' + p0Esc(p0MissionTime(mission.time)) + '</td>' +",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, block)
+        self.assertIn("var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);", block)
+        player_link = self.p0[self.p0.index('function p0PlayerLink('):
+                             self.p0.index('function p0CardNameEq(', self.p0.index('function p0PlayerLink('))]
+        self.assertIn('p0Esc(pid)', player_link)
+        self.assertIn("p0Esc(name || '\u2014')", player_link)
+        for line in (
+            'banner.hidden = !disabled;',
+            'pending.hidden = !(disabled && state.missionsPendingRestart === true);',
+            'saved.hidden = !(disabled && hasData);',
+            "text.textContent = p0T('Модуль «Соло-миссии» выключен.",
+            "pending.textContent = p0T('Изменения модуля вступят в силу",
+            "saved.textContent = p0T('Показана сохранённая статистика.');",
+        ):
+            with self.subTest(banner_line=line):
+                self.assertIn(line, block)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_render_in_node_escapes_xss_and_toggles_banner(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _renderMissions: p0RenderMissions,\n'
+            '    _renderMissionsModuleState: p0RenderMissionsModuleState,', 1)
+        self.assertIn('_renderMissions: p0RenderMissions', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) elements[id] = { innerHTML: '', textContent: '', hidden: false }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el
+}
+global.window = {}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+state.missionsError = null
+state.missionsSummary = { total: 2, completed: 1, failed: 1, earned: 10,
+  avg_stars: 5, drivers: 1, avg_distance: 100 }
+state.missions = [
+  { id: 1, ts: 1700000000, pid: 7, name: '<img src=x onerror=alert(1)>',
+    format: 'taxi', tariff: '"><script>alert(2)</script>', score: 10, stars: 5,
+    distance: 100, time: 60, reason: '"><script>alert(3)</script>' },
+  { id: 2, ts: 1700000001, pid: '', name: '"><script>alert(4)</script>',
+    format: 'x', tariff: 'x', score: 1, stars: 1, distance: 0, time: 0,
+    reason: 'completed' }
+]
+state.missionsTop = [
+  { pid: 7, name: '"><img src=x onerror=alert(5)>', missions: 1, score: 10,
+    avg_stars: 5 }
+]
+state.missionsModuleEnabled = true
+state.missionsPendingRestart = false
+P0._renderMissions()
+const body = el('p0-missions-body').innerHTML
+const top = el('p0-missions-top-body').innerHTML
+assert.ok(!body.includes('<img'), body)
+assert.ok(!body.includes('<script'), body)
+assert.ok(!top.includes('<img'), top)
+assert.ok(!top.includes('<script'), top)
+assert.ok(body.includes('&lt;img src=x onerror=alert(1)&gt;'), body)
+assert.ok(body.includes('&quot;&gt;&lt;script&gt;alert(4)&lt;/script&gt;'), body)
+assert.ok(top.includes('&quot;&gt;&lt;img src=x onerror=alert(5)&gt;'), top)
+const banner = el('p0-missions-module-off')
+const text = el('p0-missions-module-off-text')
+const pending = el('p0-missions-module-off-pending')
+const saved = el('p0-missions-module-off-saved')
+state.missionsModuleEnabled = false
+state.missionsPendingRestart = false
+state.missionsSummary = { total: 0 }
+P0._renderMissionsModuleState()
+assert.strictEqual(banner.hidden, false)
+assert.strictEqual(pending.hidden, true)
+assert.strictEqual(saved.hidden, true)
+assert.ok(text.textContent.includes('Соло-миссии'))
+state.missionsSummary = { total: 2 }
+P0._renderMissionsModuleState()
+assert.strictEqual(banner.hidden, false)
+assert.strictEqual(saved.hidden, false)
+assert.ok(saved.textContent.includes('Показана сохранённая статистика.'))
+state.missionsPendingRestart = true
+P0._renderMissionsModuleState()
+assert.strictEqual(pending.hidden, false)
+assert.ok(pending.textContent.includes('после перезапуска сервера'))
+assert.strictEqual(saved.hidden, false)
+state.missionsModuleEnabled = true
+P0._renderMissionsModuleState()
+assert.strictEqual(banner.hidden, true)
+assert.strictEqual(pending.hidden, true)
+assert.strictEqual(saved.hidden, true)
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
     def test_i18n_keys_present_in_all_locales(self):
         dictionaries = {
             code: json.loads((I18N_DIR / (code + '.json')).read_text(encoding='utf-8'))
@@ -383,6 +577,9 @@ class MissionsMarkupTests(unittest.TestCase):
                 with self.subTest(locale=code, key=key):
                     self.assertIn(key, dictionaries[code])
                     self.assertTrue(dictionaries[code][key].strip())
+        for code in LOCALES:
+            with self.subTest(locale=code):
+                self.assertNotIn('Соло-миссии (такси и доставка)', dictionaries[code])
 
 
 if __name__ == '__main__':

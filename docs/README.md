@@ -12,8 +12,8 @@ For the project history see [CHANGELOG.md](../CHANGELOG.md). Contribution and se
 |---|---|---|
 | [Installation](en/installation.md) | [Установка](installation.md) | Requirements, install, PAM, environment variables, update |
 | [Docker](en/docker.md) | [Docker](docker.md) | BeamMP and the dashboard in one container |
-| [Web dashboard](en/dashboard.md) | [Веб-панель](dashboard.md) | Status, power, logs, chat, maps, time, mods, themes, logo, telemetry |
-| [Races, derby and spheres](en/events.md) | [Заезды, дерби и сферы](events.md) | Formats, configs, calendar, pool, checkpoints, finish, repair, spheres |
+| [Web dashboard](en/dashboard.md) | [Веб-панель](dashboard.md) | Status, power, logs, chat, maps, time, Work tab, modules, mods, themes, logo, telemetry |
+| [Races, derby and spheres](en/events.md) | [Заезды, дерби и сферы](events.md) | Formats, configs, calendar, pool, checkpoints, finish, repair, spheres, solo missions |
 | [Client mod and HUD](en/client-mod.md) | [Клиентский мод и HUD](client-mod.md) | Leaderboard, music, boost, voting, car picker, LuaJIT |
 | [In-game commands](en/commands.md) | [Команды в игре](commands.md) | Chat commands for races and duels |
 | [Notifications](en/notifications.md) | [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, race fields, proxy and limits |
@@ -41,6 +41,7 @@ Design notes and protocol contracts are in Russian:
 - [Contracts: fairness reset](contracts/fairness-reset.md)
 - [Contracts: ready check](contracts/ready-check.md)
 - [Contracts: checkpoint evidence](contracts/checkpoint-evidence.md)
+- [Contracts: solo missions](contracts/missions.md)
 
 Diagrams for these notes live in [`diagrams/`](diagrams/): runtime files and owners, race lifecycle, and the car vote sequence; each has a Russian and an English PNG (`*.ru.png`, `*.en.png`). The repository social preview image is [`social-preview.png`](social-preview.png).
 
