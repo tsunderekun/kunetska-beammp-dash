@@ -87,6 +87,14 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - **Speed Trap / Speed Zone.** Later, Phase 1 only: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
 - **Car vote follow-ups.** The third `vote` mode shipped in v1.8.4. 1.1 (config re-roll on a run-off) — Later, off by default; 3 (blind counters) — Later flag (the protocol already has `blind`); 4 (anti-vote) — DROP. The tie policy is a server constant; no separate dashboard setting is planned.
 
+## Work HUD — planned
+
+- Move the Profile button to the top header row of the HUD.
+- Make Taxi and Delivery square buttons with icons/logos.
+- Open the driver profile inside the HUD itself (inline panel) instead of a teleported overlay at the bottom right.
+- Modded vans/pickups are not recognised as `pickup_van` in `vehicle_classes.txt` (class `other`), so delivery rejects them; map modded vehicles by `info.json`/category or provide a manual class override.
+- Consult designers and a GPT model before implementing (2026-12-30, recommendations received).
+
 ## What we do not do
 
 - We do not pull BeamJoy, BeamComp, CobaltEssentials, Nickel, ChronosMP, spencerpedia, Pelican into the core.

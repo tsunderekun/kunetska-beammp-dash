@@ -22,7 +22,7 @@ A config stores rules and pool characteristics: format, spheres/abilities, repai
 
 ## Solo missions: Taxi and Delivery
 
-A player starts a mission from the HUD (Taxi/Delivery buttons on the Work screen). A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time. Taxi is available only in passenger cars (`passenger`); delivery is available only in pickups and vans (`pickup_van`); an unknown model or a missing `vehicle_classes.txt` is allowed (fail-open).
+A player starts a mission from the HUD (Taxi/Delivery buttons on the Work screen). A mission is one pickup-to-dropoff cycle that runs independently of the global race: several players can run their own missions at the same time. Taxi is available only in passenger cars (`passenger`); delivery is available only in pickups and vans (`pickup_van`); an unknown model or a missing `vehicle_classes.txt` is allowed (fail-open). Modded vans and pickups may not be mapped to `pickup_van` (class `other`), in which case delivery rejects them — a known classification limitation.
 
 At start the client picks three pickup points on the road network — near (200–500 m), mid (500–1200 m) and far (1200–3000 m) — and the server sends three offers with different passengers or cargo. The driver chooses a suitable card; before choosing, the order can be cancelled (`abandoned`, no failure). If no offer is chosen within 90 s, the server drops the order without recording a failure. The server validates points: pickup within 0–3500 m of the player, dropoff within 4000 m of the pickup and 12000 m of the player.
 
