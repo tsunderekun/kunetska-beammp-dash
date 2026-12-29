@@ -97,6 +97,9 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Driver wait timer for taxi/delivery: the passenger/cargo waits for the driver to reach the pickup point; expiry cancels/fails the order.
 - Order completion timer: estimated route time; faster gives a score and rating bonus, slower applies a penalty to score and rating.
 - Fare calculation during the trip should stay stable (fixed from tariff and route), not decrease as the target gets closer; it should drop only for lateness, damage and bad driving.
+- Urgent orders: purple label and lightning icon, coefficient ×1.1–2.0 of the normal tariff; they pay more but have shorter wait and trip time than a regular order.
+- Orders should appear gradually, simulating a real app (not all three offers at once).
+- The server should generate orders from a shared customer base so all players see a common order market instead of per-player offers on request.
 - Consult designers and a GPT model before implementing (2026-12-30, recommendations received).
 
 ## What we do not do
