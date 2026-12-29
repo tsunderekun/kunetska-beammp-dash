@@ -100,6 +100,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Urgent orders: purple label and lightning icon, coefficient ×1.1–2.0 of the normal tariff; they pay more but have shorter wait and trip time than a regular order.
 - Orders should appear gradually, simulating a real app (not all three offers at once).
 - The server should generate orders from a shared customer base so all players see a common order market instead of per-player offers on request.
+- Driver radio: same music as races, but local controls (switch, pause, etc.) with no synchronisation with other players.
 - Consult designers and a GPT model before implementing (2026-12-30, recommendations received).
 
 ## What we do not do
