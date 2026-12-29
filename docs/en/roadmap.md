@@ -101,7 +101,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Orders should appear gradually, simulating a real app (not all three offers at once).
 - The server should generate orders from a shared customer base so all players see a common order market instead of per-player offers on request.
 - Driver radio: same music as races, but local controls (switch, pause, etc.) with no synchronisation with other players.
-- Settings for Work/missions in the panel (tariffs, timers, penalties, etc.).
+- Settings for Work/missions in the panel (tariffs, timers, penalties, etc.), including the choice of vehicle classes allowed for taxi and delivery.
 - Show why an order ended abnormally (passenger left, timeout, cancel, etc.).
 - A client satisfaction indicator.
 - Do not auto-fail a delivery order on damage — only reduce payment for poorly delivered cargo (currently >80% damage triggers `cargo_destroyed`).
