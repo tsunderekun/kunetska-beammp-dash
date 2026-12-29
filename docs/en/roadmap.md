@@ -93,6 +93,10 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Make Taxi and Delivery square buttons with icons/logos.
 - Open the driver profile inside the HUD itself (inline panel) instead of a teleported overlay at the bottom right.
 - Modded vans/pickups are not recognised as `pickup_van` in `vehicle_classes.txt` (class `other`), so delivery rejects them; map modded vehicles by `info.json`/category or provide a manual class override.
+- Doors: `latchesOpen`/`latchesClose` open all doors, the hood and the trunk (also on delivery); only the required door/trunk should open via per-part animation.
+- Driver wait timer for taxi/delivery: the passenger/cargo waits for the driver to reach the pickup point; expiry cancels/fails the order.
+- Order completion timer: estimated route time; faster gives a score and rating bonus, slower applies a penalty to score and rating.
+- Fare calculation during the trip should stay stable (fixed from tariff and route), not decrease as the target gets closer; it should drop only for lateness, damage and bad driving.
 - Consult designers and a GPT model before implementing (2026-12-30, recommendations received).
 
 ## What we do not do
