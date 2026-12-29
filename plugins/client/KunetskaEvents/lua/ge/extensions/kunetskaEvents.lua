@@ -9876,6 +9876,7 @@ M._missionPoiName = function(px, py, pz)
                 and getCurrentLevelIdentifier) then return end
         local list = gameplay_rawPois.getRawPoiListByLevel(getCurrentLevelIdentifier()) or {}
         local bestD = 150 * 150
+        local raw = ""
         for _, poi in ipairs(list) do
             local bm = poi and poi.markerInfo and poi.markerInfo.bigmapMarker
             if bm and bm.pos and bm.name and tostring(bm.name) ~= "" then
@@ -9883,12 +9884,32 @@ M._missionPoiName = function(px, py, pz)
                 local d = dx * dx + dy * dy
                 if d < bestD then
                     bestD = d
-                    name = tostring(bm.name)
+                    raw = tostring(bm.name)
                 end
             end
         end
+        if raw == "" then return end
+        -- POI names are often localization keys (levels.* / ui.*), not display text.
+        if raw:find("%.") and type(_tr) == "function" then
+            local ok, translated = pcall(_tr, raw)
+            if ok and type(translated) == "string" and translated ~= "" and translated ~= raw then
+                name = translated
+            end
+        else
+            name = raw
+        end
     end)
-    return (name:gsub("[|\r\n]", " ")):sub(1, 60)
+    name = name:gsub("[|\r\n]", " ")
+    if #name > 60 then
+        local cut = 60
+        pcall(function()
+            if utf8 and utf8.offset then
+                cut = (utf8.offset(name, 61) or (#name + 1)) - 1
+            end
+        end)
+        name = name:sub(1, cut)
+    end
+    return name
 end
 
 M._missionPickRoadPoint = function(pointType, minDist, maxDist, ox, oy, oz)
@@ -10162,10 +10183,17 @@ M._missionTick = function(dt)
     if vel then
         if m.lastVel and not skipSharp then
             if step <= 0 then step = 1 / 60 end
-            local ax = (vel.x - m.lastVel.x) / step
-            local ay = (vel.y - m.lastVel.y) / step
+            local dvx = vel.x - m.lastVel.x
+            local dvy = vel.y - m.lastVel.y
+            local dv = math.sqrt(dvx * dvx + dvy * dvy)
+            local ax = dvx / step
+            local ay = dvy / step
             local accel = math.sqrt(ax * ax + ay * ay)
-            if accel > 18.0 then
+            -- A velocity snap of several m/s in one frame is a teleport,
+            -- reset, recover or collision impulse, not harsh driving.
+            if dv > 6.0 then
+                m.sharpCalmAt = nil
+            elseif accel > 18.0 then
                 m.sharp = (m.sharp or 0) + 1
                 m.sharpCalmAt = nil
                 if now - (m.lastSharpReportAt or 0) >= 2 then
