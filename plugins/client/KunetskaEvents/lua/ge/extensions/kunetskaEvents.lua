@@ -9992,9 +9992,11 @@ M._missionTick = function(dt)
         end
     end
 
-    -- 2. Harsh acceleration / cornering detection every tick.
-    -- Only the horizontal plane: gravity during falls and teleports would
-    -- false-positive a z-axis check (9.8 m/s^2 is always above 8.0).
+    -- 2. Harsh driving detection. Only truly violent manoeuvres count:
+    -- normal cornering peaks at 6-10 m/s^2 lateral, emergency braking at
+    -- 15-20. The threshold is 18 (well above any legitimate driving) and
+    -- damage reports are rate-limited to once per 2 s so a single slide
+    -- cannot drain the rating in one second.
     if vel then
         if m.lastVel then
             local step = tonumber(dt) or 0
@@ -10002,11 +10004,14 @@ M._missionTick = function(dt)
             local ax = (vel.x - m.lastVel.x) / step
             local ay = (vel.y - m.lastVel.y) / step
             local accel = math.sqrt(ax * ax + ay * ay)
-            if accel > 8.0 then
+            if accel > 18.0 then
                 m.sharp = (m.sharp or 0) + 1
                 m.sharpCalmAt = nil
-                pcall(TriggerServerEvent, "ke_mission_damage", "0.5")
-            elseif accel < 3.0 then
+                if now - (m.lastSharpReportAt or 0) >= 2 then
+                    m.lastSharpReportAt = now
+                    pcall(TriggerServerEvent, "ke_mission_damage", "0.5")
+                end
+            elseif accel < 5.0 then
                 if not m.sharpCalmAt then m.sharpCalmAt = now end
                 if now - m.sharpCalmAt >= 3 then
                     m.sharp = 0

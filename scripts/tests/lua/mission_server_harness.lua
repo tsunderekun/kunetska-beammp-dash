@@ -317,7 +317,7 @@ report("new_mission_after_completion",
 -- =====================================================================
 -- 10. DAMAGE: a large damage tick makes the passenger leave with zero pay.
 -- =====================================================================
-ke_onMissionDamage(0, "35")
+ke_onMissionDamage(0, "55")
 local found_abandoned = false
 for _, ev in ipairs(events) do
   if ev.event == "ke_mission" and tostring(ev.data):find("^abandoned|passenger_left") then

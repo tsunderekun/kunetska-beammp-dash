@@ -12392,7 +12392,7 @@ function ke_onMissionDamage(playerID, data)
     local amount = finiteNum(data, 0, 1e6)
     if not amount or amount <= 0 then return end
     m.damage_pct = (tonumber(m.damage_pct) or 0) + amount
-    if m.format == "taxi" and m.damage_pct > 30 then
+    if m.format == "taxi" and m.damage_pct > 50 then
         KE.mission.send(playerID, "abandoned|passenger_left")
         KE.mission.finish(playerID, "passenger_left", true)
         return
