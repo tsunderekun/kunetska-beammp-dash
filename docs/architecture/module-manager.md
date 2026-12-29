@@ -9,7 +9,7 @@
 - `powerups` переключается и применяется после рестарта BeamMP.
 - `history` гейтится сразу, без рестарта: ingest останавливается, History-эндпоинты дают 409.
 - `time` и `hud` применяются после рестарта BeamMP и переподключения клиентов: `time=0` выключает синхронизацию и команды времени, `hud=0` оставляет только окна готовности, выбора машины и голосования за неё. Подробности — в [contracts/modules-runtime.md](../contracts/modules-runtime.md).
-- `missions` отключает соло-миссии после рестарта BeamMP (`missions=0` в `modules.runtime`); независимая настройка `missions_enabled` в `settings.txt` (карточка «Работа») должна быть тоже включена. `state_files` модуля включает `runtime/mission_stats.json`; при отключении файл и `mission_results` не удаляются.
+- `missions` отключает соло-миссии после рестарта BeamMP (`missions=0` в `modules.runtime`); это единственный переключатель миссий, `missions_enabled` в `settings.txt` не используется. `state_files` модуля включает `runtime/mission_stats.json`; при отключении файл и `mission_results` не удаляются, а вкладка «Работа» показывает предупреждение.
 - `race` и `admin` помечены «Всегда включён»: `disable` возвращает 400 `module_not_optional`.
 - `client_bundle_changed` и `reconnect_required` всегда `false`: toggle не пересобирает клиентский zip.
 - Отдельного `/preview` и одноразового `confirm_token` нет. UI показывает диалог подтверждения, backend заново читает манифест и проверяет зависимости и optional в момент записи.

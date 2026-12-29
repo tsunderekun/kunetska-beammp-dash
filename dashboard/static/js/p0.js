@@ -52,6 +52,11 @@
     moduleRevision: '',
     bundleVersion: '',
     historyModuleEnabled: true,
+    missions: [],
+    missionsTop: [],
+    missionsSummary: null,
+    missionsModuleEnabled: true,
+    missionsLoaded: false,
     modulePresets: [],
     racePresets: [],
     racePresetsError: false,
@@ -972,6 +977,10 @@
   function p0LoadModuleFlags() {
     return p0Api('/api/p0/modules').then(function (data) {
       p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
+      if (data && data.flags && typeof data.flags.missions === 'boolean') {
+        state.missionsModuleEnabled = data.flags.missions;
+        p0RenderMissionsModuleState();
+      }
       return data;
     }).catch(function () {
       // Registry unavailable: keep History visible rather than hiding it blindly.
@@ -1267,6 +1276,29 @@
   function p0KindLabel(kind) {
     var label = ({ contact: 'Контакт', cut: 'Срезка', reset: 'Ресет', drag: 'Ctrl-драг', dq: 'DQ' })[kind];
     return label ? p0T(label) : (kind || '—');
+  }
+
+  function p0MissionFormatLabel(format) {
+    var label = ({ taxi: 'Такси', delivery: 'Доставка' })[format];
+    return label ? p0T(label) : (format || '—');
+  }
+
+  function p0MissionTariffLabel(tariff) {
+    var label = ({ econom: 'Эконом', comfort: 'Комфорт', comfortPlus: 'Комфорт+', business: 'Бизнес', cargo: 'Груз' })[tariff];
+    return label ? p0T(label) : (tariff || '—');
+  }
+
+  function p0MissionReasonLabel(reason) {
+    var label = ({ completed: 'Завершена', timeout: 'Таймаут', abandoned: 'Прервана',
+      passenger_left: 'Пассажир ушёл', cargo_destroyed: 'Груз уничтожен' })[reason];
+    return label ? p0T(label) : (reason || '—');
+  }
+
+  function p0MissionDistance(value) {
+    var n = Number(value);
+    if (!isFinite(n) || n < 0) return '—';
+    if (n >= 1000) return (n / 1000).toFixed(1) + ' ' + p0T('км');
+    return Math.round(n) + ' ' + p0T('м');
   }
 
   function p0NormIncident(raw) {
@@ -1781,7 +1813,7 @@
       }
       return '<tr>' +
         '<td>' + (admin && canToggle ? '<input type="checkbox" data-module-select="' + p0Esc(module.id) + '" aria-label="' + p0Esc(p0T('Выбрать модули')) + ': ' + p0Esc(module.name || module.id) + '">' : '') + '</td>' +
-        '<td><strong>' + p0Esc(({core: p0T('Ядро'), race: p0T('Заезды'), time: p0T('Время суток'), powerups: p0T('Бонусы и свободная езда'), hud: p0T('HUD и интерфейс клиента'), history: p0T('История и статистика'), admin: p0T('Управление и доступ')})[module.id] || module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
+        '<td><strong>' + p0Esc(({core: p0T('Ядро'), race: p0T('Заезды'), time: p0T('Время суток'), powerups: p0T('Бонусы и свободная езда'), hud: p0T('HUD и интерфейс клиента'), history: p0T('История и статистика'), missions: p0T('Соло-миссии'), admin: p0T('Управление и доступ')})[module.id] || module.name || module.id) + '</strong><span class="p0-module-id" data-i18n-skip>' + p0Esc(module.id) + '</span></td>' +
         '<td>' + p0Esc(p0ModuleSide(module)) + '</td>' +
         '<td class="p0-mono">' + p0Esc(module.version === '1.0.0' || module.version === '1.1.0' ? p0T('в составе') + ' ' + (state.bundleVersion || module.version) : (module.version || '—')) + '</td>' +
         '<td><span class="status-badge' + (module.enabled ? ' is-ok' : '') + '">' + p0Esc(p0T(stateLabel)) + '</span>' + healthExtra + '</td>' +
@@ -2956,6 +2988,10 @@
         var data = values[0];
         var health = values[1];
         p0SetHistoryEnabled(p0HistoryEnabledFrom(data));
+        if (data.flags && typeof data.flags.missions === 'boolean') {
+          state.missionsModuleEnabled = data.flags.missions;
+          p0RenderMissionsModuleState();
+        }
         state.moduleRevision = data.revision || '';
         state.bundleVersion = (data.registry && data.registry.bundle_version) || '';
         var revision = $('p0-modules-revision');
@@ -3220,6 +3256,95 @@
         p0Fail('p0-history-note', err, 'История');
       });
     });
+  }
+
+  function p0RenderMissionsModuleState() {
+    var banner = $('p0-missions-module-off');
+    if (banner) banner.hidden = state.missionsModuleEnabled !== false;
+  }
+
+  function p0RenderMissions() {
+    var summary = state.missionsSummary || {};
+    var setText = function (id, value) {
+      var el = $(id);
+      if (el) el.textContent = String(value);
+    };
+    setText('p0-missions-total', p0Num(summary.total, 0));
+    setText('p0-missions-completed', p0Num(summary.completed, 0));
+    setText('p0-missions-failed', p0Num(summary.failed, 0));
+    setText('p0-missions-earned', p0Num(summary.earned, 0));
+    setText('p0-missions-avg-stars', p0Num(summary.avg_stars, 0).toFixed(1));
+    setText('p0-missions-drivers', p0Num(summary.drivers, 0));
+    setText('p0-missions-avg-distance', p0MissionDistance(summary.avg_distance));
+    p0RenderMissionsModuleState();
+
+    var body = $('p0-missions-body');
+    if (body) {
+      var rows = Array.isArray(state.missions) ? state.missions : [];
+      body.innerHTML = rows.length ? rows.map(function (mission) {
+        var name = mission.name || ('PID ' + p0Pick(mission, ['pid'], '—'));
+        return '<tr>' +
+          '<td class="p0-mono p0-nowrap">' + p0Esc(p0Date(mission.ts)) + '</td>' +
+          '<td>' + p0Esc(name) + '</td>' +
+          '<td>' + p0Esc(p0MissionFormatLabel(mission.format)) + '</td>' +
+          '<td>' + p0Esc(p0MissionTariffLabel(mission.tariff)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(mission.stars, 0)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(mission.score, 0)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0MissionDistance(mission.distance)) + '</td>' +
+          '<td class="p0-mono p0-nowrap">' + p0Esc(p0Duration(mission.time)) + '</td>' +
+          '<td>' + p0Esc(p0MissionReasonLabel(mission.reason)) + '</td>' +
+          '</tr>';
+      }).join('') : p0EmptyRow(9, p0T('Миссий пока нет'));
+    }
+
+    var topBody = $('p0-missions-top-body');
+    if (topBody) {
+      var top = Array.isArray(state.missionsTop) ? state.missionsTop : [];
+      topBody.innerHTML = top.length ? top.map(function (driver) {
+        var name = driver.name || ('PID ' + p0Pick(driver, ['pid'], '—'));
+        return '<tr>' +
+          '<td>' + p0Esc(name) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(driver.missions, 0)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(driver.score, 0)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(driver.avg_stars, 0).toFixed(1)) + '</td>' +
+          '</tr>';
+      }).join('') : p0EmptyRow(4, p0T('Миссий пока нет'));
+    }
+  }
+
+  function p0LoadMissions() {
+    return p0Guard('missions', function () {
+      return p0Api('/api/p0/missions?limit=50').then(function (data) {
+        state.missionsSummary = (data && data.summary) || {};
+        state.missionsTop = p0Array(data, ['top_drivers']);
+        state.missions = p0Array(data, ['missions']);
+        state.missionsModuleEnabled = !(data && data.module_enabled === false);
+        state.missionsLoaded = true;
+        p0RenderMissions();
+        p0SetNote('p0-missions-note', '', '');
+      }).catch(function (err) {
+        state.missionsLoaded = true;
+        var body = $('p0-missions-body');
+        if (body) {
+          body.innerHTML = '<tr class="p0-empty"><td colspan="9"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' +
+            '<button type="button" class="btn btn-sm" data-p0-action="missions-retry">' + p0Esc(p0T('Повторить')) + '</button></td></tr>';
+        }
+        var topBody = $('p0-missions-top-body');
+        if (topBody) topBody.innerHTML = p0EmptyRow(4, p0T('Миссий пока нет'));
+        p0Fail('p0-missions-note', err, p0T('Работа'));
+      });
+    });
+  }
+
+  function p0InitMissionsTab() {
+    var pane = $('pane-missions');
+    if (!pane) return;
+    if (typeof MutationObserver !== 'undefined') {
+      new MutationObserver(function () {
+        if (pane.classList.contains('active')) p0LoadMissions();
+      }).observe(pane, { attributes: true, attributeFilter: ['class'] });
+    }
+    if (pane.classList.contains('active')) p0LoadMissions();
   }
 
   function p0LoadPlayers() {
@@ -4822,6 +4947,11 @@
       historyRefresh.addEventListener('click', function () { p0LoadHistory(); });
     }
 
+    var missionsRefresh = $('p0-missions-refresh');
+    if (missionsRefresh) {
+      missionsRefresh.addEventListener('click', function () { p0LoadMissions(); });
+    }
+
     var analyticsDays = $('p0-analytics-days');
     if (analyticsDays) {
       analyticsDays.addEventListener('change', function () {
@@ -5203,6 +5333,8 @@
         p0LoadMods();
       } else if (action === 'modules-retry') {
         p0LoadModules();
+      } else if (action === 'missions-retry') {
+        p0LoadMissions();
       } else if (action === 'presets-retry') {
         p0LoadRacePresets();
       } else if (action === 'calendar-retry') {
@@ -5232,6 +5364,10 @@
     p0LoadIncidents();
     p0LoadTimeline();
     p0LoadAnalytics();
+  }
+
+  function p0OnShowMissions() {
+    return p0LoadMissions();
   }
 
   function p0OnShowSystem() {
@@ -5570,6 +5706,7 @@
     p0CalendarApplyResponsive();
     p0NotifyInit();
     p0LiveInit();
+    p0InitMissionsTab();
     p0ApplyRoleGating();
     p0LoadRbac();
     p0LoadModuleFlags();
@@ -5577,6 +5714,7 @@
 
   window.P0 = {
     onShowHistory: p0OnShowHistory,
+    onShowMissions: p0OnShowMissions,
     onShowSystem: p0OnShowSystem,
     onShowModules: p0OnShowModules,
     onShowEvents: p0OnShowEvents,
@@ -5623,6 +5761,7 @@
     if (state.crashHealth) p0RenderCrashDiagnostics(state.crashHealth, state.crashEvents, state.crashSnapshots);
     if (state.manifest) p0RenderMods(state.manifest);
     if (state.analyticsSummary) p0RenderAnalytics(state.analyticsSummary, state.analyticsPlayers);
+    if (state.missionsLoaded) p0RenderMissions();
     if (state.integritySummary) p0RenderIntegrity(state.integritySummary);
   });
 

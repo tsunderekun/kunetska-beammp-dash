@@ -248,6 +248,17 @@ def _process_event(conn, event):
             _touch_player(conn, pid, data.get('name'), ts)
 
 
+def _missions_module_enabled(runtime):
+    manifest_path = getattr(runtime, 'module_manifest_path', None)
+    if not manifest_path:
+        return True
+    try:
+        from . import p0_modules
+    except ImportError:
+        import p0_modules
+    return p0_modules._module_flag_enabled(manifest_path, 'missions')
+
+
 def _ingest(db_path, events_path):
     """Consume only complete lines, retaining an unfinished line's byte offset.
 
@@ -281,6 +292,68 @@ def register_history_routes(app, runtime):
                     'SELECT pid,name,place,finish_time,penalty_sec,score,disq,dnf FROM race_results WHERE race_id=? ORDER BY place IS NULL,place',
                     (race['id'],))]
         return jsonify({'success': True, 'races': races})
+
+    @app.get('/api/p0/missions')
+    @runtime.p0_endpoint()
+    def p0_missions():
+        limit = core._int_arg('limit', 50, 1, 200)
+        season_id = request.args.get('season_id', type=int)
+        summary = {'total': 0, 'completed': 0, 'failed': 0,
+                   'earned': 0, 'avg_stars': 0, 'avg_distance': 0, 'drivers': 0}
+        top_drivers = []
+        missions = []
+        with core._connect(db_path) as conn:
+            table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mission_results'").fetchone()
+            if table:
+                where = ''
+                params = []
+                if season_id is not None:
+                    where = ' WHERE season_id=?'
+                    params = [season_id]
+                row = conn.execute(
+                    "SELECT COUNT(*) AS total, "
+                    "SUM(CASE WHEN reason='completed' AND score>0 THEN 1 ELSE 0 END) AS completed, "
+                    "SUM(CASE WHEN reason='completed' AND score>0 THEN 0 ELSE 1 END) AS failed, "
+                    "COALESCE(SUM(score), 0) AS earned, "
+                    "COALESCE(AVG(stars), 0) AS avg_stars, "
+                    "COALESCE(AVG(distance), 0) AS avg_distance, "
+                    "COUNT(DISTINCT pid) AS drivers "
+                    "FROM mission_results" + where, params).fetchone()
+                summary = {
+                    'total': int(row['total'] or 0),
+                    'completed': int(row['completed'] or 0),
+                    'failed': int(row['failed'] or 0),
+                    'earned': int(round(float(row['earned'] or 0))),
+                    'avg_stars': round(float(row['avg_stars'] or 0), 1),
+                    'avg_distance': round(float(row['avg_distance'] or 0), 1),
+                    'drivers': int(row['drivers'] or 0),
+                }
+                if summary['total']:
+                    for item in conn.execute(
+                            "SELECT pid, "
+                            "(SELECT name FROM mission_results latest WHERE latest.pid=m.pid "
+                            "ORDER BY latest.ts DESC, latest.id DESC LIMIT 1) AS name, "
+                            "COUNT(*) AS missions, COALESCE(SUM(score), 0) AS score, "
+                            "COALESCE(AVG(stars), 0) AS avg_stars "
+                            "FROM mission_results m" + where +
+                            " GROUP BY pid ORDER BY SUM(score) DESC, COUNT(*) DESC, name COLLATE NOCASE ASC "
+                            "LIMIT 10", params):
+                        top_drivers.append({
+                            'pid': item['pid'],
+                            'name': item['name'] or str(item['pid']),
+                            'missions': int(item['missions'] or 0),
+                            'score': int(round(float(item['score'] or 0))),
+                            'avg_stars': round(float(item['avg_stars'] or 0), 1),
+                        })
+                    missions = [dict(item) for item in conn.execute(
+                        "SELECT id, ts, pid, name, format, tariff, score, stars, distance, time, reason, season_id "
+                        "FROM mission_results" + where + " ORDER BY ts DESC, id DESC LIMIT ?",
+                        params + [limit])]
+        return jsonify({'success': True,
+                        'module_enabled': _missions_module_enabled(runtime),
+                        'summary': summary, 'top_drivers': top_drivers,
+                        'missions': missions, 'season_id': season_id})
 
     @app.get('/api/p0/players')
     @runtime.p0_endpoint(requires_history=True)

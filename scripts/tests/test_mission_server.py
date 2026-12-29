@@ -75,7 +75,7 @@ REQUIRED_PASSES = (
     'mission_stats_persist_and_load_on_init',
     'profile_prefers_active_mission_tariff',
     'disconnect_clears_active_mission_keeps_stats',
-    'missions_disabled_setting_blocks_start',
+    'missions_enabled_setting_does_not_block_start',
     'missions_module_flag_blocks_start',
 )
 

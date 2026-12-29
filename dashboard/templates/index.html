@@ -89,6 +89,10 @@
           <svg class="icon" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/><polyline points="12 7 12 12 15.5 14"/></svg>
           <span data-i18n="nav.history">История и сезоны</span>
         </button>
+        <button type="button" class="nav-item" id="nav-tab-missions" role="tab" data-tab="missions" aria-selected="false" aria-controls="pane-missions" tabindex="-1" onclick="switchNavTab('missions')">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="7" width="20" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M2 12h20"/></svg>
+          <span data-i18n="nav.missions">Работа</span>
+        </button>
         <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
           <span data-i18n="nav.telemetry">Телеметрия</span>
@@ -1189,16 +1193,6 @@
           </div>
         </div>
 
-        <div class="card ev-global-settings-card ev-missions-settings-card">
-          <div class="card-title">
-            <span>Работа</span>
-          </div>
-          <label class="ev-check" for="ev-missions-enabled">
-            <input type="checkbox" id="ev-missions-enabled" class="custom-check" checked onchange="saveEventsPool(true)">
-            <span>Соло-миссии (такси и доставка)</span>
-          </label>
-        </div>
-
         <div class="card ev-winter-settings-card">
           <div class="card-title">
             <span>Зимние шины</span>
@@ -1630,6 +1624,90 @@
             </table>
           </div>
           <div class="p0-note" id="p0-incidents-note" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: WORK (SOLO MISSIONS) ================= -->
+      <section id="pane-missions" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-missions" aria-hidden="true">
+        <div class="pane-head">
+          <h1 class="page-title">Работа</h1>
+          <div class="p0-toolbar">
+            <button type="button" class="btn btn-sm btn-icon" id="p0-missions-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+          </div>
+        </div>
+        <p class="p0-hint">Соло-миссии: такси и доставка</p>
+        <div class="p0-warn" id="p0-missions-module-off" role="status" hidden>
+          <span id="p0-missions-module-off-text">Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули».</span>
+          <button type="button" class="btn btn-sm" id="p0-missions-open-modules" onclick="switchNavTab('modules')">Открыть «Модули»</button>
+        </div>
+        <div class="hero-stats-grid" id="p0-missions-kpis">
+          <div class="stat-card">
+            <div class="stat-label">Всего миссий</div>
+            <div class="stat-val" id="p0-missions-total">—</div>
+            <div class="stat-sub"><span>Средняя дистанция:</span> <span id="p0-missions-avg-distance">—</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Завершено</div>
+            <div class="stat-val" id="p0-missions-completed">—</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Провалов</div>
+            <div class="stat-val" id="p0-missions-failed">—</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Заработано</div>
+            <div class="stat-val" id="p0-missions-earned">—</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Средний рейтинг</div>
+            <div class="stat-val" id="p0-missions-avg-stars">—</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Водителей</div>
+            <div class="stat-val" id="p0-missions-drivers">—</div>
+          </div>
+        </div>
+        <div class="card" id="p0-missions-recent">
+          <div class="card-title"><span>Последние миссии</span></div>
+          <div class="table-container" role="region" aria-label="Последние миссии" tabindex="0">
+            <table aria-label="Последние миссии">
+              <thead>
+                <tr>
+                  <th scope="col">Время</th>
+                  <th scope="col">Водитель</th>
+                  <th scope="col">Формат</th>
+                  <th scope="col">Тариф</th>
+                  <th scope="col">Звёзды</th>
+                  <th scope="col">Счёт</th>
+                  <th scope="col">Дистанция</th>
+                  <th scope="col">Время в пути</th>
+                  <th scope="col">Итог</th>
+                </tr>
+              </thead>
+              <tbody id="p0-missions-body">
+                <tr class="p0-empty"><td colspan="9">Загрузка…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-missions-note" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div class="card" id="p0-missions-leaders">
+          <div class="card-title"><span>Лучшие водители</span></div>
+          <div class="table-container" role="region" aria-label="Лучшие водители" tabindex="0">
+            <table aria-label="Лучшие водители">
+              <thead>
+                <tr>
+                  <th scope="col">Водитель</th>
+                  <th scope="col">Миссий</th>
+                  <th scope="col">Счёт</th>
+                  <th scope="col">Средний рейтинг</th>
+                </tr>
+              </thead>
+              <tbody id="p0-missions-top-body">
+                <tr class="p0-empty"><td colspan="4">Загрузка…</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>

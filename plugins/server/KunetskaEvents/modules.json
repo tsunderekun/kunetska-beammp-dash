@@ -104,9 +104,7 @@
       ],
       "optional": true,
       "restart_policy": "server_restart_and_client_reconnect",
-      "settings": {
-        "missions_enabled": true
-      },
+      "settings": {},
       "state_files": [
         "runtime/mission_stats.json"
       ]

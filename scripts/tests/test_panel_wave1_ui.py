@@ -138,8 +138,8 @@ class SkipLinkAndHeadingsTests(unittest.TestCase):
 
     def test_every_pane_has_exactly_one_page_title_h1_outside_card_title(self):
         panes = re.findall(r'<section id="(pane-[^"]+)"', self.html)
-        self.assertEqual(13, len(panes))
-        self.assertEqual(13, len(re.findall(r'<h1\b', self.html)))
+        self.assertEqual(14, len(panes))
+        self.assertEqual(14, len(re.findall(r'<h1\b', self.html)))
         for index, match in enumerate(re.finditer(r'<section id="(pane-[^"]+)"', self.html)):
             nxt = self.html.find('<section id="pane-', match.end())
             seg = self.html[match.start(): nxt if nxt != -1 else len(self.html)]
@@ -298,7 +298,7 @@ class TableAndAccessibilityContractTests(unittest.TestCase):
         for tag in headers:
             self.assertIn('scope="col"', tag)
         tables = re.findall(r'<table\b[^>]*>', self.html)
-        self.assertEqual(23, len(tables))
+        self.assertEqual(25, len(tables))
         for tag in tables:
             self.assertTrue('aria-label=' in tag or 'aria-labelledby=' in tag, tag)
         containers = re.findall(r'<div class="table-container[^>]*>', self.html)

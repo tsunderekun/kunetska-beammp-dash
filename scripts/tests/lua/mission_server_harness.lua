@@ -908,7 +908,7 @@ report("disconnect_clears_active_mission_keeps_stats",
     .. " restart=" .. tostring(restartOk) .. " sameNameTariff=" .. tostring(profSameName[7]))
 
 -- =====================================================================
--- 21. MISSION FLAGS: missions_enabled SETTING AND modules.runtime
+-- 21. MISSION FLAGS: modules.runtime IS THE ONLY SWITCH
 -- =====================================================================
 local settingsPath = "Resources/Server/KunetskaEvents/settings.txt"
 wf = io.open(settingsPath, "w")
@@ -921,15 +921,11 @@ events = {}
 sent = {}
 set_vehicle(0, 100, 200, 5)
 ke_onMissionStart(0, "taxi|150")
-report("missions_disabled_setting_blocks_start",
-  #mission_events() == 0,
+report("missions_enabled_setting_does_not_block_start",
+  #mission_events() == 1
+    and tostring(last_mission_event() and last_mission_event().data or ""):find("^request_point|pickup|") ~= nil,
   "events=" .. #mission_events())
-wf = io.open(settingsPath, "w")
-if wf then
-  wf:write("language=en\nrace_format=sprint\npowerup_mode=off\nmissions_enabled=1\n")
-  wf:close()
-end
-ke_onInit()
+ke_onMissionAbandon(0, "")
 
 local modulesPath = "Resources/Server/KunetskaEvents/modules.runtime"
 wf = io.open(modulesPath, "w")

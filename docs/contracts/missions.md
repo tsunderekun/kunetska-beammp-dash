@@ -94,7 +94,7 @@ ke_mission_profile_request  (без payload)
 
 ## Флаги
 
-Миссии активны только при двух включённых переключателях: модуль `missions` в `modules.json`/`modules.runtime` (`missions=1`) и `missions_enabled=1` в `settings.txt`. Флаги независимы: `modules.runtime` задаёт модуль (при `missions=0` сервер не принимает запуск и события миссий), `settings.txt` — настройку «Работа» в панели. Оба применяются после рестарта BeamMP.
+Миссии включаются и отключаются только модулем `missions` во вкладке «Модули и плагины» (`modules.json` и `modules.runtime`, строка `missions=1/0`). При `missions=0` сервер не принимает `ke_mission_start` и события активных миссий, не выдаёт офферы и не пишет `mission_complete`, а клиент получает `missions=0` в `ke_modules`. Настройка `missions_enabled` в `settings.txt` не используется. Флаг применяется после рестарта BeamMP и переподключения клиента.
 
 ## Очистка
 

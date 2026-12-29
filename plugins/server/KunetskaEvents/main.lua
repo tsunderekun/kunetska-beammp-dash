@@ -285,7 +285,6 @@ local state = {
     track_vote = nil,           -- active post-race track rating prompt snapshot
     track_assemblies = {},      -- [race_id] = incoming ke_track_submit chunks
     track_submit_done = {},     -- [race_id] = one submission attempt accepted
-    missions_enabled = true,
     missions = {},      -- [pid] = active solo mission
     mission_stats = {}, -- [playerName] = { total=0, score=0, stars_sum=0, best_streak=0, streak=0, failures=0 }
 }
@@ -1347,7 +1346,6 @@ local function loadSettings()
             elseif k == "language" then
                 -- Missing key keeps the English default; anything but "ru" is en.
                 state.language = (v == "ru") and "ru" or "en"
-            elseif k == "missions_enabled" then state.missions_enabled = (v ~= "0")
             elseif k == "finish_radius" then state.finish_radius = tonumber(v) or state.finish_radius
             elseif k == "powerup_mode" then
                 if not powerupModeLocked() then
@@ -12428,7 +12426,7 @@ function KE.mission.tick()
 end
 
 function ke_onMissionStart(playerID, data)
-    if not moduleFlags.missions or state.missions_enabled == false then return end
+    if not moduleFlags.missions then return end
     local players = MP.GetPlayers() or {}
     if not players[playerID] then return end
     local parts = KE.mission.split(data)

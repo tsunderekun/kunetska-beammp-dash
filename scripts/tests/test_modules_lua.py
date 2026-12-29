@@ -28,7 +28,8 @@ class ModuleFlagsTests(unittest.TestCase):
 
     def test_missions_manifest_state_and_settings(self):
         module = self.modules['missions']
-        self.assertIs(True, module['settings']['missions_enabled'])
+        self.assertIsInstance(module['settings'], dict)
+        self.assertNotIn('missions_enabled', module['settings'])
         self.assertIn('runtime/mission_stats.json', module['state_files'])
 
     def test_server_guards_and_handshake(self):
@@ -42,7 +43,8 @@ class ModuleFlagsTests(unittest.TestCase):
         self.assertGreater(self.server.count('moduleFlags.time'), 5)
         self.assertGreater(self.server.count('moduleFlags.hud'), 0)
         self.assertGreater(self.server.count('moduleFlags.missions'), 0)
-        self.assertGreater(self.server.count('state.missions_enabled'), 0)
+        self.assertIn('if not moduleFlags.missions then return end', self.server)
+        self.assertNotIn('state.missions_enabled', self.server)
 
     def test_client_guards(self):
         self.assertIn('addSafeHandler("ke_modules", M.ke_modules)', self.client)

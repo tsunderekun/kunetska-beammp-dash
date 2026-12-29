@@ -1583,6 +1583,22 @@ main#main-content:focus { outline: none; }
   #pane-system .p0-toolbar, #pane-system .p0-toolbar > * { min-width: 0; max-width: 100%; }
 }
 
+/* Solo missions (Work tab) ------------------------------------------------- */
+#pane-missions .p0-warn {
+  flex-wrap: wrap;
+  align-items: center;
+}
+#pane-missions .p0-warn .btn {
+  margin-left: auto;
+}
+@media (max-width: 900px) {
+  #pane-missions,
+  #pane-missions > *,
+  #pane-missions .card {
+    min-width: 0;
+  }
+}
+
 /* Field labels for every card table that renders as stacked rows. */
 @media (max-width: 900px) {
   #pane-system tbody[data-p0-mobile] > tr > td::before,
