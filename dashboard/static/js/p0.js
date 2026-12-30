@@ -1297,12 +1297,12 @@
   }
 
   function p0MissionFormatLabel(format) {
-    var label = ({ taxi: 'Такси', delivery: 'Доставка' })[format];
+    var label = ({ taxi: 'Такси', delivery: 'Доставка', bus: 'Автобус' })[format];
     return label ? p0T(label) : p0T('Нет данных');
   }
 
   function p0MissionTariffLabel(tariff) {
-    var label = ({ econom: 'Эконом', comfort: 'Комфорт', comfortPlus: 'Комфорт+', business: 'Бизнес', cargo: 'Груз' })[tariff];
+    var label = ({ econom: 'Эконом', comfort: 'Комфорт', comfortPlus: 'Комфорт+', business: 'Бизнес', cargo: 'Груз', bus: 'Автобус' })[tariff];
     return label ? p0T(label) : p0T('Нет данных');
   }
 
@@ -1310,7 +1310,9 @@
     var label = ({ completed: 'Завершена', timeout: 'Таймаут', abandoned: 'Прервана',
       load_timeout: 'Время на погрузку/выгрузку истекло',
       wait_timeout: 'Клиент не дождался',
-      passenger_left: 'Пассажир ушёл', cargo_destroyed: 'Груз уничтожен' })[reason];
+      passenger_left: 'Пассажир ушёл', cargo_destroyed: 'Груз уничтожен',
+      bus_disabled: 'Автобус повреждён',
+      route_failed: 'Маршрут недоступен' })[reason];
     return label ? p0T(label) : p0T('Нет данных');
   }
 
@@ -1385,6 +1387,11 @@
       var sep = token.indexOf(':');
       var key = sep >= 0 ? token.slice(0, sep) : token;
       var amount = sep >= 0 ? token.slice(sep + 1) : '';
+      if (key === 'missed_stop') {
+        return amount
+          ? p0T('Пропущено остановок') + ': ' + amount
+          : p0T('Пропущена остановка');
+      }
       var label = Object.prototype.hasOwnProperty.call(labels, key) ? p0T(labels[key]) : '';
       if (!label) return token;
       return amount ? label + ': ' + amount : label;

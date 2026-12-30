@@ -742,6 +742,33 @@ class MissionPresetsApiTests(unittest.TestCase):
         self.assertEqual(
             45, events_api.load_mission_config()['offer_timeout'])
 
+    def test_apply_preset_preserves_manual_bus_lines(self):
+        admin = self._client('mp_admin')
+        with open(self.config_path, 'w', encoding='utf-8') as handle:
+            handle.write('offer_timeout=90\n'
+                         'bus_base=333\n'
+                         'bus_classes=bus,pickup_van\n'
+                         'bus_occupancy_bonus=25\n')
+        response = self._apply(admin, 'builtin:quick')
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(45, response.get_json()['config']['offer_timeout'])
+        with open(self.config_path, encoding='utf-8') as handle:
+            text = handle.read()
+        lines = text.splitlines()
+        self.assertIn('offer_timeout=45', lines)
+        self.assertEqual(1, lines.count('bus_base=333'))
+        self.assertEqual(1, lines.count('bus_classes=bus,pickup_van'))
+        self.assertEqual(1, lines.count('bus_occupancy_bonus=25'))
+        self.assertNotIn('bus_', json.dumps(response.get_json()['config']))
+
+        response = self._apply(admin, 'builtin:quick')
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertEqual(1, lines.count('bus_base=333'))
+        self.assertEqual(1, lines.count('bus_classes=bus,pickup_van'))
+        self.assertEqual(1, lines.count('bus_occupancy_bonus=25'))
+
     def test_preset_id_bounds_return_404_or_400_without_500(self):
         admin = self._client('mp_admin')
         operator = self._client('mp_operator')

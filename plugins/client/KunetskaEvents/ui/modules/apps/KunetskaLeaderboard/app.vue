@@ -129,6 +129,7 @@
         <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span>
       </div>
       <p v-if="missionActionError" class="km-action-error" role="status">{{ missionActionError }}</p>
+      <p v-if="busError && !missionActive && !missionBrowsing" class="km-action-error" role="status">{{ busErrorLabel }}</p>
       <div class="kl-work-content">
         <template v-if="modulesMissions && offersOpen && offersList.length > 0">
           <section class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
@@ -177,6 +178,80 @@
             <button type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
           </section>
         </template>
+        <template v-else-if="modulesMissions && busActive && busRoute && !missionActive && !(offersOpen && offersList.length > 0)">
+          <section class="km-active km-bus" role="region" aria-labelledby="km-bus-title">
+            <header class="km-head">
+              <span class="km-dot"></span>
+              <span id="km-bus-title" class="km-title km-bus-title">{{ busHeading }}</span>
+              <span class="km-bus-badges">
+                <span v-if="busRoute.kind === 'ring' || busRoute.reverse" class="km-bus-badge">{{ busTypeLabel }}</span>
+                <span v-if="busRoute.approx" class="km-bus-badge km-bus-badge--approx">{{ t('≈ оценка', '≈ estimate') }}</span>
+              </span>
+              <span class="km-sat"><span class="km-sat-label">{{ t('Оценка', 'Rating') }}</span><span class="km-stars" role="img" :aria-label="t(`Оценка ${busStars} из 5`, `${busStars} of 5 stars`)">{{ busStarsDisplay }}</span></span>
+            </header>
+            <div class="km-body">
+              <div class="km-row"><span class="km-label">{{ t('Следующая', 'Next stop') }}</span><span class="km-value">{{ busNextStopLabel }} · {{ busStopIndex + 1 }}/{{ busStopsTotal }}</span></div>
+              <div class="km-row"><span class="km-label">{{ t('В салоне', 'Onboard') }}</span><span class="km-value">{{ busOccupancyLabel }} <span class="km-bus-dist">{{ busDistanceNextLabel }}</span></span></div>
+              <div v-if="busDistanceEndLabel" class="km-row km-bus-end-row"><span class="km-label">{{ t('До конца', 'To end') }}</span><span class="km-value">{{ busDistanceEndLabel }}</span></div>
+            </div>
+            <div v-if="busTimerTitle" class="km-timer" :class="{ 'km-timer-low': busTimerLow }" role="timer"><span>{{ busTimerTitle }}</span><span class="km-timer-val">{{ busTimerLabel }}</span></div>
+            <div class="km-stops" role="list" :aria-label="t('Остановки маршрута', 'Route stops')">
+              <div v-if="busStopsPinnedStart" class="km-stop km-stop--start" :class="[`km-stop--${busStopsPinnedStart.state}`, { 'km-stop--active': busStopsPinnedStart.isActive, 'km-stop--next': busStopsPinnedStart.isNext, 'km-stop--done': busStopsPinnedStart.isDone, 'km-stop--passed': busStopsPinnedStart.isPassed, 'km-stop--missed': busStopsPinnedStart.isMissed }]" role="listitem" :aria-current="busStopsPinnedStart.ariaCurrent || undefined" :aria-label="busStopsPinnedStart.ariaLabel">
+                <span class="km-stop-node" aria-hidden="true"></span><span class="km-stop-name">{{ busStopsPinnedStart.label }}</span><span class="km-stop-meta">{{ busStopsPinnedStart.statusLabel }}</span>
+              </div>
+              <div class="km-stops-window" :class="{ 'km-stops-window--above': busStopsHiddenAbove, 'km-stops-window--below': busStopsHiddenBelow }" :style="{ '--km-active': String(busStopsWindowCenter) }">
+                <div class="km-stops-track">
+                  <div v-for="s in busStopsWindowRows" :key="s.key" class="km-stop" :class="[`km-stop--${s.state}`, { 'km-stop--active': s.isActive, 'km-stop--next': s.isNext, 'km-stop--done': s.isDone, 'km-stop--passed': s.isPassed, 'km-stop--missed': s.isMissed }]" role="listitem" :aria-current="s.ariaCurrent || undefined" :aria-label="s.ariaLabel">
+                    <span class="km-stop-node" aria-hidden="true"></span><span class="km-stop-name">{{ s.label }}</span><span class="km-stop-meta">{{ s.statusLabel }}</span>
+                  </div>
+                </div>
+              </div>
+              <div v-if="busStopsPinnedFinish" class="km-stop km-stop--finish" :class="[`km-stop--${busStopsPinnedFinish.state}`, { 'km-stop--active': busStopsPinnedFinish.isActive, 'km-stop--next': busStopsPinnedFinish.isNext, 'km-stop--done': busStopsPinnedFinish.isDone, 'km-stop--passed': busStopsPinnedFinish.isPassed, 'km-stop--missed': busStopsPinnedFinish.isMissed }]" role="listitem" :aria-current="busStopsPinnedFinish.ariaCurrent || undefined" :aria-label="busStopsPinnedFinish.ariaLabel">
+                <span class="km-stop-node" aria-hidden="true"></span><span class="km-stop-name">{{ busStopsPinnedFinish.label }}</span><span class="km-stop-meta">{{ busStopsPinnedFinish.statusLabel }}</span>
+              </div>
+            </div>
+            <ul v-if="busPenaltyItems.length" class="km-penalties" :aria-label="t('Штрафы', 'Penalties')"><li v-for="(p, i) in busPenaltyItems" :key="i" class="km-penalty">{{ p }}</li></ul>
+            <div class="km-prompt" role="status" aria-live="polite">{{ busPhaseLabel }}</div>
+            <button type="button" class="km-cancel" :disabled="busCancelBusy || busAcceptBusy" :aria-busy="busCancelBusy" @click="cancelBus">{{ t('Отменить рейс', 'Cancel trip') }}</button>
+          </section>
+        </template>
+        <template v-else-if="modulesMissions && (busResult || busContinuation || busOffers.length > 0 || busBrowsing || (busBusy && !busActive)) && !missionActive && !missionBrowsing && !(offersOpen && offersList.length > 0)">
+          <section v-if="busResult || busContinuation" class="km-active km-bus km-bus-result" :class="{ 'km-bus-result--fail': busResultFailed }" role="region" aria-labelledby="km-bus-result-title">
+            <header class="km-head"><span class="km-dot" :class="{ 'km-dot--fail': busResultFailed, 'km-dot--ok': busResultCompleted }"></span><span id="km-bus-result-title" class="km-title">{{ busResult ? busResultLabel : t('Смена', 'Shift') }}</span></header>
+            <div v-if="busResult" class="km-body" role="status" aria-live="polite">
+              <p class="km-bus-res-line">{{ busResultScoreLine }}</p>
+              <p class="km-bus-res-line">{{ busResultTripLine }}</p>
+              <p class="km-bus-res-shift">{{ busShiftLabel }}</p>
+              <ul v-if="busResultPenaltyItems.length" class="km-penalties" :aria-label="t('Штрафы', 'Penalties')"><li v-for="(p, i) in busResultPenaltyItems" :key="i" class="km-penalty">{{ p }}</li></ul>
+            </div>
+            <div v-if="busContinuation" class="km-continue">
+              <p class="km-continue-title">{{ busContinueTitle }}</p>
+              <p class="km-continue-route">{{ busContinueRoute }}</p>
+              <p v-if="busContinueTimerLabel" class="km-continue-timer" :class="{ 'km-timer-low': busContinueTimerLow }" role="timer">{{ busContinueTimerLabel }}</p>
+              <div class="km-continue-actions">
+                <button type="button" class="km-btn km-btn--primary" :disabled="busAcceptBusy || busCancelBusy" :aria-busy="busAcceptBusy" @click="continueShift">{{ t('Продолжить смену', 'Continue shift') }}</button>
+                <button type="button" class="km-btn" :disabled="busAcceptBusy || busCancelBusy" :aria-busy="busCancelBusy" @click="endShift">{{ t('Завершить смену', 'End shift') }}</button>
+              </div>
+            </div>
+            <button v-else type="button" class="km-cancel" :disabled="busCancelBusy || busAcceptBusy" :aria-busy="busCancelBusy" @click="endShift">{{ t('Завершить смену', 'End shift') }}</button>
+          </section>
+          <section v-else-if="busOffers.length > 0" class="km-active km-offers-wrap km-bus-offers" role="region" :aria-label="t('Выберите рейс', 'Choose a trip')">
+            <header class="km-head"><span class="km-dot"></span><span class="km-title">{{ t('Выберите рейс', 'Choose a trip') }}</span></header>
+            <div class="km-offers-list">
+              <button v-for="offer in busOfferItems" :key="offer.offerId" type="button" class="km-offer-card km-bus-offer" :disabled="busAcceptBusy || busCancelBusy" :aria-busy="busAcceptBusy" :aria-label="offer.ariaLabel" @click="acceptBusOffer(offer)">
+                <span class="km-offer-top"><span class="km-offer-name">{{ offer.heading }} · {{ offer.typeLabel }}</span><span v-if="offer.approx" class="km-bus-badge km-bus-badge--approx">{{ offer.approxLabel }}</span><span class="km-offer-dist">{{ offer.distanceLabel }}</span></span>
+                <span class="km-offer-route">{{ offer.routeLabel }}</span>
+                <span class="km-offer-bottom"><span>{{ offer.stopsLabel }}</span><span>{{ offer.etaLabel }}</span><span class="km-offer-fare">{{ offer.fareLabel }}</span></span>
+              </button>
+            </div>
+            <button type="button" class="km-cancel" :disabled="busCancelBusy || busAcceptBusy" :aria-busy="busCancelBusy" @click="declineBusOffer()">{{ t('Отменить', 'Cancel') }}</button>
+          </section>
+          <section v-else class="km-active km-bus km-bus-search" role="region" :aria-label="t('Поиск маршрута', 'Searching for a route')">
+            <header class="km-head"><span class="km-dot"></span><span class="km-title">{{ t('Автобус', 'Bus') }}</span></header>
+            <p class="km-browse-status" role="status">{{ t('Поиск маршрута…', 'Searching for a route…') }}</p>
+            <button type="button" class="km-cancel" :disabled="busCancelBusy || busAcceptBusy" :aria-busy="busCancelBusy" @click="cancelBus">{{ t('Отменить', 'Cancel') }}</button>
+          </section>
+        </template>
         <template v-else>
           <section v-show="modulesMissions && profileOpen" id="km-profile-panel" class="km-active km-profile" role="region" aria-labelledby="km-profile-title" :aria-busy="profileBusy && !profileData">
             <header class="km-head">
@@ -208,9 +283,11 @@
             </template>
           </section>
           <div v-if="!(modulesMissions && profileOpen)" class="kl-work-idle">
-            <p v-if="missionResultLabel || missionResultSummary" class="km-result" role="status">{{ missionResultLabel }}<span v-if="missionResultSummary" class="km-result-sum">{{ missionResultLabel ? ' · ' : '' }}{{ missionResultSummary }}</span></p>
-            <p v-if="modulesMissions && missionBrowsing" class="km-browse-status" role="status">{{ t('Поиск заказа…', 'Searching for an order…') }}</p>
-            <p v-else class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
+            <template v-if="!busPriority">
+              <p v-if="missionResultLabel || missionResultSummary" class="km-result" role="status">{{ missionResultLabel }}<span v-if="missionResultSummary" class="km-result-sum">{{ missionResultLabel ? ' · ' : '' }}{{ missionResultSummary }}</span></p>
+              <p v-if="modulesMissions && missionBrowsing" class="km-browse-status" role="status">{{ t('Поиск заказа…', 'Searching for an order…') }}</p>
+              <p v-else class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
+            </template>
             <button v-if="modulesMissions && missionBrowsing" type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
             <div v-if="modulesMissions && !missionBrowsing" class="kl-work-actions">
               <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
@@ -220,6 +297,10 @@
               <button type="button" class="kl-work-tile kl-work-tile--delivery" :disabled="missionBusy" :aria-busy="pendingFormat === 'delivery'" @click="startMission('delivery')">
                 <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7zM3 16h14M7 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0zM15 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M6 9.5h4M6 12h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
                 <span class="kl-work-tile-label">{{ t('Доставка', 'Delivery') }}</span>
+              </button>
+              <button type="button" class="kl-work-tile kl-work-tile--bus" :disabled="busBusy" :aria-busy="busBusy" @click="startBusWork">
+                <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 11h16M8 18v2M16 18v2M7.5 14.5h2M14.5 14.5h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="kl-work-tile-label">{{ t('Автобус', 'Bus') }}</span>
               </button>
             </div>
           </div>
@@ -1000,6 +1081,7 @@ import { createCarVote } from './hud/carVote.js'
 import { createRace } from './hud/race.js'
 import { createClocks } from './hud/clock.js'
 import { createMissions } from './hud/missions.js'
+import { createBus } from './hud/bus.js'
 const events = useEvents()
 const { api: bridgeApi } = useBridge()
 const core = createCore(bridgeApi)
@@ -1018,6 +1100,7 @@ const carPick = createCarPick(core)
 const carVote = createCarVote(core)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
 const missions = createMissions(core)
+const bus = createBus(core)
 const { hudScreen, hudScreenLabel, prevScreen, nextScreen, setScreen,
   hudPrefs, modulesHud, modulesMissions, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
   applyHudOpacity, loadHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
@@ -1088,6 +1171,17 @@ const { missionActive, missionFormat, missionTariff, missionStage, missionPassen
   missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel, missionResultLabel, missionResultSummary, missionPenaltyItems, profileHistory, profileRatesLabel,
   estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel, applyMission, applyMissionOffers, applyMissionProfile,
   startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission, clearMissionUi } = missions
+const { busAvailable, busActive, busRoute, busStopIndex, busStopsTotal, busPhase, busDoors, busTimer,
+  busOnboard, busCapacity, busDistanceNext, busDistanceEnd, busStars, busScore, busPenalties, busMissed,
+  busOffers, busResult, busContinuation, busShift, busError, busBusy, busAcceptBusy, busCancelBusy,
+  busBrowsing, busHeading, busTypeLabel, busPhaseLabel, busStopsView, busStopsPinnedStart, busStopsPinnedFinish,
+  busStopsWindowRows, busStopsWindowMode, busStopsHiddenAbove, busStopsHiddenBelow, busStopsWindowCenter,
+  busNextStopLabel, busStarsDisplay, busTimerTitle, busTimerLabel, busTimerLow, busDistanceNextLabel,
+  busDistanceEndLabel, busOccupancyLabel, busPenaltyItems, busResultPenaltyItems, busOfferItems,
+  busResultLabel, busResultFailed, busResultCompleted, busResultSummary, busResultScoreLine, busResultTripLine,
+  busShiftLabel, busContinueLabel, busContinueTitle, busContinueRoute, busContinueTimerLabel, busContinueTimerLow,
+  busErrorLabel, applyBusMission, clearBusUi, startBus, acceptBusOffer, declineBusOffer, continueShift, declineShift,
+  cancelBus, endShift } = bus
 // Auto-switch screens: joining a race flips to the leaderboard, starting a
 // solo mission flips to the work panel, so the relevant content is always
 // in view without a manual toggle.
@@ -1102,8 +1196,50 @@ watch(missionActive, (val) => {
 watch(offersOpen, (val) => {
   if (val) setScreen('work')
 })
+const busPriority = computed(() => busActive.value || busOffers.value.length > 0 || !!busResult.value || !!busContinuation.value || !!busError.value || busBrowsing.value || (busBusy.value && !busActive.value))
+function startBusWork() {
+  if (!missionActive.value && !missionBrowsing.value && !(offersOpen.value && offersList.value.length > 0)) clearMissionUi()
+  startBus()
+}
+const busViewKey = computed(() => {
+  if (busActive.value && busRoute.value) return 'active'
+  if (busResult.value || busContinuation.value) return 'result'
+  if (busOffers.value.length > 0) return 'offers'
+  if (busBrowsing.value) return 'search'
+  return 'idle'
+})
+function focusIfLost(selectors) {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return
+  nextTick(() => {
+    const active = document.activeElement
+    const lost = !active || active === document.body || active === document.documentElement || !active.isConnected || (active.getClientRects && active.getClientRects().length === 0)
+    if (!lost) return
+    for (const selector of selectors) {
+      const target = document.querySelector(selector)
+      if (target && !target.disabled) { try { target.focus() } catch (err) {}; return }
+    }
+  })
+}
+const busFocusTargets = {
+  active: ['.km-bus .km-cancel', '.kl-work-tile--bus'],
+  result: ['.km-continue .km-btn--primary', '.km-bus-result .km-btn--primary', '.km-bus-result .km-cancel', '.kl-work-tile--bus'],
+  offers: ['.km-bus-offer', '.km-bus-offers .km-cancel', '.kl-work-tile--bus'],
+  search: ['.km-bus-search .km-cancel', '.kl-work-tile--bus'],
+  idle: ['.kl-work-tile--bus'],
+}
+watch(busActive, (val) => {
+  if (val) setScreen('work')
+})
+watch(() => busResult.value?.trip_id || '', (val) => {
+  if (val) setScreen('work')
+})
+watch(busViewKey, (val, old) => {
+  if (val !== old) focusIfLost(busFocusTargets[val] || busFocusTargets.idle)
+})
 watch(hudScreen, (val) => {
   if (val !== 'work' && profileOpen.value) closeProfile()
+  if (val === 'work') focusIfLost(busFocusTargets[busViewKey.value] || busFocusTargets.idle)
+  else focusIfLost(['.kl-screen-btn', '.kl-gear', '.kl-propose', '.kb-btn'])
 })
 // hud=0 hides the leaderboard and every extra panel but keeps ready-check,
 // car pick and car vote. Drop the hidden UI and its timers on disable so a
@@ -1111,6 +1247,7 @@ watch(hudScreen, (val) => {
 function applyModules(payload) {
   const next = applyModuleState(payload)
   if (!modulesMissions.value) clearMissionUi()
+  if (!modulesMissions.value) clearBusUi()
   if (next) return
   applyIntro({ show: false })
   applyCountdown({ show: false })
@@ -1134,6 +1271,7 @@ function applyModules(payload) {
   dismissResult()
   hideTrackVote()
   clearMissionUi()
+  clearBusUi()
   players.value = []
   phase.value = 'idle'
   elapsed.value = 0
@@ -1321,6 +1459,7 @@ onMounted(() => {
   events.on('KunetskaMission', applyMission)
   events.on('KunetskaMissionOffers', applyMissionOffers)
   events.on('KunetskaMissionProfile', applyMissionProfile)
+  events.on('KunetskaMissionBus', applyBusMission)
   events.on('KunetskaLanguage', applyLanguage)
   events.on('KunetskaModules', applyModules)
   events.on('KunetskaUiCommand', applyUiCommand)
@@ -1442,6 +1581,7 @@ onUnmounted(() => {
   events.off('KunetskaMission', applyMission)
   events.off('KunetskaMissionOffers', applyMissionOffers)
   events.off('KunetskaMissionProfile', applyMissionProfile)
+  events.off('KunetskaMissionBus', applyBusMission)
   events.off('KunetskaLanguage', applyLanguage)
   events.off('KunetskaModules', applyModules)
   events.off('KunetskaUiCommand', applyUiCommand)

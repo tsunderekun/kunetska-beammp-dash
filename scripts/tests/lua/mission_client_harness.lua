@@ -296,6 +296,7 @@ end
 
 local function resetState()
   M._resetMission()
+  if M._resetBus then M._resetBus(false) end
   M._markerClear()
   sent = {}
   guiEvents = {}
@@ -326,9 +327,15 @@ local function resetState()
   missionPlannerStats.params = 0
   missionPlannerStats.created = 0
   _G.gameplay_rawPois = nil
+  _G.gameplay_missions_missions = nil
   _G.core_vehicles = nil
+  _G._tr = nil
   coreVehiclesMock = nil
   lastVehDetailsId = nil
+  mapData.nodes = {}
+  M.modulesMissions = true
+  M.modulesHud = true
+  M.modulesTime = true
   M.ui.markers = true
   M._markerState.checked = false
   M._markerState.module = nil
@@ -2370,6 +2377,1135 @@ do
     string.format("dist=%.0f accept=%s/%s params=%d setup=%d intact=%s",
       gpsDist, tostring(gpsAcceptParts[1]), tostring(gpsAcceptParts[2]),
       gpsParamsCalls, gpsSetupCalls, tostring(pathIntact)))
+end
+
+-- ===========================================================================
+-- 9. Bus shift client: bridges, routes, events, snapshot, tick, modules
+-- ===========================================================================
+do
+  local function busStopRecords(raw)
+    local out = {}
+    for rec in tostring(raw or ""):gmatch("[^;]+") do
+      local f = {}
+      local rest = rec
+      for _ = 1, 5 do
+        local v, t = rest:match("^([^,]*),(.*)$")
+        if not v then break end
+        f[#f + 1] = v
+        rest = t
+      end
+      f[#f + 1] = rest
+      out[#out + 1] = f
+    end
+    return out
+  end
+  local function sumLegs(records, col)
+    local total = 0
+    for _, rec in ipairs(records) do
+      total = total + (tonumber(rec[col or 5]) or 0)
+    end
+    return total
+  end
+  local function busDirectionLabelsOk(dirA, dirB)
+    return type(dirA) == "string" and type(dirB) == "string"
+      and not dirA:find("|", 1, true) and not dirB:find("|", 1, true)
+      and dirA ~= "" and dirB ~= ""
+  end
+
+  -- 9.1 ke_bus_start bridge: hp/model/capacity + fallbacks
+  resetState()
+  local origGetSeats = seatOccupantsMock.getSeats
+  vehicle = makeVehicle({ id = "veh-bus", model = "my | bus\tmodel", x = 0, y = 0, z = 0 })
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "p1", isDriver = false, occupied = false },
+    { seatId = "p2", isDriver = false, occupied = false },
+    { seatId = "p3", isDriver = false, occupied = false },
+  }
+  _G.core_vehicles = {
+    getVehicleDetails = function(id)
+      lastVehDetailsId = id
+      return { configs = { Power = 247.6 } }
+    end,
+  }
+  sent = {}
+  local okBusStart = ke_bus_start()
+  local startCall = sent[1]
+  local busStartOk = okBusStart == true and startCall and startCall.name == "ke_bus_start"
+    and startCall.data == "248|mybusmodel|3" and M._bus.capacity == 3
+    and lastVehDetailsId == "veh-bus"
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus2", model = "bus", x = 0, y = 0, z = 0 })
+  seatOccupantsMock.getSeats = function() error("no api") end
+  sent = {}
+  local okFallback = ke_bus_start()
+  local fallbackData = sent[1] and sent[1].data
+  seatOccupantsMock.getSeats = origGetSeats
+  local busFallbackOk = okFallback == true and fallbackData == "150|bus|20"
+    and M._bus.capacity == 20
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus3", model = "bus", x = 0, y = 0, z = 0 })
+  seatOccupantsMock.getSeats = function()
+    return { { seatId = "driver", isDriver = true, occupied = true } }
+  end
+  sent = {}
+  local okSeatOne = ke_bus_start()
+  local seatOneData = sent[1] and sent[1].data
+  seatOccupantsMock.getSeats = origGetSeats
+  local busSeatOneOk = okSeatOne == true and seatOneData == "150|bus|1"
+    and M._bus.capacity == 1
+
+  resetState()
+  vehicle = nil
+  sent = {}
+  local okNoVeh = ke_bus_start()
+  report("bus_start_bridge_hp_model_capacity",
+    busStartOk and busFallbackOk and busSeatOneOk and okNoVeh == false
+      and M._bus.error and M._bus.error.code == "no_vehicle",
+    "start=" .. tostring(busStartOk) .. " fallback=" .. tostring(busFallbackOk)
+      .. " one=" .. tostring(busSeatOneOk) .. " data=" .. tostring(fallbackData))
+
+  -- 9.2 POI mode (no graph): linear + ring sent with approx=1, reverse, labels
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G._tr = function(key)
+    if key == "poi.station" then return "Вокзал" end
+    return key
+  end
+  _G.gameplay_missions_missions = {
+    getMissionById = function(id)
+      if id == 7 then return { name = "Больница" } end
+      return nil
+    end,
+  }
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        { markerInfo = { bigmapMarker = { pos = { x = 0, y = 0, z = 0 }, name = "poi.station" } } },
+        { markerInfo = { gasStationMarker = { pos = { x = 600, y = 0, z = 0 }, name = "Порт" } } },
+        { markerInfo = { missionMarker = { pos = { x = 600, y = 500, z = 0 } } },
+          data = { type = "mission", missionId = 7 } },
+        { markerInfo = { bigmapMarker = { pos = { x = 0, y = 500, z = 0 }, name = "Склад,|bad\nX" } } },
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4")
+  local poiRoutes = sentData("ke_bus_route")
+  local linearParts = poiRoutes[1] and split(poiRoutes[1]) or {}
+  local ringParts = poiRoutes[2] and split(poiRoutes[2]) or {}
+  local linearA = busStopRecords(linearParts[6])
+  local linearB = busStopRecords(linearParts[10])
+  local ringA = busStopRecords(ringParts[6])
+  local ringB = busStopRecords(ringParts[10])
+  local poiLinearOk = #poiRoutes == 2 and #linearParts == 10
+    and linearParts[1] == "linear" and linearParts[2] == "1"
+    and busDirectionLabelsOk(linearParts[3], linearParts[7])
+    and #linearA == 4 and #linearB == 4
+    and linearA[1][4] == "s" and linearA[4][4] == "f"
+    and linearB[1][4] == "s" and linearB[4][4] == "f"
+    and approx(tonumber(linearA[1][1]) or -1, 0) and approx(tonumber(linearA[1][2]) or -1, 0)
+    and linearA[1][6] == "Вокзал"
+    and approx(tonumber(linearB[1][1]) or -1, tonumber(linearA[4][1]) or -2)
+    and approx(tonumber(linearB[1][2]) or -1, tonumber(linearA[4][2]) or -2)
+    and approx(tonumber(linearB[4][1]) or -1, tonumber(linearA[1][1]) or -2)
+    and approx(tonumber(linearB[4][2]) or -1, tonumber(linearA[1][2]) or -2)
+    and sumLegs(linearA) == (tonumber(linearParts[4]) or -1)
+    and sumLegs(linearB) == (tonumber(linearParts[8]) or -1)
+    and (tonumber(linearParts[5]) or 0) == math.max(30, math.min(3600,
+      math.floor((tonumber(linearParts[4]) or 0) / 10 + 0.5)))
+    and (tonumber(linearParts[9]) or 0) == math.max(30, math.min(3600,
+      math.floor((tonumber(linearParts[8]) or 0) / 10 + 0.5)))
+    and (linearParts[6] or ""):find("Больница", 1, true) ~= nil
+    and (linearParts[6] or ""):find("Склад bad X", 1, true) ~= nil
+    and not (linearParts[6] or ""):find("|", 1, true)
+    and not (linearParts[6] or ""):find("\n", 1, true)
+    and not (linearParts[10] or ""):find("|", 1, true)
+  local poiRingOk = #ringParts == 10 and ringParts[1] == "ring" and ringParts[2] == "1"
+    and busDirectionLabelsOk(ringParts[3], ringParts[7])
+    and ringParts[3]:sub(1, #"Кольцевой через ") == "Кольцевой через "
+    and ringParts[7]:sub(1, #"Обратное кольцо через ") == "Обратное кольцо через "
+    and #ringA == 5 and #ringB == 5
+    and ringA[1][4] == "s" and ringA[5][4] == "f"
+    and ringB[1][4] == "s" and ringB[5][4] == "f"
+    and approx(tonumber(ringA[1][1]) or -1, tonumber(ringA[5][1]) or -2)
+    and approx(tonumber(ringA[1][2]) or -1, tonumber(ringA[5][2]) or -2)
+    and approx(tonumber(ringB[1][1]) or -1, tonumber(ringA[1][1]) or -2)
+    and approx(tonumber(ringB[2][1]) or -1, tonumber(ringA[4][1]) or -2)
+    and sumLegs(ringA) == (tonumber(ringParts[4]) or -1)
+    and sumLegs(ringB) == (tonumber(ringParts[8]) or -1)
+  report("bus_route_poi_mode_linear_and_ring_approx",
+    poiLinearOk and poiRingOk,
+    "routes=" .. tostring(#poiRoutes) .. " lin=" .. tostring(#linearParts)
+      .. "/" .. tostring(#linearA) .. " ring=" .. tostring(#ringParts)
+      .. "/" .. tostring(#ringA) .. " la=" .. table.concat(linearParts, "||"))
+
+  -- 9.3 Graph mode: bound to road nodes, approx=0, line planner distances
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local graphCoords = {
+    { 0, 0 }, { 600, 0 }, { 600, 500 }, { 0, 500 },
+  }
+  local graphNodes = {}
+  for i, c in ipairs(graphCoords) do
+    graphNodes["n" .. i] = { pos = { x = c[1], y = c[2], z = 0 }, links = {} }
+  end
+  for i = 1, 4 do
+    for j = 1, 4 do
+      if i ~= j then
+        graphNodes["n" .. i].links["n" .. j] = { drivability = 1 }
+      end
+    end
+  end
+  mapData.nodes = graphNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local names = { "A", "B", "C", "D" }
+      local out = {}
+      for i, c in ipairs(graphCoords) do
+        out[#out + 1] = {
+          markerInfo = { bigmapMarker = { pos = { x = c[1], y = c[2], z = 0 }, name = names[i] } },
+        }
+      end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4")
+  local graphRoutes = sentData("ke_bus_route")
+  local gLin = graphRoutes[1] and split(graphRoutes[1]) or {}
+  local gRing = graphRoutes[2] and split(graphRoutes[2]) or {}
+  local gLinA = busStopRecords(gLin[6])
+  local gLinB = busStopRecords(gLin[10])
+  local gRingA = busStopRecords(gRing[6])
+  local gRingB = busStopRecords(gRing[10])
+  local gLinOK = #graphRoutes == 2 and #gLin == 10 and gLin[1] == "linear"
+    and gLin[2] == "0" and #gLinA == 4 and #gLinB == 4
+    and approx(tonumber(gLinA[1][1]) or -1, 0) and approx(tonumber(gLinA[1][2]) or -1, 0)
+    and sumLegs(gLinA) == (tonumber(gLin[4]) or -1)
+    and sumLegs(gLinB) == (tonumber(gLin[8]) or -1)
+    and (tonumber(gLin[5]) or 0) == math.max(30, math.min(3600,
+      math.floor((tonumber(gLin[4]) or 0) / 12 + 0.5)))
+    and approx(tonumber(gLinB[1][1]) or -1, tonumber(gLinA[4][1]) or -2)
+    and approx(tonumber(gLinB[4][1]) or -1, tonumber(gLinA[1][1]) or -2)
+  local gRingOK = #gRing == 10 and gRing[1] == "ring" and gRing[2] == "0"
+    and #gRingA == 5 and #gRingB == 5
+    and approx(tonumber(gRingA[1][1]) or -1, tonumber(gRingA[5][1]) or -2)
+    and sumLegs(gRingA) == (tonumber(gRing[4]) or -1)
+    and sumLegs(gRingB) == (tonumber(gRing[8]) or -1)
+  report("bus_route_graph_mode_linear_and_ring",
+    gLinOK and gRingOK,
+    "routes=" .. tostring(#graphRoutes) .. " lin=" .. table.concat(gLin, "||"))
+
+  -- 9.4 offers/start/state snapshot, seq/trip idempotency
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 0, y = 0, z = 0 })
+  local offer1 = "O1,L1,7,linear,0,Вокзал → Парк,Парк,4,1200,120,150,1,100,200,5,Вокзал"
+  local offer2 = "O2,L2,12,ring,1,Обратное кольцо через Склад,Вокзал,5,2400,240,300,0,300,400,6,Вокзал,Склад"
+  M.onMission("bus_offers|" .. offer1 .. ";" .. offer2)
+  local offSnap = lastGui("KunetskaMissionBus")
+  local offOk = offSnap and #offSnap.offers == 2
+    and offSnap.offers[1].offer_id == "O1" and offSnap.offers[1].route_no == "7"
+    and offSnap.offers[1].reverse == false and offSnap.offers[1].approx == true
+    and offSnap.offers[1].first_label == "Вокзал"
+    and offSnap.offers[1].via_label == ""
+    and offSnap.offers[2].route_no == "12К" and offSnap.offers[2].reverse == true
+    and offSnap.offers[2].approx == false and offSnap.offers[2].via_label == "Склад"
+    and M._bus.offers[1].x == 100 and M._bus.offers[1].y == 200 and M._bus.offers[1].z == 5
+
+  local stops4 = "0,0,0,s,0,Старт;500,0,0,m,400,Парк;1000,500,0,m,500,Склад;500,500,0,f,400,Финиш"
+  M.onMission("bus_start|T1|L1|7|linear|0|Вокзал → Парк|Парк|4|1200|100|150|1|" .. stops4)
+  local startSnap = lastGui("KunetskaMissionBus")
+  local startOk = startSnap and startSnap.active == true and startSnap.trip_id == "T1"
+    and startSnap.route and startSnap.route.id == "L1" and startSnap.route.line_no == "7"
+    and startSnap.route.route_no == "7" and startSnap.route.kind == "linear"
+    and startSnap.route.reverse == false and startSnap.route.approx == true
+    and startSnap.route.terminal == "Парк"
+    and startSnap.route.via_label == "Парк"
+    and #startSnap.route.stops == 4 and startSnap.stops_total == 4
+    and startSnap.route.stops[1].id == "1" and startSnap.route.stops[1].index == 1
+    and startSnap.route.stops[1].label == "Старт" and startSnap.route.stops[1].flags == "s"
+    and startSnap.route.stops[1].state == "active"
+    and startSnap.route.stops[2].state == "future"
+    and startSnap.stop_index == 1 and startSnap.phase == "to_stop"
+    and startSnap.distance_next_m == 0 and startSnap.distance_end_m == 0
+    and #startSnap.offers == 0 and startSnap.result == nil
+    and type(startSnap.penalties) == "table" and #startSnap.penalties == 0
+    and startSnap.shift.trips == 0 and startSnap.shift.total == 0
+
+  M.onMission("bus_state|T1|1|to_stop|1|4|afff|0|20|800|wait|12|15|5|0||0|closed|0|10")
+  local stSnap = lastGui("KunetskaMissionBus")
+  local stateOk = stSnap and stSnap.active == true
+    and stSnap.route.stops[1].state == "active"
+    and stSnap.route.stops[2].state == "future"
+    and approx(stSnap.timer.left, 12) and stSnap.timer.kind == "wait"
+    and approx(stSnap.timer.limit, 15)
+    and stSnap.onboard == 0 and stSnap.capacity == 20
+    and stSnap.distance_end_m == 800
+    and stSnap.shift.trips == 0 and stSnap.shift.total == 10
+    and M._bus.seq == 1
+
+  M.onMission("bus_state|T1|1|to_stop|1|4|ffff|9|20|9999|wait|1|1|1|99||0|open|7|77")
+  local dupIgnored = M._bus.seq == 1 and M._bus.onboard == 0 and M._bus.score == 0
+    and M._bus.stars == 5 and M._bus.shiftTrips == 0
+  M.onMission("bus_state|T1|0|to_stop|1|4|ffff|9|20|9999|wait|1|1|1|99||0|open|7|77")
+  local oldIgnored = M._bus.onboard == 0 and M._bus.score == 0
+  M.onMission("bus_state|T_STALE|2|service|2|4|paff|9|20|1|dwell|1|1|1|99||0|open|7|77")
+  local tripIgnored = M._bus.phase == "to_stop" and M._bus.stopIndex == 1
+
+  M.onMission("bus_state|T1|2|service|2|4|paff|3|20|600|dwell|10|20|4|55|damage:2;harsh:0.5|1|open|1|10")
+  local svcSnap = lastGui("KunetskaMissionBus")
+  local serviceOk = svcSnap and svcSnap.phase == "service" and svcSnap.stop_index == 2
+    and svcSnap.route.stops[1].state == "passed"
+    and svcSnap.route.stops[2].state == "active"
+    and svcSnap.route.stops[3].state == "future"
+    and svcSnap.route.stops[4].state == "future"
+    and svcSnap.onboard == 3 and svcSnap.capacity == 20
+    and svcSnap.doors == "open"
+    and svcSnap.timer.kind == "dwell" and approx(svcSnap.timer.left, 10)
+    and approx(svcSnap.timer.limit, 20)
+    and svcSnap.stars == 4 and svcSnap.score == 55
+    and #svcSnap.penalties == 2 and svcSnap.penalties[1] == "damage:2"
+    and svcSnap.penalties[2] == "harsh:0.5"
+    and svcSnap.missed_stops == 1 and svcSnap.shift.trips == 1
+    and M._bus.serviceStarted == true
+  report("bus_offers_start_state_snapshot_and_idempotency",
+    offOk and startOk and stateOk and dupIgnored and oldIgnored and tripIgnored and serviceOk,
+    "off=" .. tostring(offOk) .. " start=" .. tostring(startOk) .. " state=" .. tostring(stateOk)
+      .. " dup=" .. tostring(dupIgnored) .. " old=" .. tostring(oldIgnored)
+      .. " trip=" .. tostring(tripIgnored) .. " svc=" .. tostring(serviceOk))
+
+  -- 9.5 result / continuation / idle / cancel / error
+  M.onMission("bus_result|T1|L1|7|linear|0|Вокзал → Парк|Парк|completed|140|5|4|4|21|1|damage:2;missed_stop:1|1|10")
+  local resSnap = lastGui("KunetskaMissionBus")
+  local resultOk = resSnap and resSnap.active == false and resSnap.trip_id == nil
+    and resSnap.route == nil and resSnap.stop_index == 0 and resSnap.stops_total == 0
+    and resSnap.phase == "" and resSnap.doors == "closed"
+    and resSnap.timer.kind == "" and approx(resSnap.timer.left, 0)
+    and #resSnap.offers == 0
+    and resSnap.result and resSnap.result.trip_id == "T1"
+    and resSnap.result.route_no == "7" and resSnap.result.reason == "completed"
+    and resSnap.result.score == 140 and resSnap.result.stars == 5
+    and resSnap.result.stops_done == 4 and resSnap.result.stops_total == 4
+    and resSnap.result.passengers == 21 and resSnap.result.missed_stops == 1
+    and type(resSnap.result.penalties) == "table"
+    and resSnap.result.penalties[1] == "damage:2"
+    and resSnap.result.penalties[2] == "missed_stop:1"
+    and resSnap.result.shift_trips == 1 and resSnap.result.shift_total == 10
+    and resSnap.shift.trips == 1 and resSnap.shift.total == 10
+
+  fakeClock = 200
+  M.onMission("bus_continuation|O2|L2|12|ring|1|Обратное кольцо через Склад|Вокзал|5|2400|240|300|0|45|1|10")
+  local contSnap = lastGui("KunetskaMissionBus")
+  local contOk = contSnap and contSnap.continuation
+    and contSnap.continuation.offer_id == "O2"
+    and contSnap.continuation.route_no == "12К"
+    and contSnap.continuation.reverse == true
+    and contSnap.continuation.approx == false
+    and contSnap.continuation.seconds_left == 45
+    and contSnap.continuation.shift_trips == 1 and contSnap.continuation.shift_total == 10
+  guiEvents = {}
+  fakeClock = 210
+  M._busTick(0.1)
+  local contTickSnap = lastGui("KunetskaMissionBus")
+  local contTickOk = contTickSnap and contTickSnap.continuation
+    and contTickSnap.continuation.seconds_left == 35
+  M.onMission("bus_continuation|none")
+  local contNoneOk = M._bus.continuation == nil
+    and lastGui("KunetskaMissionBus").continuation == nil
+  M.onMission("bus_idle|3|8")
+  local idleSnap = lastGui("KunetskaMissionBus")
+  local idleOk = idleSnap and idleSnap.active == false and idleSnap.result == nil
+    and idleSnap.continuation == nil and #idleSnap.offers == 0
+    and idleSnap.error == nil and idleSnap.shift.trips == 3 and idleSnap.shift.total == 8
+  M.onMission("bus_offers|" .. offer1)
+  M.onMission("bus_cancel|race|")
+  local cancelSnap = lastGui("KunetskaMissionBus")
+  local cancelOk = cancelSnap and cancelSnap.active == false and cancelSnap.result == nil
+    and cancelSnap.continuation == nil and #cancelSnap.offers == 0
+    and cancelSnap.shift.trips == 3
+
+  M.onMission("bus_offers|" .. offer1)
+  M.onMission("bus_error|route_failed|no_route")
+  local errSnap = lastGui("KunetskaMissionBus")
+  local errOk = errSnap and errSnap.error and errSnap.error.code == "route_failed"
+    and errSnap.error.detail == "no_route" and #errSnap.offers == 1
+  M.onMission("bus_start|T2|L2|12|ring|1|B → A|A|2|1000|100|100|0|0,0,0,s,0,A;500,0,0,f,500,B")
+  local errClearedStart = lastGui("KunetskaMissionBus").error == nil
+  M.onMission("bus_error|busy|locked")
+  local errActiveSnap = lastGui("KunetskaMissionBus")
+  local errActiveOk = errActiveSnap.error and errActiveSnap.error.code == "busy"
+    and errActiveSnap.active == true and errActiveSnap.trip_id == "T2"
+  report("bus_result_continuation_idle_cancel_error",
+    resultOk and contOk and contTickOk and contNoneOk and idleOk and cancelOk
+      and errOk and errClearedStart and errActiveOk,
+    "res=" .. tostring(resultOk) .. " cont=" .. tostring(contOk)
+      .. " tick=" .. tostring(contTickOk) .. " none=" .. tostring(contNoneOk)
+      .. " idle=" .. tostring(idleOk) .. " cancel=" .. tostring(cancelOk)
+      .. " err=" .. tostring(errOk) .. " cleared=" .. tostring(errClearedStart)
+      .. " active=" .. tostring(errActiveOk))
+
+  -- 9.6 tick: arrival + retry + skip
+  resetState()
+  vehicle = makeVehicle({ x = 2, y = 0, z = 0, vx = 0, vy = 0, vz = 0 })
+  fakeClock = 100
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  sent = {}
+  fakeClock = 100.6
+  M._busTick(0.1)
+  local arrive1 = sentData("ke_bus_arrive")
+  local firstNear = #arrive1 == 1 and arrive1[1] == "T|1|2.00|0.00|0.00"
+    and M._bus.distanceNext and M._bus.distanceNext > 0
+  local distSnap = lastGui("KunetskaMissionBus")
+  local distOk = distSnap and distSnap.distance_next_m == M._bus.distanceNext
+  fakeClock = 100.7
+  M._busTick(0.1)
+  local stillOne = #sentData("ke_bus_arrive") == 1
+  fakeClock = 103.2
+  M._busTick(0.1)
+  local afterRetry = sentData("ke_bus_arrive")
+  local retryOk = #afterRetry == 2
+  report("bus_tick_arrival_retry_and_distance",
+    firstNear and distOk and stillOne and retryOk,
+    "near=" .. tostring(firstNear) .. " dist=" .. tostring(distOk)
+      .. " still=" .. tostring(stillOne) .. " retry=" .. tostring(#afterRetry))
+
+  local skipStops = "0,0,0,s,0,A;500,0,0,m,500,B;700,0,0,m,200,C;2000,0,0,f,1300,D"
+  local skipStopsFar = "0,0,0,s,0,A;500,0,0,m,500,B;1500,0,0,m,1000,C;2000,0,0,f,500,D"
+  local function runBusSkip(px, py, approxFlag, stopIndex, ticks, vx, stopList)
+    resetState()
+    vehicle = makeVehicle({ x = px, y = py, z = 0, vx = vx or 10, vy = 0, vz = 0 })
+    fakeClock = 110
+    local approxField = approxFlag and "1" or "0"
+    M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|" .. approxField
+      .. "|" .. (stopList or skipStops))
+    local states = stopIndex == 1 and "afff" or "paff"
+    M.onMission("bus_state|T|1|to_stop|" .. tostring(stopIndex)
+      .. "|4|" .. states .. "|0|20|500|wait|20|30|5|0||0|closed|0|0")
+    sent = {}
+    for i = 1, (ticks or 1) do
+      fakeClock = 110 + (i - 1) * 0.6
+      M._busTick(0.1)
+    end
+    return sentData("ke_bus_skip")
+  end
+  local skipApproach = runBusSkip(300, 0, false, 2)
+  local skipDetour = runBusSkip(400, 100, false, 2)
+  local skipStopOne = runBusSkip(620, 0, false, 1)
+  local skipProgress = runBusSkip(620, 0, false, 2, 2)
+  local skipApprox = runBusSkip(620, 0, true, 2)
+  local skipTowardNext = runBusSkip(620, 0, false, 2, 1, 10, skipStopsFar)
+  local skipAwayNext = runBusSkip(620, 0, false, 2, 1, -10, skipStopsFar)
+  local skipOk = #skipProgress == 1 and skipProgress[1] == "T|2"
+    and #skipTowardNext == 1 and skipTowardNext[1] == "T|2"
+    and #skipApproach == 0 and #skipDetour == 0 and #skipStopOne == 0
+    and #skipApprox == 0 and #skipAwayNext == 0
+  report("bus_tick_skip_intermediate_only_once",
+    skipOk,
+    "progress=" .. table.concat(skipProgress, ",")
+      .. " toward=" .. #skipTowardNext .. " away=" .. #skipAwayNext
+      .. " approach=" .. #skipApproach .. " detour=" .. #skipDetour
+      .. " first=" .. #skipStopOne .. " approx=" .. #skipApprox)
+
+  -- 9.7 service doors (bus right passenger doors only) and dummy seats
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus", x = 0, y = 0, z = 0 })
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "p1", isDriver = false, occupied = false },
+    { seatId = "p2", isDriver = false, occupied = false },
+    { seatId = "p3", isDriver = false, occupied = false },
+    { seatId = "p4", isDriver = false, occupied = false },
+    { seatId = "p5", isDriver = false, occupied = false },
+    { seatId = "p6", isDriver = false, occupied = false },
+  }
+  fakeClock = 120
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  M.onMission("bus_state|T|1|service|1|4|afff|6|6|0|dwell|5|10|5|0||0|open|0|0")
+  M._busTick(0.1)
+  local busControllers = {
+    "door_FL_coupler", "door_FR_coupler", "door_RL_coupler", "door_RR_coupler",
+    "trunkCoupler", "hoodLatchCoupler",
+  }
+  local openCmd = vehicleCommands[#vehicleCommands] or ""
+  local openCalls = runDoorCommand(openCmd, busControllers)
+  local openOk = openCalls and #openCalls == 2
+  if openOk then
+    table.sort(openCalls)
+    openOk = openCalls[1] == "door_FR_coupler:detach"
+      and openCalls[2] == "door_RR_coupler:detach"
+  end
+  local firstDoorCount = #vehicleCommands
+  local dummiesOk = #seatLogs.setCalls == 4 and #M._bus.dummySeats == 4
+    and seatLogs.setCalls[1].vehId == "veh-bus" and seatLogs.setCalls[1].weight == 80
+  fakeClock = 120.7
+  M._busTick(0.1)
+  local noRepeatDoor = #vehicleCommands == firstDoorCount
+  local noExtraDummy = #seatLogs.setCalls == 4
+  -- onboard shrinks -> extra dummies removed, existing kept
+  M.onMission("bus_state|T|2|service|2|4|paff|1|6|0|dwell|5|10|5|0||0|open|0|0")
+  fakeClock = 121
+  M._busTick(0.1)
+  local shrunkOk = #seatLogs.setCalls == 4 and #seatLogs.clearCalls == 3
+    and #M._bus.dummySeats == 1
+  local cmdsAfterStop = #vehicleCommands
+  local closedOnStopChange = M._bus.doorCmdState == "closed"
+    and #vehicleCommands == cmdsAfterStop
+  M.onMission("bus_state|T|3|to_stop|2|4|paff|1|6|0|wait|5|10|5|0||0|closed|0|0")
+  fakeClock = 121.1
+  M._busTick(0.1)
+  local closedOk = closedOnStopChange and M._bus.doorCmdState == "closed"
+    and #vehicleCommands == cmdsAfterStop
+  M.onMission("bus_result|T|L|1|linear|0|A → D|D|completed|100|5|4|4|6|0||0|0")
+  local clearedOnResult = #seatLogs.clearCalls == 4 and #M._bus.dummySeats == 0
+  report("bus_tick_doors_and_dummy_seats",
+    openOk and dummiesOk and noRepeatDoor and noExtraDummy and shrunkOk and closedOk and clearedOnResult,
+    "open=" .. tostring(openOk) .. " dummies=" .. tostring(dummiesOk)
+      .. " noRep=" .. tostring(noRepeatDoor) .. " noDup=" .. tostring(noExtraDummy)
+      .. " shrunk=" .. tostring(shrunkOk) .. " closed=" .. tostring(closedOk)
+      .. " cleared=" .. tostring(clearedOnResult))
+
+  -- 9.8 damage / harsh only after service; baseline ignores pre-service damage
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 0, deformation = 0, vx = 10 })
+  fakeClock = 100
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  sent = {}
+  M._busTick(0.05)
+  vehicle.sectionDamage = 5
+  vehicle.vx = 30
+  fakeClock = 100.05
+  M._busTick(0.05)
+  local preServiceSilent = countSent("ke_bus_damage") == 0
+  M.onMission("bus_state|T|1|service|1|4|afff|0|20|0|dwell|5|10|5|0||0|open|0|0")
+  fakeClock = 100.1
+  M._busTick(0.05)
+  local baselineSilent = countSent("ke_bus_damage") == 0 and approx(M._bus.dmgPrev, 5)
+  vehicle.sectionDamage = 6.5
+  vehicle.vx = 35
+  fakeClock = 100.15
+  M._busTick(0.05)
+  local afterHarsh = sentData("ke_bus_damage")
+  local harsh1Ok = #afterHarsh == 1 and afterHarsh[1] == "T|1|0.5|harsh"
+  vehicle.vx = 40
+  fakeClock = 101.2
+  M._busTick(0.05)
+  local harsh2Ok = #sentData("ke_bus_damage") == 2
+    and sentData("ke_bus_damage")[2] == "T|2|0.5|harsh"
+  fakeClock = 102.3
+  M._busTick(0.05)
+  local afterDamage = sentData("ke_bus_damage")
+  local damageOk = #afterDamage == 3 and afterDamage[3] == "T|3|1.5"
+    and M._bus.damageSeq == 3
+  vehicle.sectionDamage = 7.1
+  fakeClock = 104.4
+  M._busTick(0.05)
+  local subOneOk = #sentData("ke_bus_damage") == 3 and approx(M._bus.dmgPrev, 7.1)
+  M.onMission("bus_result|T|L|1|linear|0|A → D|D|completed|100|5|4|4|0|0||0|0")
+  local resetAfterResult = M._bus.serviceStarted == false and M._bus.damageSeq == 0
+    and M._bus.dmgPrev == nil
+  report("bus_damage_harsh_after_service_only",
+    preServiceSilent and baselineSilent and harsh1Ok and harsh2Ok and damageOk
+      and subOneOk and resetAfterResult,
+    "pre=" .. tostring(preServiceSilent) .. " baseline=" .. tostring(baselineSilent)
+      .. " h1=" .. tostring(harsh1Ok) .. " h2=" .. tostring(harsh2Ok)
+      .. " dmg=" .. tostring(damageOk) .. " sub=" .. tostring(subOneOk)
+      .. " reset=" .. tostring(resetAfterResult)
+      .. " all=" .. table.concat(sentData("ke_bus_damage"), ","))
+
+  -- 9.9 accept approach distance, continue/decline/cancel/end_shift bridges
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local offerAccept = "O1,L1,7,linear,0,A → B,B,4,1200,120,150,0,300,400,0,A"
+  local offerNoCoords = "O3,L3,12,ring,1,Обратное кольцо через Склад,Вокзал,5,2400,240,300,0,,,,Вокзал"
+  M.onMission("bus_offers|" .. offerAccept .. ";" .. offerNoCoords)
+  sent = {}
+  local okAccept = ke_bus_accept("O1")
+  local acceptLine = sentData("ke_bus_accept")[1]
+  setMissionPlanner("bogus")
+  sent = {}
+  ke_bus_accept("O1")
+  local acceptBogus = sentData("ke_bus_accept")[1]
+  sent = {}
+  ke_bus_accept("O3")
+  local acceptNoCoords = sentData("ke_bus_accept")[1]
+  local okContinue = ke_bus_continue("O2")
+  local okDecline = ke_bus_decline("O1")
+  local okCancel = ke_bus_cancel()
+  local okEnd = ke_bus_end_shift()
+  local allEvents = {}
+  for _, item in ipairs(sent) do allEvents[#allEvents + 1] = item.name .. "=" .. item.data end
+  report("bus_bridges_accept_continue_decline_cancel_end_shift",
+    okAccept and acceptLine == "O1|500" and acceptBogus == "O1|650"
+      and acceptNoCoords == "O3" and okContinue and okDecline and okCancel and okEnd
+      and sentData("ke_bus_continue")[1] == "O2"
+      and sentData("ke_bus_decline")[1] == "O1"
+      and sentData("ke_bus_cancel")[1] == ""
+      and sentData("ke_bus_end_shift")[1] == "",
+    table.concat(allEvents, ","))
+
+  -- 9.10 HUD ready replays bus snapshot and sends hello
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("bus_offers|" .. offer1)
+  guiEvents = {}
+  sent = {}
+  M.ke_mission_hud_ready()
+  local readySnap = lastGui("KunetskaMissionBus")
+  local hello = sentData("ke_bus_hello")
+  report("bus_hud_ready_replays_snapshot_and_hello",
+    readySnap ~= nil and #readySnap.offers == 1 and #hello == 1 and hello[1] == "1",
+    "snap=" .. tostring(readySnap ~= nil) .. " hello=" .. tostring(hello[1]))
+
+  -- 9.11 modules off resets bus, blocks tick and bridges
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus", x = 0, y = 0, z = 0 })
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "p1", isDriver = false, occupied = false },
+    { seatId = "p2", isDriver = false, occupied = false },
+  }
+  M.onMission("bus_offers|" .. offer1)
+  M.onMission("bus_start|T|L|1|linear|0|A → B|B|2|1000|100|100|0|0,0,0,s,0,A;500,0,0,f,500,B")
+  M.onMission("bus_state|T|1|service|1|2|af|2|2|0|dwell|5|10|5|0||0|open|1|3")
+  fakeClock = 150
+  M._busTick(0.1)
+  local hadDummies = #M._bus.dummySeats == 2
+  local hadBusMarker = M._markerState.bus ~= nil and M._bus.target ~= nil
+  local navCleared = false
+  local realSetPathOff = core_groundMarkers.setPath
+  core_groundMarkers.setPath = function(path)
+    if path == nil then navCleared = true end
+    return realSetPathOff(path)
+  end
+  guiEvents = {}
+  sent = {}
+  M.ke_modules("hud=1;time=1;missions=0")
+  core_groundMarkers.setPath = realSetPathOff
+  local offSnap = lastGui("KunetskaMissionBus")
+  local offResetOk = M.modulesMissions == false and hadDummies and hadBusMarker
+    and M._bus.active == false and #M._bus.offers == 0 and M._bus.result == nil
+    and M._bus.continuation == nil and #M._bus.stops == 0 and #M._bus.dummySeats == 0
+    and #seatLogs.clearCalls >= 2 and offSnap ~= nil and offSnap.active == false
+    and M._bus.target == nil and M._markerState.bus == nil
+    and M._bus.doorCmdState == "closed" and navCleared and #sent == 0
+  M._bus.active = true
+  M._bus.stopIndex = 1
+  M._bus.phase = "to_stop"
+  M._bus.tripId = "T"
+  M._bus.stops = { { x = 0, y = 0, z = 0, flags = "s", label = "A" } }
+  sent = {}
+  guiEvents = {}
+  fakeClock = 300
+  M._busTick(0.1)
+  local offTickOk = #sent == 0 and countGui("KunetskaMissionBus") == 0
+    and M._bus.active == false
+  local b1 = ke_bus_start()
+  local b2 = ke_bus_accept("O1")
+  local b3 = ke_bus_continue("O1")
+  local b4 = ke_bus_decline("O1")
+  local b5 = ke_bus_cancel()
+  local b6 = ke_bus_end_shift()
+  local offBridgesOk = not b1 and not b2 and not b3 and not b4 and not b5 and not b6
+    and #sent == 0
+  report("bus_modules_off_resets_and_blocks_tick_bridges",
+    offResetOk and offTickOk and offBridgesOk,
+    "reset=" .. tostring(offResetOk) .. " tick=" .. tostring(offTickOk)
+      .. " bridges=" .. tostring(offBridgesOk))
+  M.ke_modules("hud=1;time=1;missions=1")
+
+  local function runBusNewTests()
+  local function busPoi(x, y, label)
+    return { markerInfo = { bigmapMarker = { pos = { x = x, y = y, z = 0 }, name = label } } }
+  end
+
+  -- 9.12 bus_request 4 fields: max_dist, max_stops <= 6, min clamp
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return { busPoi(100, 0, "A"), busPoi(600, 0, "B"), busPoi(2000, 0, "C") }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|2|3|900")
+  local distRoutes = sentData("ke_bus_route")
+  local distLin = distRoutes[1] and split(distRoutes[1]) or {}
+  local distStops = busStopRecords(distLin[6])
+  local maxDistOk = #distRoutes == 1 and distLin[1] == "linear"
+    and distLin[2] == "1" and #distStops == 2
+    and sumLegs(distStops) <= 900 and (tonumber(distLin[4]) or 9999) <= 900
+    and M._bus.error == nil and M._bus.browsing == true
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local ringPois = {}
+  for i = 1, 8 do
+    local a = (i - 1) * math.pi / 4
+    ringPois[#ringPois + 1] = busPoi(math.cos(a) * 1000, math.sin(a) * 1000, "P" .. i)
+  end
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function() return ringPois end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|9|15000")
+  local clampRoutes = sentData("ke_bus_route")
+  local clampLin = clampRoutes[1] and split(clampRoutes[1]) or {}
+  local clampRecs = busStopRecords(clampLin[6])
+  local clampUpperOk = #clampRecs >= 3 and #clampRecs <= 6
+  sent = {}
+  M.onMission("bus_request|6|1|15000")
+  local minClampRoutes = sentData("ke_bus_route")
+  local minClampLin = minClampRoutes[1] and split(minClampRoutes[1]) or {}
+  local minClampRecs = busStopRecords(minClampLin[6])
+  local clampLowerOk = #minClampRecs == 6
+  report("bus_request_max_dist_and_stop_clamp",
+    maxDistOk and clampUpperOk and clampLowerOk,
+    "dist=" .. tostring(maxDistOk) .. " upper=" .. tostring(clampUpperOk)
+      .. "/" .. tostring(#clampRecs) .. " lower=" .. tostring(clampLowerOk)
+      .. "/" .. tostring(#minClampRecs))
+
+  -- 9.13 route_failed reports server, clears offers/browsing, preserves error
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return { busPoi(1000, 0, "A"), busPoi(2000, 0, "B") }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|2|3|100")
+  local failEvents = sentData("ke_bus_route_failed")
+  local failSnap = lastGui("KunetskaMissionBus")
+  local failRouteOk = #failEvents == 1 and failEvents[1] == "route_failed|max_dist"
+    and M._bus.error and M._bus.error.code == "route_failed"
+    and M._bus.error.detail == "max_dist" and #M._bus.offers == 0
+    and M._bus.browsing == false and #sentData("ke_bus_route") == 0
+    and failSnap and failSnap.error and failSnap.error.code == "route_failed"
+    and failSnap.browsing == false
+  M.onMission("bus_offers|")
+  local keepErrorOk = M._bus.error and M._bus.error.code == "route_failed"
+    and M._bus.browsing == false
+  M.onMission("bus_offers|" .. offer1)
+  local offerClearsError = M._bus.error == nil and #M._bus.offers == 1
+  M._bus.browsing = true
+  M.onMission("bus_error|busy|locked")
+  local busyClearsBrowsing = M._bus.error and M._bus.error.code == "busy"
+    and M._bus.browsing == false and lastGui("KunetskaMissionBus").browsing == false
+  report("bus_route_failed_reports_and_clears_browsing",
+    failRouteOk and keepErrorOk and offerClearsError and busyClearsBrowsing,
+    "fail=" .. tostring(failRouteOk) .. " keep=" .. tostring(keepErrorOk)
+      .. " offer=" .. tostring(offerClearsError) .. " busy=" .. tostring(busyClearsBrowsing)
+      .. " ev=" .. tostring(failEvents[1]))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function() return {} end,
+  }
+  sent = {}
+  M.onMission("bus_request|2|3|900")
+  local noPoiOk = sentData("ke_bus_route_failed")[1] == "no_graph_no_pois|0"
+    and M._bus.error and M._bus.error.code == "no_graph_no_pois"
+    and M._bus.browsing == false and #M._bus.offers == 0
+  resetState()
+  vehicle = nil
+  sent = {}
+  M.onMission("bus_request|2|3|900")
+  local noPosOk = sentData("ke_bus_route_failed")[1] == "no_position|no_vehicle"
+    and M._bus.error and M._bus.error.code == "no_position"
+    and M._bus.browsing == false and #M._bus.offers == 0
+  report("bus_route_failed_no_pois_and_no_position",
+    noPoiOk and noPosOk,
+    "poi=" .. tostring(noPoiOk) .. " pos=" .. tostring(noPosOk))
+
+  -- 9.14 GPS and markers for bus stops; mission/race priority preserved
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local stops3 = "100,0,0,s,0,A;500,0,0,m,400,B;900,0,0,f,400,C"
+  local navPaths = {}
+  local realSetPathBus = core_groundMarkers.setPath
+  core_groundMarkers.setPath = function(path)
+    navPaths[#navPaths + 1] = path or false
+    return realSetPathBus(path)
+  end
+  M.onMission("bus_start|T|L|1|linear|0|A → C|C|3|900|100|100|0|" .. stops3)
+  local pStart = navPaths[#navPaths]
+  local busMarker = M._markerState.bus
+  local appliedStart = markerLogs.applied[#markerLogs.applied]
+  local navStartOk = M._bus.target and approx(M._bus.target.x, 100)
+    and type(pStart) == "table" and pStart[1] and approx(pStart[1].x, 100)
+    and busMarker ~= nil and appliedStart and appliedStart.info
+    and appliedStart.info.pos and approx(appliedStart.info.pos.x, 100)
+  M.onMission("bus_state|T|1|to_stop|2|3|paf|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local pMove = navPaths[#navPaths]
+  local appliedMove = markerLogs.applied[#markerLogs.applied]
+  local navMoveOk = M._bus.target and approx(M._bus.target.x, 500)
+    and type(pMove) == "table" and pMove[1] and approx(pMove[1].x, 500)
+    and M._markerState.bus == busMarker
+    and appliedMove and appliedMove.info and appliedMove.info.pos
+    and approx(appliedMove.info.pos.x, 500)
+  M.onMission("bus_state|T|2|service|2|3|paf|3|20|0|dwell|10|20|5|0||0|open|0|0")
+  local pService = navPaths[#navPaths]
+  local navServiceOk = M._bus.target and approx(M._bus.target.x, 500)
+    and type(pService) == "table" and pService[1] and approx(pService[1].x, 500)
+  M.onMission("bus_result|T|L|1|linear|0|A → C|C|completed|100|5|3|3|0|0||0|0")
+  local pResult = navPaths[#navPaths]
+  local navResultOk = M._bus.target == nil and M._markerState.bus == nil
+    and M._markerState.busKey == nil and pResult == false
+  M.onMission("bus_start|T|L|1|linear|0|A → C|C|3|900|100|100|0|" .. stops3)
+  M.onMission("bus_idle|2|5")
+  local pIdle = navPaths[#navPaths]
+  local navIdleOk = M._bus.target == nil and M._markerState.bus == nil
+    and pIdle == false
+  core_groundMarkers.setPath = realSetPathBus
+  report("bus_gps_marker_follows_stop_and_clears",
+    navStartOk and navMoveOk and navServiceOk and navResultOk and navIdleOk,
+    "start=" .. tostring(navStartOk) .. " move=" .. tostring(navMoveOk)
+      .. " svc=" .. tostring(navServiceOk) .. " result=" .. tostring(navResultOk)
+      .. " idle=" .. tostring(navIdleOk))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local prioPaths = {}
+  local realSetPathPrio = core_groundMarkers.setPath
+  core_groundMarkers.setPath = function(path)
+    prioPaths[#prioPaths + 1] = path or false
+    return realSetPathPrio(path)
+  end
+  M.onMission("bus_start|T|L|1|linear|0|A → C|C|3|900|100|100|0|" .. stops3)
+  M.onMission("start|taxi|econom|Anna|200|300|5")
+  local pTaxi = prioPaths[#prioPaths]
+  local taxiPriorityOk = type(pTaxi) == "table" and pTaxi[1]
+    and approx(pTaxi[1].x, 200) and M._markerState.mission ~= nil
+    and M._markerState.bus == nil
+  M.onMission("end|100|5|100|10|completed")
+  local pBack = prioPaths[#prioPaths]
+  local busRestoreOk = type(pBack) == "table" and pBack[1] and approx(pBack[1].x, 100)
+    and M._markerState.mission == nil and M._markerState.bus ~= nil
+  M._race.raceActive = true
+  M._race.checkpointsEnabled = true
+  M._race.checkpoints = { vec3(777, 0, 0) }
+  M._race.currentCpIdx = 1
+  M._updateActiveGpsTarget()
+  local pRace = prioPaths[#prioPaths]
+  local racePriorityOk = type(pRace) == "table" and pRace[1] and approx(pRace[1].x, 777)
+  M._race.raceActive = false
+  M._race.checkpointsEnabled = false
+  M._race.checkpoints = {}
+  M._updateActiveGpsTarget()
+  local pAfterRace = prioPaths[#prioPaths]
+  local raceRestoreOk = type(pAfterRace) == "table" and pAfterRace[1]
+    and approx(pAfterRace[1].x, 100)
+  core_groundMarkers.setPath = realSetPathPrio
+  report("bus_gps_priority_taxi_and_race",
+    taxiPriorityOk and busRestoreOk and racePriorityOk and raceRestoreOk,
+    "taxi=" .. tostring(taxiPriorityOk) .. " restore=" .. tostring(busRestoreOk)
+      .. " race=" .. tostring(racePriorityOk) .. " raceBack=" .. tostring(raceRestoreOk))
+
+  -- 9.15 repeat bus_start same trip keeps seq/timers/visuals
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus", x = 0, y = 0, z = 0 })
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "p1", isDriver = false, occupied = false },
+    { seatId = "p2", isDriver = false, occupied = false },
+    { seatId = "p3", isDriver = false, occupied = false },
+    { seatId = "p4", isDriver = false, occupied = false },
+    { seatId = "p5", isDriver = false, occupied = false },
+    { seatId = "p6", isDriver = false, occupied = false },
+  }
+  fakeClock = 200
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  M.onMission("bus_state|T|1|service|2|4|paff|4|6|500|dwell|10|20|5|0||0|open|1|10")
+  M._busTick(0.1)
+  local seqBefore = M._bus.seq
+  local deadlineBefore = M._bus.timerDeadline
+  local dummiesBefore = #M._bus.dummySeats
+  local doorBefore = M._bus.doorCmdState
+  local targetBefore = M._bus.target and M._bus.target.x
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1499|99|99|0|" .. stops4)
+  local repeatOk = M._bus.active == true and M._bus.seq == seqBefore
+    and M._bus.stopIndex == 2 and M._bus.timerDeadline == deadlineBefore
+    and M._bus.phase == "service" and M._bus.doorCmdState == doorBefore
+    and #M._bus.dummySeats == dummiesBefore and M._bus.serviceStarted == true
+    and M._bus.target and approx(M._bus.target.x, targetBefore)
+    and approx(M._bus.distance, 1499)
+  M.onMission("bus_start|T2|L|1|linear|0|A → D|D|4|1000|90|90|0|" .. stops4)
+  local newTripOk = M._bus.tripId == "T2" and M._bus.seq == -1
+    and M._bus.stopIndex == 1 and M._bus.phase == "to_stop"
+    and M._bus.doorCmdState == "closed" and #M._bus.dummySeats == 0
+    and M._bus.serviceStarted == false and M._bus.damageSeq == 0
+    and M._bus.timerKind == "" and M._bus.target
+    and approx(M._bus.target.x, 0)
+  report("bus_repeat_start_same_trip_keeps_state",
+    repeatOk and newTripOk,
+    "repeat=" .. tostring(repeatOk) .. " new=" .. tostring(newTripOk))
+
+  -- 9.16 cancel carries trip_id while active, empty otherwise
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  sent = {}
+  local cancelActiveCall = ke_bus_cancel()
+  local cancelActiveOk = cancelActiveCall and sentData("ke_bus_cancel")[1] == "T"
+  M.onMission("bus_result|T|L|1|linear|0|A → D|D|completed|100|5|4|4|0|0||0|0")
+  sent = {}
+  ke_bus_cancel()
+  local cancelResultOk = sentData("ke_bus_cancel")[1] == ""
+  M.onMission("bus_offers|" .. offer1)
+  sent = {}
+  ke_bus_cancel()
+  local cancelBrowseOk = sentData("ke_bus_cancel")[1] == ""
+  report("bus_cancel_payload_trip_vs_idle",
+    cancelActiveOk and cancelResultOk and cancelBrowseOk,
+    "active=" .. tostring(sentData("ke_bus_cancel")[1]) .. " result="
+      .. tostring(cancelResultOk) .. " browse=" .. tostring(cancelBrowseOk))
+
+  -- 9.17 dummy seats follow vehicle change; doors reopen on new service
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus-a", x = 0, y = 0, z = 0 })
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "p1", isDriver = false, occupied = false },
+    { seatId = "p2", isDriver = false, occupied = false },
+    { seatId = "p3", isDriver = false, occupied = false },
+    { seatId = "p4", isDriver = false, occupied = false },
+    { seatId = "p5", isDriver = false, occupied = false },
+    { seatId = "p6", isDriver = false, occupied = false },
+  }
+  fakeClock = 300
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  M.onMission("bus_state|T|1|service|1|4|afff|6|6|0|dwell|5|10|5|0||0|open|0|0")
+  M._busTick(0.1)
+  local firstVehicleDummies = #M._bus.dummySeats == 4
+  local clearBefore = #seatLogs.clearCalls
+  local setBefore = #seatLogs.setCalls
+  vehicle = makeVehicle({ id = "veh-bus-b", x = 0, y = 0, z = 0 })
+  M._busTick(0.2)
+  local newSets = {}
+  for i = setBefore + 1, #seatLogs.setCalls do
+    newSets[#newSets + 1] = seatLogs.setCalls[i]
+  end
+  local oldClears = {}
+  for i = clearBefore + 1, #seatLogs.clearCalls do
+    oldClears[#oldClears + 1] = seatLogs.clearCalls[i]
+  end
+  local changeOk = firstVehicleDummies and #newSets == 4 and #oldClears == 4
+  if changeOk then
+    for _, c in ipairs(oldClears) do
+      if c.vehId ~= "veh-bus-a" then changeOk = false end
+    end
+    for _, c in ipairs(newSets) do
+      if c.vehId ~= "veh-bus-b" then changeOk = false end
+    end
+  end
+  M.onMission("bus_state|T|2|to_stop|1|4|afff|6|6|0|wait|5|10|5|0||0|closed|0|0")
+  M._busTick(0.1)
+  local closedAfterToStop = M._bus.doorCmdState == "closed"
+  local cmdsClosed = #vehicleCommands
+  M.onMission("bus_state|T|3|service|1|4|afff|6|6|0|dwell|5|10|5|0||0|open|0|0")
+  M._busTick(0.1)
+  local reopenedOk = closedAfterToStop and M._bus.doorCmdState == "open"
+    and M._bus.doorOpenedStop == 1 and #vehicleCommands == cmdsClosed + 1
+  report("bus_dummy_seats_vehicle_change_and_door_reopen",
+    changeOk and reopenedOk,
+    "change=" .. tostring(changeOk) .. " reopen=" .. tostring(reopenedOk))
+
+  -- 9.18 timer deadline decay, continuation expiry, 0.5s HUD cadence, approx dist
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 10, z = 0, vx = 0, vy = 0, vz = 0 })
+  fakeClock = 400
+  M.onMission("bus_start|T|L|1|linear|0|A → C|C|3|900|100|100|1|" .. stops3)
+  M._busTick(0.1)
+  local expectedApprox = math.sqrt(100 * 100 + 10 * 10) * 1.3
+  local approxDistOk = approx(M._bus.distanceNext, expectedApprox)
+  M.onMission("bus_state|T|1|service|1|3|afff|0|20|0|dwell|10|20|5|0||0|open|0|0")
+  guiEvents = {}
+  fakeClock = 403
+  M._busTick(0.1)
+  local timerSnap = lastGui("KunetskaMissionBus")
+  local timerDecayOk = timerSnap and approx(timerSnap.timer.left, 7)
+    and approx(timerSnap.timer.limit, 20) and timerSnap.timer.kind == "dwell"
+  local firstEmitCount = countGui("KunetskaMissionBus")
+  fakeClock = 403.2
+  M._busTick(0.1)
+  local noEarlyEmit = countGui("KunetskaMissionBus") == firstEmitCount
+  fakeClock = 403.6
+  M._busTick(0.1)
+  local secondEmit = countGui("KunetskaMissionBus") == firstEmitCount + 1
+  fakeClock = 415
+  M._emitBusHud()
+  local expiredSnap = lastGui("KunetskaMissionBus")
+  local timerFloorOk = expiredSnap and expiredSnap.timer.left == 0
+  M.onMission("bus_result|T|L|1|linear|0|A → C|C|completed|100|5|3|3|0|0||0|0")
+  fakeClock = 500
+  M.onMission("bus_continuation|O2|L2|12|ring|1|Обратное кольцо через Склад|Вокзал|5|2400|240|300|0|10|1|10")
+  fakeClock = 520
+  M._busTick(0.1)
+  local contExpired = lastGui("KunetskaMissionBus")
+  local contExpiryOk = M._bus.continuation ~= nil and contExpired
+    and contExpired.continuation and contExpired.continuation.seconds_left == 0
+  report("bus_timer_continuation_hud_cadence",
+    approxDistOk and timerDecayOk and noEarlyEmit and secondEmit
+      and timerFloorOk and contExpiryOk,
+    "dist=" .. tostring(approxDistOk) .. " decay=" .. tostring(timerDecayOk)
+      .. " cadence=" .. tostring(noEarlyEmit and secondEmit)
+      .. " floor=" .. tostring(timerFloorOk) .. " cont=" .. tostring(contExpiryOk))
+
+  -- 9.19 via_label ring snapshot (17-field offers already covered in 9.4)
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local ringStops = "0,0,0,s,0,A;300,0,0,m,300,B;600,0,0,m,300,C;0,0,0,f,600,A"
+  M.onMission("bus_start|T|L|12|ring|0|Кольцевой через B|A|4|1200|100|100|0|" .. ringStops)
+  local ringSnap = lastGui("KunetskaMissionBus")
+  local viaRingOk = ringSnap and ringSnap.route
+    and ringSnap.route.via_label == "B" and #ringSnap.route.stops == 4
+    and ringSnap.route.stops[2].label == "B"
+  report("bus_route_via_label_ring", viaRingOk,
+    "via=" .. tostring(ringSnap and ringSnap.route and ringSnap.route.via_label))
+
+  -- 9.20 bus_state seeds damage_seq/service_started after reload; 22-field state
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 0, deformation = 0, vx = 10 })
+  fakeClock = 600
+  M.onMission("bus_start|T|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  M.onMission("bus_state|T|1|to_stop|1|4|afff|0|20|0|wait|5|10|5|0||0|closed|0|0|5|1")
+  local seedOk = M._bus.damageSeq == 5 and M._bus.serviceStarted == true
+  M._busTick(0.05)
+  local baselineResetOk = approx(M._bus.dmgPrev, 0)
+  vehicle.sectionDamage = 2.5
+  fakeClock = 602.15
+  M._busTick(0.05)
+  local seededDmg = sentData("ke_bus_damage")
+  local nextSeqOk = #seededDmg == 1 and seededDmg[1] == "T|6|2.5"
+    and M._bus.damageSeq == 6
+  M.onMission("bus_start|T2|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  local newTripResetOk = M._bus.damageSeq == 0 and M._bus.serviceStarted == false
+  M.onMission("bus_state|T2|1|to_stop|2|4|paff|0|20|0|wait|5|10|5|0||0|closed|0|0")
+  local stopIndexSeedsOk = M._bus.serviceStarted == true and M._bus.damageSeq == 0
+  M.onMission("bus_start|T3|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  M.onMission("bus_state|T3|1|to_stop|1|4|afff|0|20|0|wait|5|10|5|0||0|closed|0|0|5|1")
+  M.onMission("bus_state|T3|2|to_stop|1|4|afff|0|20|0|wait|5|10|5|0||0|closed|0|0")
+  local maxKeepsSeqOk = M._bus.damageSeq == 5 and M._bus.serviceStarted == true
+  report("bus_state_seeds_damage_seq_and_service_after_reload",
+    seedOk and baselineResetOk and nextSeqOk and newTripResetOk
+      and stopIndexSeedsOk and maxKeepsSeqOk,
+    "seed=" .. tostring(seedOk) .. " base=" .. tostring(baselineResetOk)
+      .. " next=" .. tostring(nextSeqOk) .. " reset=" .. tostring(newTripResetOk)
+      .. " stopidx=" .. tostring(stopIndexSeedsOk) .. " max=" .. tostring(maxKeepsSeqOk))
+
+  -- 9.21 continuation via_label: old 16-field -> "", new 17-field -> label
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  fakeClock = 700
+  M.onMission("bus_continuation|O2|L2|12|ring|1|Обратное кольцо через Склад|Вокзал|5|2400|240|300|0|45|1|10|Склад")
+  local contNewSnap = lastGui("KunetskaMissionBus")
+  local contNewOk = M._bus.continuation and M._bus.continuation.via_label == "Склад"
+    and contNewSnap and contNewSnap.continuation
+    and contNewSnap.continuation.via_label == "Склад"
+  M.onMission("bus_continuation|O2|L2|12|ring|1|Обратное кольцо через Склад|Вокзал|5|2400|240|300|0|45|1|10")
+  local contOldSnap = lastGui("KunetskaMissionBus")
+  local contOldOk = M._bus.continuation and M._bus.continuation.via_label == ""
+    and contOldSnap and contOldSnap.continuation
+    and contOldSnap.continuation.via_label == ""
+  report("bus_continuation_via_label_old_and_new", contNewOk and contOldOk,
+    "new=" .. tostring(contNewOk) .. " old=" .. tostring(contOldOk))
+
+  -- 9.22 bus_cancel reason -> error, clears active/GPS/marker/dummies
+  resetState()
+  vehicle = makeVehicle({ id = "veh-bus-c", x = 0, y = 0, z = 0 })
+  seatState.seats = {
+    { seatId = "driver", isDriver = true, occupied = true },
+    { seatId = "p1", isDriver = false, occupied = false },
+    { seatId = "p2", isDriver = false, occupied = false },
+    { seatId = "p3", isDriver = false, occupied = false },
+    { seatId = "p4", isDriver = false, occupied = false },
+  }
+  fakeClock = 800
+  local cancelStops = "100,0,0,s,0,A;500,0,0,m,400,B;900,0,0,f,400,C"
+  M.onMission("bus_start|T|L|1|linear|0|A → C|C|3|900|100|100|0|" .. cancelStops)
+  M.onMission("bus_state|T|1|service|1|3|afff|4|4|0|dwell|5|10|5|0||0|open|0|0|4|1")
+  M._busTick(0.1)
+  local cancelHadMarker = M._markerState.bus ~= nil and #M._bus.dummySeats == 4
+  local realSetPathCancel = core_groundMarkers.setPath
+  local cancelNav = nil
+  core_groundMarkers.setPath = function(path)
+    if path == nil then cancelNav = true end
+    return realSetPathCancel(path)
+  end
+  M.onMission("bus_cancel|race_active|T")
+  core_groundMarkers.setPath = realSetPathCancel
+  local cancelReasonSnap = lastGui("KunetskaMissionBus")
+  local cancelReasonOk = cancelHadMarker
+    and M._bus.active == false and M._bus.tripId == nil
+    and M._bus.error and M._bus.error.code == "race_active"
+    and M._bus.error.detail == ""
+    and #M._bus.offers == 0 and M._bus.continuation == nil
+    and #M._bus.stops == 0 and M._bus.target == nil
+    and M._markerState.bus == nil and cancelNav == true
+    and #M._bus.dummySeats == 0 and M._bus.doorCmdState == "closed"
+    and M._bus.serviceStarted == false and M._bus.damageSeq == 0
+    and cancelReasonSnap and cancelReasonSnap.active == false
+    and cancelReasonSnap.error and cancelReasonSnap.error.code == "race_active"
+    and cancelReasonSnap.route == nil
+    and cancelReasonSnap.offers and #cancelReasonSnap.offers == 0
+  M.onMission("bus_start|T|L|1|linear|0|A → C|C|3|900|100|100|0|" .. cancelStops)
+  local startClearsErrorOk = M._bus.error == nil
+  M.onMission("start|taxi|econom|Anna|200|300|5")
+  local restorePaths = {}
+  core_groundMarkers.setPath = function(path)
+    restorePaths[#restorePaths + 1] = path or false
+    return realSetPathCancel(path)
+  end
+  M.onMission("bus_cancel|duel_active|T")
+  core_groundMarkers.setPath = realSetPathCancel
+  local pRestored = restorePaths[#restorePaths]
+  local restoreOk = type(pRestored) == "table" and pRestored[1]
+    and approx(pRestored[1].x, 200)
+    and M._markerState.mission ~= nil and M._markerState.bus == nil
+    and M._bus.error and M._bus.error.code == "duel_active"
+    and M._bus.active == false
+  report("bus_cancel_reason_error_and_cleanup",
+    cancelReasonOk and startClearsErrorOk and restoreOk,
+    "reason=" .. tostring(cancelReasonOk) .. " start=" .. tostring(startClearsErrorOk)
+      .. " restore=" .. tostring(restoreOk))
+
+  -- 9.23 empty bus_offers keeps error; bus_request resets error/offers
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return { busPoi(100, 0, "A"), busPoi(600, 0, "B"), busPoi(2000, 0, "C") }
+    end,
+  }
+  M.onMission("bus_offers|" .. offer1)
+  M.onMission("bus_error|offer_expired|")
+  M.onMission("bus_offers|")
+  local keepErrSnap = lastGui("KunetskaMissionBus")
+  local offerKeepErrOk = #M._bus.offers == 0
+    and M._bus.error and M._bus.error.code == "offer_expired"
+    and keepErrSnap and keepErrSnap.error
+    and keepErrSnap.error.code == "offer_expired"
+    and keepErrSnap.offers and #keepErrSnap.offers == 0
+  sent = {}
+  M.onMission("bus_request|2|3|900")
+  local reqResetOk = M._bus.error == nil and #M._bus.offers == 0
+    and M._bus.browsing == true and #sentData("ke_bus_route") >= 1
+  M.onMission("bus_offers|" .. offer1)
+  M.onMission("bus_offers|")
+  local emptyClearsOk = #M._bus.offers == 0 and M._bus.error == nil
+  report("bus_offers_empty_keeps_error_and_request_resets",
+    offerKeepErrOk and reqResetOk and emptyClearsOk,
+    "keep=" .. tostring(offerKeepErrOk) .. " req=" .. tostring(reqResetOk)
+      .. " empty=" .. tostring(emptyClearsOk))
+  end
+  runBusNewTests()
 end
 
 _G.results_text = table.concat(results, "\n")

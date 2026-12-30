@@ -25,6 +25,7 @@ class HudModuleFlagTests(unittest.TestCase):
         start = setup.index('function applyModules(payload)')
         end = setup.index('const toggleGroups', start)
         self.assertIn('clearMissionUi()', setup[start:end])
+        self.assertIn('clearBusUi()', setup[start:end])
         self.assertIn('modulesMissions', setup[start:end])
 
     def test_missions_flag_hides_work_actions_and_explains(self):

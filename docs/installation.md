@@ -74,11 +74,12 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `DASHBOARD_DIR/.dashboard_secret` | секрет сессии |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
-| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | статистика водителей соло-миссий (такси и доставка) по durable UID (`b:`/`n:`, legacy по имени читается fallback и переносится при подтверждённом `b:`), переживает рестарт |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | статистика водителей «Работы» (такси, доставка, автобус) по durable UID (`b:`/`n:`, legacy по имени читается fallback и переносится при подтверждённом `b:`), переживает рестарт |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/mission_uid.salt` | соль хеша стабильного UID водителя (32 hex из `/dev/urandom`, fallback только при недоступности): создаётся при первом запуске атомарно (temp+rename, проверка `write`/`close`), не коммитится в git, не логируется и не отдаётся в API/событиях; повреждённая/нечитаемая существующая соль не перезаписывается и не ротируется — ошибка пишется в лог, durable `b:`/`n:` UID не выдаются (используется `p:`); бэкапить вместе с БД и статистикой — потеря меняет будущие `b:` UID |
-| `BEAMMP_DIR/Resources/Server/KunetskaEvents/mission_config.txt` | настройки «Работы»: классы, таймауты, переопределения модовых машин (пишет панель) |
-| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/vehicle_classes.txt` | классы моделей для проверки такси/доставки (`model|class`) |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/mission_config.txt` | настройки «Работы»: классы, таймауты, переопределения модовых машин (пишет панель); опциональные `bus_*` для автобуса сервер читает отсюда же; панель их пока не показывает в UI/API/пресетах, но сохраняет существующие ручные строки `bus_*` при сохранении настроек и применении пресетов |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/vehicle_classes.txt` | классы моделей для проверки такси/доставки/автобуса (`model|class`) |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_routes.txt` | общая библиотека маршрутов соло-миссий (привязка к карте, `uses`), переживает рестарт |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/bus_routes.txt` | библиотека автобусных маршрутов (строки `m` — счётчики линий по картам, строки `r` — маршруты с номером линии, сигнатурой, `uses` и направлениями), пишется атомарно, переживает рестарт; номера линий не переиспользуются, до 300 маршрутов на карту |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | баны и whitelist, управляет панель |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | собранный музыкальный клиентский мод, пересобирается из манифеста |
 | `BEAMMP_DIR/Resources/Client/KunetskaWinter*.zip` | зимние конфиг-паки, собираются локально и не коммитятся в git |

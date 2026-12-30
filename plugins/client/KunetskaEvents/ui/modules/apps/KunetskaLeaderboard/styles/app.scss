@@ -1988,10 +1988,10 @@
 .km-browse-status { margin: 0; color: rgba(255, 255, 255, 0.78); font-size: 0.8rem; text-align: center; }
 .kl-work-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
   width: 100%;
-  max-width: 15rem;
+  max-width: 18rem;
   margin: 0 auto;
 }
 .kl-work-tile {
@@ -2016,6 +2016,7 @@
   background: rgba(255, 255, 255, 0.07);
   color: rgba(255, 255, 255, 0.88);
 }
+.kl-work-tile--bus { border-color: rgba(95, 214, 138, 0.45); background: rgba(95, 214, 138, 0.1); color: #8fe8ad; }
 .kl-work-tile-icon {
   display: block;
   width: 2rem;
@@ -2855,6 +2856,66 @@
 .km-history-stars { color: #ffa64d; white-space: nowrap; }
 .km-history-score { font-family: "Overpass Mono", var(--fnt-mono), monospace; font-weight: 800; color: #fff; white-space: nowrap; }
 
+/* Bus driver (KunetskaMissionBus): compact trip card, stop window and shift summary. */
+.km-bus { --km-row-h: 1.35rem; --km-rows: 3; --km-center: 1; --km-active: 1; }
+.km-bus-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.km-bus-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.km-bus-badge { padding: 0.05rem 0.3rem; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 3px; background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.82); font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
+.km-bus-badge--approx { border-color: rgba(255, 166, 77, 0.5); background: rgba(255, 102, 0, 0.14); color: #ffb380; }
+.km-bus-dist { font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.72rem; color: #ffa64d; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.km-bus .km-body { gap: 0.25rem; padding: 0.45rem 0.85rem 0.4rem; }
+.km-bus .km-timer { margin-bottom: 0.4rem; }
+.km-stops { display: flex; flex-direction: column; padding: 0 0.85rem 0.4rem; }
+.km-stops-window { position: relative; height: calc(var(--km-rows) * var(--km-row-h)); overflow: hidden; border-top: 1px solid rgba(255, 255, 255, 0.1); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.km-stops-window--above { border-top-style: dashed; }
+.km-stops-window--below { border-bottom-style: dashed; }
+.km-stops-window--above::before, .km-stops-window--below::after { content: ""; position: absolute; left: 3px; width: 1px; height: 0.35rem; background: rgba(255, 255, 255, 0.35); }
+.km-stops-window--above::before { top: -0.2rem; }
+.km-stops-window--below::after { bottom: -0.2rem; }
+.km-stops-track { display: flex; flex-direction: column; }
+.km-stop { display: flex; align-items: center; gap: 0.4rem; height: var(--km-row-h); min-height: 0; font-size: 0.72rem; line-height: 1.1; color: rgba(255, 255, 255, 0.72); }
+.km-stop-node { flex: 0 0 auto; width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 50%; background: transparent; }
+.km-stop-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.km-stop-meta { flex: 0 0 auto; font-size: 0.7rem; color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.km-stop--start, .km-stop--finish { color: #f0f0f0; font-weight: 700; }
+.km-stop--active { color: #ffa64d; font-weight: 700; }
+.km-stop--active .km-stop-node { border-color: #ffa64d; background: #ff6600; }
+.km-stop--next { color: #ffd0b0; }
+.km-stop--passed, .km-stop--done { color: rgba(255, 255, 255, 0.5); }
+.km-stop--passed .km-stop-node { border-color: #5fd68a; background: #5fd68a; }
+.km-stop--missed { color: #ff9a9a; }
+.km-stop--missed .km-stop-node { border-color: #ff5c5c; background: #ff5c5c; }
+.km-bus .km-prompt { padding: 0.1rem 0.85rem 0.45rem; color: #ffd0b0; }
+.km-bus .km-cancel { min-height: 36px; }
+.km-bus-result { border: 1px solid rgba(255, 255, 255, 0.09); }
+.km-dot--ok { background: #5fd68a; }
+.km-dot--fail { background: #ff5c5c; }
+.km-bus-result--fail .km-bus-res-line:first-child, .km-bus-result--fail .km-title { color: #ff9a9a; }
+.km-bus-res-line { margin: 0; font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.82rem; font-weight: 800; color: #ffd0b0; font-variant-numeric: tabular-nums; }
+.km-bus-res-line + .km-bus-res-line { font-family: "Overpass", system-ui, sans-serif; font-size: 0.74rem; font-weight: 600; color: rgba(255, 255, 255, 0.82); }
+.km-bus-res-shift { margin: 0; font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
+.km-bus-result .km-penalties { padding: 0; }
+.km-continue { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.85rem 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.km-continue-title { margin: 0; font-size: 0.78rem; font-weight: 700; color: #ffa64d; overflow-wrap: anywhere; }
+.km-continue-route { margin: 0; font-size: 0.74rem; color: rgba(255, 255, 255, 0.82); overflow-wrap: anywhere; }
+.km-continue-timer { margin: 0; font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.72rem; color: #8fe8ad; font-variant-numeric: tabular-nums; }
+.km-continue-timer.km-timer-low { color: #ff9a9a; }
+.km-continue-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem; margin-top: 0.1rem; }
+.km-btn { min-height: 36px; padding: 0.45rem 0.55rem; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 5px; background: rgba(255, 255, 255, 0.06); color: #f0f0f0; font: inherit; font-size: 0.72rem; font-weight: 700; line-height: 1.15; cursor: pointer; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+.km-btn--primary { border-color: rgba(255, 102, 0, 0.6); background: rgba(255, 102, 0, 0.2); color: #ffd0b0; }
+.km-btn:active:not(:disabled), .km-bus-offer:active:not(:disabled) { transform: scale(0.985); }
+.km-btn:disabled { opacity: 0.6; cursor: default; }
+.km-btn:focus-visible, .km-bus .km-cancel:focus-visible, .km-bus-offers .km-cancel:focus-visible { outline: 2px solid #ffa64d; outline-offset: -2px; }
+.km-bus-offer { border: 0; }
+.km-bus-offer .km-offer-top { flex-wrap: wrap; row-gap: 0.2rem; }
+.km-bus-search { padding-bottom: 0.55rem; }
+.km-bus-search .km-browse-status { padding: 0.55rem 0.85rem; color: rgba(255, 255, 255, 0.82); }
+@media (hover: hover) and (pointer: fine) { .km-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); } }
+.kl-compact .km-bus .km-bus-end-row, .kl-root.kl-zoom-120 .km-bus .km-bus-end-row { display: none; }
+.kl-compact .km-stop-meta, .kl-root.kl-zoom-120 .km-stop-meta { display: none; }
+.kl-compact .km-bus .km-stops, .kl-root.kl-zoom-120 .km-bus .km-stops { min-height: calc(var(--km-rows) * var(--km-row-h)); }
+@media (prefers-reduced-motion: reduce) { .km-stops-track, .km-btn, .km-bus-offer, .km-bus .km-cancel { transition: none !important; } }
+
 /* Touch devices: keep compact visuals but give controls a 44px tap target. */
 @media (pointer: coarse) {
   .kst-music-mute,
@@ -2881,5 +2942,11 @@
     align-items: center;
     min-height: 44px;
     padding-block: 0.5rem;
+  }
+  .km-btn,
+  .km-bus-offer,
+  .km-bus .km-cancel,
+  .km-bus-offers .km-cancel {
+    min-height: 44px;
   }
 }

@@ -45,6 +45,13 @@ if not ke_mission_accept then function ke_mission_accept(index) return false end
 if not ke_mission_cancel then function ke_mission_cancel() return false end end
 if not ke_mission_hud_ready then function ke_mission_hud_ready() end end
 
+if not ke_bus_start then function ke_bus_start() return false end end
+if not ke_bus_accept then function ke_bus_accept(offerId) return false end end
+if not ke_bus_continue then function ke_bus_continue(offerId) return false end end
+if not ke_bus_decline then function ke_bus_decline(offerId) return false end end
+if not ke_bus_cancel then function ke_bus_cancel() return false end end
+if not ke_bus_end_shift then function ke_bus_end_shift() return false end end
+
 -- registerCoreModule is deprecated in newer builds but still the reliable way
 -- to make BeamNG call onExtensionLoaded and keep the client event handlers
 -- registered. Dropping it silently broke ke_prepare/ke_pick_random_start.

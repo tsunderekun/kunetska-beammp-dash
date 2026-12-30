@@ -1699,5 +1699,10 @@
   "Конфиг повреждён или несовместим": "La configuration est corrompue ou incompatible",
   "Конфиг с таким названием уже существует": "Une configuration avec ce nom existe déjà",
   "Недостаточно прав": "Permissions insuffisantes",
-  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Le remplacement de classe ne s’applique qu’aux missions solo. « Appliquer » ne modifie que le brouillon — pour enregistrer les paramètres, utilisez le bouton commun « Enregistrer »."
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Le remplacement de classe ne s’applique qu’aux missions solo. « Appliquer » ne modifie que le brouillon — pour enregistrer les paramètres, utilisez le bouton commun « Enregistrer ».",
+  "Автобус": "Autobus",
+  "Автобус повреждён": "Bus endommagé",
+  "Маршрут недоступен": "Itinéraire indisponible",
+  "Пропущено остановок": "Arrêts manqués",
+  "Пропущена остановка": "Arrêt manqué"
 }

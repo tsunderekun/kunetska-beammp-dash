@@ -25,14 +25,14 @@ APP_VUE = HUD_DIR / 'app.vue'
 # one-line change. `modules` holds per-file overrides for the tightest files;
 # `hud_js_total` caps the sum of every `hud/*.js` module.
 HUD_BUDGETS = {
-    'app_vue': 1500,
-    'template': 1050,
+    'app_vue': 1720,
+    'template': 1200,
     'style': 3000,
     'module': 900,
     'modules': {
         'lobby.js': 850,
     },
-    'hud_js_total': 4600,
+    'hud_js_total': 5250,
 }
 
 

@@ -1699,5 +1699,10 @@
   "Конфиг повреждён или несовместим": "Die Konfiguration ist beschädigt oder inkompatibel",
   "Конфиг с таким названием уже существует": "Eine Konfiguration mit diesem Namen existiert bereits",
   "Недостаточно прав": "Unzureichende Berechtigungen",
-  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Die Klassenüberschreibung gilt nur für Solo-Missionen. „Anwenden“ ändert nur den Entwurf — zum Speichern der Einstellungen die allgemeine Schaltfläche „Speichern“ verwenden."
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Die Klassenüberschreibung gilt nur für Solo-Missionen. „Anwenden“ ändert nur den Entwurf — zum Speichern der Einstellungen die allgemeine Schaltfläche „Speichern“ verwenden.",
+  "Автобус": "Autobus",
+  "Автобус повреждён": "Bus beschädigt",
+  "Маршрут недоступен": "Route nicht verfügbar",
+  "Пропущено остановок": "Haltestellen verpasst",
+  "Пропущена остановка": "Haltestelle verpasst"
 }

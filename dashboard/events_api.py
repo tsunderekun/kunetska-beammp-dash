@@ -1503,9 +1503,56 @@ def normalize_mission_config(data, base=None):
     return cfg
 
 
+_MISSION_BUS_KEY_RE = re.compile(r'^bus_[A-Za-z0-9_]+$')
+
+
+def _mission_bus_value(value):
+    """Text value for a bus_* setting, or None when it cannot be written safely."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return '1' if value else '0'
+    if isinstance(value, (list, tuple)):
+        parts = [str(item).strip() for item in value]
+        text = ','.join(part for part in parts if part)
+    else:
+        text = str(value).strip()
+    if not text or '\n' in text or '\r' in text:
+        return None
+    return text
+
+
+def _mission_bus_lines(data=None):
+    """Existing bus_* lines from mission_config.txt, with optional new values."""
+    bus = {}
+    try:
+        with open(_mission_config_path(), 'r', encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#') or '=' not in stripped:
+            continue
+        key, _, value = stripped.partition('=')
+        key = key.strip()
+        if not _MISSION_BUS_KEY_RE.match(key):
+            continue
+        bus[key] = key + '=' + value.strip()
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if not isinstance(key, str) or not _MISSION_BUS_KEY_RE.match(key):
+                continue
+            text = _mission_bus_value(value)
+            if text is not None:
+                bus[key] = key + '=' + text
+    return list(bus.values())
+
+
 def save_mission_config(data):
     """Validate and persist mission settings; returns the saved config."""
     cfg = normalize_mission_config(data, load_mission_config())
+    bus_lines = _mission_bus_lines(data)
     lines = [
         'taxi_classes=' + ','.join(cfg['taxi_classes']),
         'delivery_classes=' + ','.join(cfg['delivery_classes']),
@@ -1530,6 +1577,7 @@ def save_mission_config(data):
             lines.append(field + '=' + str(cfg[field]))
     for model, cls in sorted(cfg['class_overrides'].items()):
         lines.append(f'class_override={model}|{cls}')
+    lines.extend(bus_lines)
     _dep._atomic_write_text(_mission_config_path(), '\n'.join(lines) + '\n')
     return cfg
 

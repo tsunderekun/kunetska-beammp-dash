@@ -42,6 +42,7 @@ STYLE_SECTIONS = (
     '/* ===== Compact mode',
     '/* ===== HUD scale',
     '/* ===== Class abilities',
+    '/* ===== Solo missions',
     '/* ===== Settings popover',
     '@media (prefers-reduced-motion: reduce)',
 )

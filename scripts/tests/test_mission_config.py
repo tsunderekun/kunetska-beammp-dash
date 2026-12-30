@@ -611,6 +611,49 @@ class MissionConfigApiTests(unittest.TestCase):
         self.assertEqual(45, second['offer_timeout'])
         self.assertEqual(300, second['active_timeout'])
 
+    def test_save_preserves_manual_bus_lines_without_duplicates(self):
+        with open(self.config_path, 'w', encoding='utf-8') as handle:
+            handle.write('taxi_classes=passenger\n'
+                         'bus_base=333\n'
+                         'bus_classes=bus,pickup_van\n'
+                         'bus_per_km=17\n')
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'offer_timeout': 61})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(61, response.get_json()['config']['offer_timeout'])
+        with open(self.config_path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertIn('offer_timeout=61\n', text)
+        self.assertIn('bus_base=333\n', text)
+        self.assertIn('bus_classes=bus,pickup_van\n', text)
+        self.assertIn('bus_per_km=17\n', text)
+        lines = text.splitlines()
+        self.assertEqual(1, lines.count('bus_base=333'))
+        self.assertEqual(1, lines.count('bus_classes=bus,pickup_van'))
+
+        # Repeated saves keep the bus lines and do not duplicate them.
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'active_timeout': 420})
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertEqual(1, text.splitlines().count('bus_base=333'))
+        self.assertEqual(1, text.splitlines().count('bus_per_km=17'))
+        self.assertIn('active_timeout=420\n', text)
+
+        # A bus_* value supplied to the save overrides the stored line in place.
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'bus_base': 444, 'offer_timeout': 62})
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            text = handle.read()
+        lines = text.splitlines()
+        self.assertEqual(1, lines.count('bus_base=444'))
+        self.assertNotIn('bus_base=333', text)
+        self.assertIn('bus_classes=bus,pickup_van\n', text)
+        self.assertIn('offer_timeout=62\n', text)
+        self.assertNotIn('bus_', json.dumps(response.get_json()['config']))
+
     def test_permissions_and_broken_file_fallback(self):
         anonymous = dashboard.app.test_client()
         self.assertEqual(401, anonymous.get('/api/p0/missions/config').status_code)

@@ -1699,5 +1699,10 @@
   "Конфиг повреждён или несовместим": "The config is corrupted or incompatible",
   "Конфиг с таким названием уже существует": "A config with this name already exists",
   "Недостаточно прав": "Insufficient permissions",
-  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "The class override applies to solo missions only. “Apply” changes only the draft — to save the settings, use the shared “Save” button."
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "The class override applies to solo missions only. “Apply” changes only the draft — to save the settings, use the shared “Save” button.",
+  "Автобус": "Bus",
+  "Автобус повреждён": "Bus damaged",
+  "Маршрут недоступен": "Route unavailable",
+  "Пропущено остановок": "Missed stops",
+  "Пропущена остановка": "Missed stop"
 }

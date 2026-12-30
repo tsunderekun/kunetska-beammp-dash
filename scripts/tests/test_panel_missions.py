@@ -145,6 +145,11 @@ NEW_KEYS = (
     'Конфиг с таким названием уже существует',
     'Недостаточно прав',
     'Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».',
+    'Автобус',
+    'Автобус повреждён',
+    'Маршрут недоступен',
+    'Пропущено остановок',
+    'Пропущена остановка',
 )
 
 
@@ -2201,6 +2206,99 @@ assert.strictEqual(fmt('damage:0.9999999995'), 'Damage: 1')
 assert.strictEqual(fmt('damage:0.995;harsh'), 'Harsh driving')
 assert.strictEqual(fmt('damage:1.2;damage:0.5'), 'Damage: 1.7')
 assert.strictEqual(fmt('damage:1;damage:0.5'), 'Damage: 1.5')
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js'), str(I18N_DIR)],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_bus_mission_labels_and_penalties_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _missionFormatLabel: p0MissionFormatLabel,\n'
+            '    _missionTariffLabel: p0MissionTariffLabel,\n'
+            '    _missionReasonLabel: p0MissionReasonLabel,\n'
+            '    _missionPenaltiesText: p0MissionPenaltiesText,', 1)
+        for marker in (
+            '_missionFormatLabel: p0MissionFormatLabel',
+            '_missionTariffLabel: p0MissionTariffLabel',
+            '_missionReasonLabel: p0MissionReasonLabel',
+            '_missionPenaltiesText: p0MissionPenaltiesText',
+        ):
+            self.assertIn(marker, source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const path = require('path')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) elements[id] = { innerHTML: '', textContent: '', hidden: false }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el
+}
+const dictionaries = {}
+for (const code of ['ru', 'en']) {
+  dictionaries[code] = JSON.parse(fs.readFileSync(path.join(process.argv[3], code + '.json'), 'utf8'))
+}
+let lang = 'ru'
+window = {}
+window.ki18n = {
+  t: function (text) {
+    if (lang === 'ru') return text
+    const current = dictionaries[lang] || {}
+    if (Object.prototype.hasOwnProperty.call(current, text)) return current[text]
+    if (Object.prototype.hasOwnProperty.call(dictionaries.en, text)) return dictionaries.en[text]
+    return text
+  }
+}
+global.window = window
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const fmt = P0._missionFormatLabel
+const tariff = P0._missionTariffLabel
+const reason = P0._missionReasonLabel
+const pen = P0._missionPenaltiesText
+assert.strictEqual(fmt('bus'), 'Автобус')
+assert.strictEqual(fmt('taxi'), 'Такси')
+assert.strictEqual(fmt('delivery'), 'Доставка')
+assert.strictEqual(fmt('unknown'), 'Нет данных')
+assert.strictEqual(tariff('bus'), 'Автобус')
+assert.strictEqual(tariff('cargo'), 'Груз')
+assert.strictEqual(tariff('unknown'), 'Нет данных')
+assert.strictEqual(reason('bus_disabled'), 'Автобус повреждён')
+assert.strictEqual(reason('route_failed'), 'Маршрут недоступен')
+assert.strictEqual(reason('completed'), 'Завершена')
+assert.strictEqual(reason('unknown'), 'Нет данных')
+assert.strictEqual(pen('missed_stop:2'), 'Пропущено остановок: 2')
+assert.strictEqual(pen('missed_stop'), 'Пропущена остановка')
+assert.strictEqual(pen('damage:0;missed_stop:3;harsh:0.5'),
+  'Пропущено остановок: 3; Резкое вождение: 0.5')
+assert.strictEqual(pen('damage:5;missed_stop;harsh'),
+  'Урон: 5; Пропущена остановка; Резкое вождение')
+assert.strictEqual(pen('damage:0.5;missed_stop:1'), 'Пропущено остановок: 1')
+assert.strictEqual(pen('missed_stop;damage:0;harsh;harsh'),
+  'Пропущена остановка; Резкое вождение: 2')
+lang = 'en'
+assert.strictEqual(fmt('bus'), 'Bus')
+assert.strictEqual(tariff('bus'), 'Bus')
+assert.strictEqual(reason('bus_disabled'), 'Bus damaged')
+assert.strictEqual(reason('route_failed'), 'Route unavailable')
+assert.strictEqual(pen('missed_stop:2'), 'Missed stops: 2')
+assert.strictEqual(pen('missed_stop'), 'Missed stop')
+assert.strictEqual(pen('damage:0;missed_stop:4;harsh:0.5'),
+  'Missed stops: 4; Harsh driving: 0.5')
+assert.strictEqual(pen('damage:5;missed_stop;harsh'),
+  'Damage: 5; Missed stop; Harsh driving')
 """, encoding='utf-8')
             result = subprocess.run(
                 ['node', str(root / 'run.js'), str(root / 'p0.js'), str(I18N_DIR)],
@@ -5242,6 +5340,23 @@ assert.strictEqual(focusedButton, true, 'focus returns to the same mod open butt
                          dictionaries['en']['Время на погрузку/выгрузку истекло'])
         self.assertEqual('Auto: {value}', dictionaries['en']['Авто: {value}'])
         self.assertEqual('Manual: {value}', dictionaries['en']['Вручную: {value}'])
+        self.assertEqual('Bus', dictionaries['en']['Автобус'])
+        self.assertEqual('Bus damaged', dictionaries['en']['Автобус повреждён'])
+        self.assertEqual('Route unavailable', dictionaries['en']['Маршрут недоступен'])
+        self.assertEqual('Missed stops', dictionaries['en']['Пропущено остановок'])
+        self.assertEqual('Missed stop', dictionaries['en']['Пропущена остановка'])
+        bus_values = {
+            'ru': 'Автобус',
+            'en': 'Bus',
+            'de': 'Autobus',
+            'es': 'Autobús',
+            'fr': 'Autobus',
+            'pl': 'Autobus',
+            'pt-br': 'Ônibus',
+        }
+        for code in LOCALES:
+            with self.subTest(bus_locale=code):
+                self.assertEqual(bus_values[code], dictionaries[code]['Автобус'])
         for code in LOCALES:
             with self.subTest(locale=code):
                 self.assertNotIn('Соло-миссии (такси и доставка)', dictionaries[code])
