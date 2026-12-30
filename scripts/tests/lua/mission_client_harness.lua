@@ -1329,6 +1329,7 @@ do
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })
   startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
   fakeClock = 60
   M._missionTick(0.05)
   vehicle.vx = 12
@@ -1351,6 +1352,7 @@ do
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })
   startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
   local function harshFlags()
     local n = 0
     for _, d in ipairs(sentData("ke_mission_damage")) do
@@ -1381,6 +1383,7 @@ do
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })
   startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
   fakeClock = 70
   M._missionTick(0.05)
   vehicle.vx = 20
@@ -1400,6 +1403,7 @@ do
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 0, deformation = 99 })
   startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
   fakeClock = 100
   M._missionTick(0.1)
   vehicle.sectionDamage = 1.5
@@ -1416,6 +1420,7 @@ do
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = nil, deformation = 3.0 })
   startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
   fakeClock = 110
   M._missionTick(0.1)
   vehicle.deformation = 3.75
@@ -1605,6 +1610,7 @@ do
   M.onMission("prompt|wait_loading")
   M.onMission("end|150|5|1200|60|completed")
   M.onMission("abandoned|passenger_left")
+  M.onMission("error|wrong_class|taxi")
   M.onMission("profile|10|250|4.5|3|1|econom")
   M.onMission("request_point|pickup|200|3000|10|20|5")
   report("modules_missions_off_ignores_server_events",
@@ -1641,6 +1647,220 @@ do
       and startBack == true and #sent == 1 and sent[1].name == "ke_mission_start",
     "flag=" .. tostring(M.modulesMissions) .. " payload=" .. tostring(modOn and modOn.missions)
       .. " start=" .. tostring(startBack) .. " sent=" .. #sent)
+end
+
+-- ===========================================================================
+-- 5c. Mission start/error feedback and pre-pickup penalty suppression
+-- ===========================================================================
+do
+  resetState()
+  M.ke_modules("hud=1;time=1;missions=1")
+  vehicle = nil
+  guiEvents = {}
+  sent = {}
+  setPathCalls = {}
+  local ok = M.ke_mission_start("taxi")
+  local errHud = lastGui("KunetskaMission")
+  report("mission_start_no_vehicle_emits_error",
+    ok == false and #sent == 0 and errHud ~= nil
+      and errHud.active == false and errHud.failed == true
+      and errHud.error_code == "no_vehicle" and errHud.format == "taxi"
+      and M._mission.active == false and M._mission.stage == nil
+      and M._mission.offers == nil
+      and M._markerState.mission == nil and #setPathCalls == 0,
+    "ok=" .. tostring(ok) .. " sent=" .. #sent
+      .. " code=" .. tostring(errHud and errHud.error_code)
+      .. " paths=" .. #setPathCalls)
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  guiEvents = {}
+  setPathCalls = {}
+  M.onMission("error|wrong_class|taxi")
+  local errEvent = lastGui("KunetskaMission")
+  report("mission_error_event_resets_and_emits",
+    M._mission.active == false and M._mission.offers == nil
+      and M._mission.stage == nil and M._mission.dmgPrev == nil
+      and M._markerState.mission == nil and M._markerState.missionKey == nil
+      and errEvent ~= nil and errEvent.active == false
+      and errEvent.failed == true and errEvent.error_code == "wrong_class"
+      and errEvent.format == "taxi"
+      and #setPathCalls == 0,
+    "active=" .. tostring(M._mission.active)
+      .. " code=" .. tostring(errEvent and errEvent.error_code)
+      .. " paths=" .. #setPathCalls)
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  startTaxi(100, 200, 5)
+  local activeMarker = M._markerState.mission
+  local activeTarget = M._mission.target
+  local activeKey = M._markerState.missionKey
+  markerLogs.cleared = {}
+  guiEvents = {}
+  setPathCalls = {}
+  M.onMission("error|wrong_class|taxi")
+  local activeHud = lastGui("KunetskaMission")
+  local activeMarkerCleared = false
+  for _, item in ipairs(markerLogs.cleared) do
+    if item == activeMarker then activeMarkerCleared = true end
+  end
+  local activePreserved = M._mission.active == true
+    and M._mission.stage == "to_pickup"
+    and M._mission.target == activeTarget
+    and M._markerState.mission == activeMarker
+    and M._markerState.missionKey == activeKey
+    and not activeMarkerCleared
+    and activeHud ~= nil and activeHud.active == true
+    and activeHud.stage == "to_pickup" and activeHud.failed == nil
+    and #setPathCalls == 0
+
+  vehicle = nil
+  guiEvents = {}
+  setPathCalls = {}
+  local noVehOk = M.ke_mission_start("taxi")
+  local noVehHud = lastGui("KunetskaMission")
+  local noVehPreserved = noVehOk == false
+    and M._mission.active == true and M._mission.stage == "to_pickup"
+    and M._markerState.mission == activeMarker
+    and noVehHud ~= nil and noVehHud.active == true
+    and noVehHud.failed == nil and noVehHud.error_code == nil
+    and #setPathCalls == 0
+
+  resetState()
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  local offersRef = M._mission.offers
+  local offersBefore = offersRef and #offersRef or 0
+  guiEvents = {}
+  M.onMission("error|wrong_class|taxi")
+  local offersHud = lastGui("KunetskaMissionOffers")
+  local offersErrHud = lastGui("KunetskaMission")
+  local offersPreserved = M._mission.offers == offersRef
+    and #M._mission.offers == offersBefore
+    and offersHud ~= nil and #offersHud.offers == 3
+    and offersErrHud == nil
+  report("mission_error_preserves_existing_mission",
+    activePreserved and noVehPreserved and offersPreserved,
+    "active=" .. tostring(activePreserved)
+      .. " noVeh=" .. tostring(noVehPreserved)
+      .. " offers=" .. tostring(offersPreserved))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0,
+    sectionDamage = 0, deformation = 0 })
+  startTaxi(100, 200, 5)
+  fakeClock = 200
+  M._missionTick(0.05)
+  vehicle.vx = 5
+  fakeClock = 200.05
+  M._missionTick(0.05)
+  local prePromptNoHarsh = M._mission.stage == "to_pickup"
+    and countSent("ke_mission_damage") == 0
+    and (M._mission.sharp or 0) >= 1
+  vehicle.sectionDamage = 5
+  fakeClock = 202.1
+  M._missionTick(0.1)
+  local toPickupStage = M._mission.stage == "to_pickup"
+  local noPrePickupDamage = countSent("ke_mission_damage") == 0
+  M.onMission("prompt|wait_loading")
+  local baselineSet = M._mission.stage == "loading"
+    and M._mission.dmgPrev == 5 and M._mission.damage == 5
+    and M._mission.lastVel == nil
+    and M._mission.sharp == 0
+    and M._mission.sharpCalmAt == nil
+    and M._mission.lastSharpReportAt == nil
+  fakeClock = 202.15
+  M._missionTick(0.05)
+  local firstTickNoHarsh = countSent("ke_mission_damage") == 0
+    and M._mission.dmgPrev == 5
+  vehicle.sectionDamage = 6
+  fakeClock = 204.2
+  M._missionTick(0.1)
+  local deltaSent = sentData("ke_mission_damage")
+  local deltaOk = #deltaSent == 1 and deltaSent[1] == "1"
+  vehicle.vx = 8
+  fakeClock = 204.25
+  M._missionTick(0.05)
+  local afterHarsh = sentData("ke_mission_damage")
+  report("penalties_not_sent_on_the_way_to_pickup",
+    prePromptNoHarsh and toPickupStage and noPrePickupDamage
+      and baselineSet and firstTickNoHarsh and deltaOk
+      and #afterHarsh == 2 and afterHarsh[2] == "0.5|harsh",
+    "preHarsh=" .. tostring(prePromptNoHarsh)
+      .. " toPickup=" .. tostring(toPickupStage)
+      .. " preDmg=" .. tostring(noPrePickupDamage)
+      .. " baseline=" .. tostring(baselineSet)
+      .. " firstTick=" .. tostring(firstTickNoHarsh)
+      .. " sent=" .. table.concat(afterHarsh, ","))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  local hadOffers = type(M._mission.offers) == "table" and #M._mission.offers == 3
+  core_groundMarkers.setPath({ vec3(1, 2, 3) })
+  setPathCalls = {}
+  guiEvents = {}
+  M.onMission("abandoned|idle")
+  local idleHud = lastGui("KunetskaMission")
+  local idleOffersOk = hadOffers and M._mission.active == false
+    and M._mission.offers == nil and M._mission.stage == nil
+    and #setPathCalls == 0
+    and idleHud ~= nil and idleHud.active == false
+    and idleHud.cleared == true
+    and idleHud.abandoned == nil and idleHud.reason == nil
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  core_groundMarkers.setPath({ vec3(4, 5, 6) })
+  setPathCalls = {}
+  guiEvents = {}
+  M.onMission("abandoned|idle")
+  local idleHud2 = lastGui("KunetskaMission")
+  local idleNoMissionOk = M._mission.active == false
+    and #setPathCalls == 0
+    and idleHud2 ~= nil and idleHud2.active == false
+    and idleHud2.cleared == true and idleHud2.abandoned == nil
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  startTaxi(100, 200, 5)
+  guiEvents = {}
+  M.onMission("abandoned|idle")
+  local idleHud3 = lastGui("KunetskaMission")
+  local idleActiveReset = M._mission.active == false
+    and M._markerState.mission == nil
+    and idleHud3 ~= nil and idleHud3.cleared == true
+    and idleHud3.abandoned == nil
+  report("abandoned_idle_clears_without_result",
+    idleOffersOk and idleNoMissionOk and idleActiveReset,
+    "offers=" .. tostring(idleOffersOk)
+      .. " noMission=" .. tostring(idleNoMissionOk)
+      .. " active=" .. tostring(idleActiveReset))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  setPathCalls = {}
+  guiEvents = {}
+  M.onMission("abandoned|abandoned")
+  local browseHud = lastGui("KunetskaMission")
+  local browseOk = browseHud ~= nil and browseHud.abandoned == true
+    and browseHud.browsing == true and browseHud.reason == "abandoned"
+    and M._mission.active == false and M._mission.offers == nil
+    and #setPathCalls == 0
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  startTaxi(100, 200, 5)
+  guiEvents = {}
+  M.onMission("abandoned|abandoned")
+  local activeAbHud = lastGui("KunetskaMission")
+  local activeCancelOk = activeAbHud ~= nil and activeAbHud.abandoned == true
+    and activeAbHud.browsing == false
+    and M._mission.active == false
+  report("abandoned_abandoned_browsing_flag",
+    browseOk and activeCancelOk,
+    "browse=" .. tostring(browseOk) .. " active=" .. tostring(activeCancelOk))
 end
 
 -- ===========================================================================

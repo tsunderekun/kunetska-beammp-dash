@@ -10299,6 +10299,28 @@ M._emitMissionOffers = function()
     end)
 end
 
+M._emitMissionError = function(code, format)
+    local m = M._mission
+    local hasOffers = m and type(m.offers) == "table" and #m.offers > 0
+    if m and (m.active == true or hasOffers) then
+        if m.active == true and M._emitMissionHud then M._emitMissionHud() end
+        if hasOffers and M._emitMissionOffers then M._emitMissionOffers() end
+        return
+    end
+    local hadMission = m and m.active == true
+    M._resetMission()
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMission", {
+                active = false, failed = true,
+                error_code = tostring(code or ""),
+                format = tostring(format or ""),
+            })
+        end
+    end)
+    if hadMission and M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+end
+
 function M.onMission(raw)
     if M.modulesMissions == false then return end
     if type(raw) ~= "string" or raw == "" then return end
@@ -10501,6 +10523,13 @@ function M.onMission(raw)
                 m.stage = "loading"
                 m.waitDeadline = nil
                 m.waitSoftDeadline = nil
+                local veh = be and be:getPlayerVehicle(0)
+                m.dmgPrev = M._missionCurrentDamage(veh) or 0
+                m.damage = m.dmgPrev
+                m.lastVel = nil
+                m.sharpCalmAt = nil
+                m.sharp = 0
+                m.lastSharpReportAt = nil
                 if m.loadLimit > 0 then m.loadDeadline = os.clock() + m.loadLimit end
             elseif m.stage == "to_dropoff" then
                 m.stage = "unloading"
@@ -10548,21 +10577,36 @@ function M.onMission(raw)
             end
         end)
         M._resetMission()
-        if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+        if m and m.active == true and M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
     elseif kind == "abandoned" then
         local m = M._mission
-        local payload = {
-            active = false, abandoned = true,
-            format = m and m.format or nil,
-            reason = p[2] or "",
-        }
-        pcall(function()
-            if guihooks and guihooks.trigger then
-                guihooks.trigger("KunetskaMission", payload)
-            end
-        end)
-        M._resetMission()
-        if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+        local reason = p[2] or ""
+        if reason == "idle" then
+            local wasActive = m and m.active == true
+            M._resetMission()
+            pcall(function()
+                if guihooks and guihooks.trigger then
+                    guihooks.trigger("KunetskaMission", { active = false, cleared = true })
+                end
+            end)
+            if wasActive and M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+        else
+            local payload = {
+                active = false, abandoned = true,
+                format = m and m.format or nil,
+                reason = reason,
+                browsing = (reason == "abandoned" and (m == nil or m.active ~= true)),
+            }
+            pcall(function()
+                if guihooks and guihooks.trigger then
+                    guihooks.trigger("KunetskaMission", payload)
+                end
+            end)
+            M._resetMission()
+            if m and m.active == true and M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+        end
+    elseif kind == "error" then
+        M._emitMissionError(p[2] or "start_failed", p[3] or "")
     elseif kind == "profile" then
         local history = {}
         local recent = p[9] or ""
@@ -10675,6 +10719,20 @@ M._missionDoorsAction = function(veh, mode, action)
     return ok
 end
 
+M._missionCurrentDamage = function(veh)
+    if not veh then return nil end
+    local dmg = nil
+    pcall(function()
+        if veh.getSectionDamageSum then
+            dmg = tonumber(veh:getSectionDamageSum())
+        end
+        if dmg == nil and veh.getDeformation then
+            dmg = tonumber(veh:getDeformation())
+        end
+    end)
+    return dmg
+end
+
 M._missionTick = function(dt)
     if M.modulesMissions == false then return end
     local m = M._mission
@@ -10755,7 +10813,8 @@ M._missionTick = function(dt)
             elseif accel > 18.0 then
                 m.sharp = (m.sharp or 0) + 1
                 m.sharpCalmAt = nil
-                if now - (m.lastSharpReportAt or 0) >= 1 then
+                if (m.stage == "loading" or m.stage == "to_dropoff" or m.stage == "unloading")
+                    and now - (m.lastSharpReportAt or 0) >= 1 then
                     m.lastSharpReportAt = now
                     pcall(TriggerServerEvent, "ke_mission_damage", "0.5|harsh")
                 end
@@ -10776,17 +10835,8 @@ M._missionTick = function(dt)
     -- modern 0.40 metric; getDeformation is the older fallback.
     if now - (m.lastDmgCheckAt or 0) >= 2 then
         m.lastDmgCheckAt = now
-        local dmg = nil
-        pcall(function()
-            if veh.getSectionDamageSum then
-                dmg = tonumber(veh:getSectionDamageSum())
-            end
-            if dmg == nil and veh.getDeformation then
-                dmg = tonumber(veh:getDeformation())
-            end
-        end)
-        dmg = dmg or 0
-        local stageOk = m.stage == "to_pickup" or m.stage == "loading"
+        local dmg = M._missionCurrentDamage(veh) or 0
+        local stageOk = m.stage == "loading"
             or m.stage == "to_dropoff" or m.stage == "unloading"
         if stageOk and m.dmgPrev ~= nil and dmg > m.dmgPrev then
             local delta = dmg - m.dmgPrev
@@ -10834,7 +10884,10 @@ end
 function ke_mission_start(format)
     if M.modulesMissions == false then return false end
     local veh = be and be:getPlayerVehicle(0)
-    if not veh then return false end
+    if not veh then
+        M._emitMissionError("no_vehicle", format)
+        return false
+    end
     local hp = nil
     pcall(function()
         local cv = core_vehicles

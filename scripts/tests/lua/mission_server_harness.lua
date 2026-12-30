@@ -303,11 +303,25 @@ report("start_requests_route", startReq ~= nil and srp[1] == "request_route"
   and tonumber(srp[4]) == 100 and tonumber(srp[5]) == 200 and tonumber(srp[6]) == 5,
   tostring(startReq and startReq.data))
 
--- Duplicate start is rejected.
-local beforeDup = #events
-ke_onMissionStart(0, "taxi|150|covet")
-report("duplicate_start_rejected", #events == beforeDup,
-  "events=" .. #events .. " before=" .. beforeDup)
+-- Duplicate start while browsing resends offers instead of an error.
+do
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local dupEv = last_event_for(0, "offers|")
+  local dupParts = split_payload(dupEv)
+  local dupChat = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("already active", 1, true) then dupChat = true end
+  end
+  report("duplicate_start_rejected",
+    last_event_for(0, "request_route|") == nil
+      and last_event_for(0, "error|") == nil
+      and #mission_events() == 1 and dupEv ~= nil
+      and dupParts[1] == "offers" and dupParts[2] == "taxi" and dupChat,
+    "events=" .. #mission_events() .. " first=" .. tostring(dupParts[1])
+      .. " chat=" .. tostring(dupChat))
+end
 
 -- Invalid route points are ignored.
 local beforeBadRoute = #events
@@ -615,8 +629,9 @@ setup_world()
 reset_market()
 events = {}
 local taxiDmgStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
-ke_onMissionDamage(0, "4") -- stars 5 -> 4
-local dmgEnd = drive_accepted_to_end(0, taxiDmgStart)
+local dmgEnd = drive_accepted_to_end(0, taxiDmgStart, function()
+  ke_onMissionDamage(0, "4") -- stars 5 -> 4
+end)
 local dmgParts = split_payload(dmgEnd)
 report("damage_event_reduces_star",
   dmgParts[1] == "end" and tonumber(dmgParts[3]) == 4 and dmgParts[6] == "completed",
@@ -651,6 +666,8 @@ report("harsh_large_not_double_penalized",
 events = {}
 reset_market()
 local taxiLeftStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+set_vehicle(0, taxiLeftStart.px, taxiLeftStart.py, taxiLeftStart.pz)
+ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", taxiLeftStart.px, taxiLeftStart.py, taxiLeftStart.pz))
 ke_onMissionDamage(0, "30"); advance(1)
 ke_onMissionDamage(0, "25")
 local leftAbandoned = false
@@ -663,6 +680,60 @@ report("taxi_damage_over_50_passenger_left",
   leftAbandoned and leftParts[1] == "end" and leftParts[2] == "0"
     and leftParts[6] == "passenger_left",
   tostring(leftEnd and leftEnd.data))
+
+-- Damage and harsh driving are ignored while driving to the pickup.
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  events = {}
+  sent = {}
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  local beforeM = state_ref().missions[0]
+  local beforeOk = sp ~= nil and beforeM ~= nil and beforeM.stage == "to_pickup"
+    and (tonumber(beforeM.damage_pct) or 0) == 0
+    and tonumber(beforeM.stars) == 5
+    and type(beforeM.penalties) == "table" and #beforeM.penalties == 0
+  events = {}
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local duringM = state_ref().missions[0]
+  local ignoredOk = duringM ~= nil and duringM.stage == "to_pickup"
+    and (tonumber(duringM.damage_pct) or 0) == 0
+    and tonumber(duringM.stars) == 5
+    and type(duringM.penalties) == "table" and #duringM.penalties == 0
+    and last_event_for(0, "state|") == nil
+    and last_event_for(0, "abandoned|passenger_left") == nil
+    and last_event_for(0, "end|") == nil
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  events = {}
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local loadingOk = state_ref().missions[0] ~= nil and state_ref().missions[0].stage == "loading"
+  ke_onMissionDamage(0, "30")
+  local st1 = split_payload(last_event_for(0, "state|"))
+  local afterM = state_ref().missions[0]
+  local damageOk = afterM ~= nil and (tonumber(afterM.damage_pct) or 0) == 30
+    and tonumber(afterM.stars) == 4 and st1[2] == "4" and st1[4] == "30"
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local st2 = split_payload(last_event_for(0, "state|"))
+  local after2 = state_ref().missions[0]
+  local harshOk = after2 ~= nil and (tonumber(after2.damage_pct) or 0) == 30.5
+    and tonumber(after2.stars) == 3 and st2[2] == "3"
+  ke_onMissionDoor(0, "open"); advance(1); ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  ke_onMissionDoor(0, "open"); advance(1); ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local endOk = endEv ~= nil and ep[1] == "end" and ep[3] == "3"
+    and ep[6] == "completed" and ep[7] == "damage:30;damage:0.5;harsh"
+  report("penalties_ignored_before_pickup",
+    beforeOk and ignoredOk and loadingOk and damageOk and harshOk and endOk,
+    "before=" .. tostring(beforeOk) .. " ignored=" .. tostring(ignoredOk)
+      .. " loading=" .. tostring(loadingOk) .. " damage=" .. tostring(damageOk)
+      .. " harsh=" .. tostring(harshOk) .. " end=" .. tostring(endEv and endEv.data))
+end
 
 -- =====================================================================
 -- 3. CLASS FILTER, CONFIG FILE, TIMEOUTS
@@ -679,38 +750,159 @@ local function write_mission_config(text)
   if f then f:write(text); f:close() end
 end
 
-setup_world()
-reset_market()
-events = {}
-ke_onMissionStart(0, "taxi|150|pickup")
-local taxiRejectChat = false
-for _, msg in ipairs(sent) do
-  if tostring(msg):find("vehicle class is not allowed for taxi", 1, true) then taxiRejectChat = true end
-end
-report("taxi_wrong_class_rejected", #mission_events() == 0 and taxiRejectChat,
-  "events=" .. #mission_events() .. " chat=" .. tostring(taxiRejectChat))
+do
+  setup_world()
+  reset_market()
+  events = {}
+  ke_onMissionStart(0, "taxi|150|pickup")
+  local taxiRejectChat = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("vehicle class is not allowed for taxi", 1, true) then taxiRejectChat = true end
+  end
+  local taxiRejectErr = split_payload(last_event_for(0, "error|"))
+  report("taxi_wrong_class_rejected",
+    #mission_events() == 1 and last_event_for(0, "request_route|") == nil
+      and state_ref().missions[0] == nil
+      and taxiRejectErr[2] == "wrong_class" and taxiRejectErr[3] == "taxi"
+      and taxiRejectChat,
+    "events=" .. #mission_events() .. " code=" .. tostring(taxiRejectErr[2])
+      .. " chat=" .. tostring(taxiRejectChat))
 
-events = {}
-sent = {}
-ke_onMissionStart(1, "delivery|400|covet")
-local deliveryRejectChat = false
-for _, msg in ipairs(sent) do
-  if tostring(msg):find("vehicle class is not allowed for delivery", 1, true) then deliveryRejectChat = true end
-end
-report("delivery_wrong_class_rejected", #mission_events() == 0 and deliveryRejectChat,
-  "events=" .. #mission_events() .. " chat=" .. tostring(deliveryRejectChat))
+  events = {}
+  sent = {}
+  ke_onMissionStart(1, "delivery|400|covet")
+  local deliveryRejectChat = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("vehicle class is not allowed for delivery", 1, true) then deliveryRejectChat = true end
+  end
+  local deliveryRejectErr = split_payload(last_event_for(1, "error|"))
+  report("delivery_wrong_class_rejected",
+    #mission_events() == 1 and last_event_for(1, "request_route|") == nil
+      and state_ref().missions[1] == nil
+      and deliveryRejectErr[2] == "wrong_class" and deliveryRejectErr[3] == "delivery"
+      and deliveryRejectChat,
+    "events=" .. #mission_events() .. " code=" .. tostring(deliveryRejectErr[2])
+      .. " chat=" .. tostring(deliveryRejectChat))
 
-events = {}
-sent = {}
-ke_onMissionStart(0, "taxi|150|unknownmodel")
-local unknownRejected = #mission_events() == 0
-events = {}
-sent = {}
-ke_onMissionStart(0, "taxi|150|")
-local emptyModelRejected = #mission_events() == 0
-report("strict_class_list_rejects_unknown_and_empty_model",
-  unknownRejected and emptyModelRejected,
-  "unknown=" .. tostring(unknownRejected) .. " empty=" .. tostring(emptyModelRejected))
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|unknownmodel")
+  local unknownErr = split_payload(last_event_for(0, "error|"))
+  local unknownChat = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("not listed in the mission class list", 1, true) then unknownChat = true end
+  end
+  local unknownRejected = #mission_events() == 1
+    and last_event_for(0, "request_route|") == nil
+    and unknownErr[2] == "class_unknown" and unknownErr[3] == "taxi"
+    and unknownChat
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|")
+  local emptyErr = split_payload(last_event_for(0, "error|"))
+  local emptyChat = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("Could not determine the vehicle model", 1, true) then emptyChat = true end
+  end
+  local emptyModelRejected = #mission_events() == 1
+    and last_event_for(0, "request_route|") == nil
+    and emptyErr[2] == "no_model" and emptyErr[3] == "taxi"
+    and emptyChat
+  report("strict_class_list_rejects_unknown_and_empty_model",
+    unknownRejected and emptyModelRejected,
+    "unknown=" .. tostring(unknownRejected) .. "/" .. tostring(unknownErr[2])
+      .. " empty=" .. tostring(emptyModelRejected) .. "/" .. tostring(emptyErr[2]))
+end
+
+-- Every start rejection sends a typed error event to the client.
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  local st = state_ref()
+  local function tryError(pid, data, code, format, wantChat, allowExisting)
+    events = {}
+    sent = {}
+    ke_onMissionStart(pid, data)
+    local ev = last_event_for(pid, "error|")
+    local p = split_payload(ev)
+    local ok = ev ~= nil and p[1] == "error" and p[2] == code
+      and (format == nil or p[3] == format)
+      and last_event_for(pid, "request_route|") == nil
+      and (allowExisting or st.missions[pid] == nil)
+      and (not wantChat or #sent > 0)
+    return ok, tostring(p[2]) .. "/" .. tostring(p[3]) .. " chat=" .. #sent
+  end
+  local okAll, detail = true, ""
+  local function check(name, ...)
+    local ok, det = tryError(...)
+    if not ok and okAll then
+      okAll = false
+      detail = name .. ":" .. det
+    end
+  end
+  check("invalid_format", 0, "bus|150|covet", "invalid_format", "bus", false)
+  check("invalid_power", 0, "taxi|5|covet", "invalid_power", "taxi", true)
+  check("no_model", 0, "taxi|150|", "no_model", "taxi", true)
+  check("class_unknown", 0, "taxi|150|unknownmodel", "class_unknown", "taxi", true)
+  check("wrong_class_taxi", 0, "taxi|150|pickup", "wrong_class", "taxi", true)
+  check("wrong_class_delivery", 0, "delivery|400|covet", "wrong_class", "delivery", true)
+  vehicles[0] = nil
+  check("no_position", 0, "taxi|150|covet", "no_position", "taxi", true)
+  set_vehicle(0, 100, 200, 5)
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 90, "P", "D")
+  accept_first(0)
+  check("already_active", 0, "taxi|150|covet", "already_active", "taxi", true, true)
+  ke_onMissionAbandon(0, "")
+  local oldPhase, oldParticipants, oldDuelFlag = st.phase, st.participants, st.duel_active
+  local oldDuelActive, oldDuelPhase = KE.duelState.active, KE.duelState.phase
+  local oldDuelP1, oldDuelP2 = KE.duelState.p1, KE.duelState.p2
+  st.phase = "idle"; st.participants = {}
+  KE.duelState.active = true; KE.duelState.phase = "countdown"
+  KE.duelState.p1 = 0; KE.duelState.p2 = 1
+  st.duel_active = true
+  check("duel_active", 0, "taxi|150|covet", "duel_active", "taxi", true)
+  KE.duelState.active = oldDuelActive; KE.duelState.phase = oldDuelPhase
+  KE.duelState.p1 = oldDuelP1; KE.duelState.p2 = oldDuelP2
+  st.duel_active = oldDuelFlag
+  st.phase = "racing"
+  st.participants = { [0] = { name = "Driver0" } }
+  check("race_active", 0, "taxi|150|covet", "race_active", "taxi", true)
+  st.phase = oldPhase or "idle"
+  st.participants = oldParticipants or {}
+  report("start_rejections_emit_error_codes", okAll, detail)
+end
+
+-- Duplicate start during an active mission still emits already_active.
+do
+  setup_world()
+  reset_market()
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 90, "P", "D")
+  local dupStart = accept_first(0)
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local dupErr = split_payload(last_event_for(0, "error|"))
+  local dupChat = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("already active", 1, true) then dupChat = true end
+  end
+  local activeM = state_ref().missions[0]
+  report("duplicate_start_active_emits_error",
+    dupStart ~= nil and #mission_events() == 1
+      and last_event_for(0, "offers|") == nil
+      and last_event_for(0, "request_route|") == nil
+      and dupErr[1] == "error" and dupErr[2] == "already_active"
+      and dupErr[3] == "taxi" and dupChat
+      and activeM ~= nil and activeM.stage == "to_pickup",
+    "events=" .. #mission_events() .. " code=" .. tostring(dupErr[2])
+      .. " chat=" .. tostring(dupChat))
+  ke_onMissionAbandon(0, "")
+  reset_market()
+end
 
 write_mission_config("taxi_classes=passenger\ndelivery_classes=pickup_van\n"
   .. "offer_timeout=10\nactive_timeout=60\nclass_override=modvan|pickup_van\n")
@@ -719,9 +911,10 @@ set_vehicle(1, 300, 400, 5)
 ke_onMissionStart(1, "delivery|400|modvan")
 local overrideDeliveryOk = last_event_for(1, "request_route|") ~= nil
 ke_onMissionAbandon(1, "")
-local beforeOverrideTaxi = #mission_events()
+events = {}
 ke_onMissionStart(1, "taxi|150|modvan")
-local overrideTaxiRejected = #mission_events() == beforeOverrideTaxi
+local overrideTaxiRejected = last_event_for(1, "request_route|") == nil
+  and last_event_for(1, "error|wrong_class|taxi") ~= nil
 
 write_mission_config("taxi_classes=passenger,pickup_van\ndelivery_classes=pickup_van\n"
   .. "offer_timeout=10\nactive_timeout=60\nloading_timeout=120\nclass_override=modvan|pickup_van\n")
@@ -880,6 +1073,8 @@ do
   local dmgCfgStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
   math.random = realRandomDmg
   local profBeforeDmg = make_profile_snapshot(0)
+  set_vehicle(0, dmgCfgStart.px, dmgCfgStart.py, dmgCfgStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", dmgCfgStart.px, dmgCfgStart.py, dmgCfgStart.pz))
   ke_onMissionDamage(0, "20"); advance(1)
   ke_onMissionDamage(0, "15")
   local sawPassengerLeft = false
@@ -898,6 +1093,8 @@ do
   reset_market()
   events = {}
   local harshCfgStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, harshCfgStart.px, harshCfgStart.py, harshCfgStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", harshCfgStart.px, harshCfgStart.py, harshCfgStart.pz))
   ke_onMissionDamage(0, "0.5|harsh") -- 5 -> 4 at t
   advance(1)
   ke_onMissionDamage(0, "0.5|harsh") -- skipped (1s < 5)
@@ -1024,6 +1221,37 @@ report("active_cancel_counts_once_and_double_abandon_ignored",
   "end=" .. tostring(cancelEnd and cancelEnd.data)
     .. " total=" .. tostring(profBeforeAbandon.total) .. "->" .. tostring(profAfterAbandon.total))
 
+-- Abandon without an active mission still acknowledges the HUD reset.
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  local KE = ke_module()
+  local completed = 0
+  local realLog = KE.io.logEvent
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then completed = completed + 1 end
+    return realLog(eventType, dataJson)
+  end
+  events = {}
+  sent = {}
+  local profBefore = make_profile_snapshot(0)
+  ke_onMissionAbandon(0, "")
+  local abandonEv = last_event_for(0, "abandoned|")
+  local profAfter = make_profile_snapshot(0)
+  KE.io.logEvent = realLog
+  report("abandon_without_mission_ack",
+    abandonEv ~= nil and tostring(abandonEv.data) == "abandoned|idle"
+      and last_event_for(0, "end|") == nil
+      and state_ref().missions[0] == nil
+      and profAfter.total == profBefore.total
+      and profAfter.failures == profBefore.failures
+      and state_ref().mission_stats[uid_of(0)] == nil and completed == 0,
+    "ev=" .. tostring(abandonEv and abandonEv.data)
+      .. " total=" .. tostring(profBefore.total) .. "->" .. tostring(profAfter.total)
+      .. " completed=" .. tostring(completed))
+end
+
 -- Finish send error must not double stats.
 events = {}
 reset_market()
@@ -1115,11 +1343,12 @@ do
     -- mission start reloads the config from disk; force the short window
     -- right before completion because the config file clamps it to >= 20.
     KE.mission.config.rating_window = 3
-    for _ = 1, 5 - want do
-      advance(1)
-      ke_onMissionDamage(0, "4")
-    end
-    return split_payload(drive_accepted_to_end(0, sp))
+    return split_payload(drive_accepted_to_end(0, sp, function()
+      for _ = 1, 5 - want do
+        advance(1)
+        ke_onMissionDamage(0, "4")
+      end
+    end))
   end
   finish_with_stars(5)
   finish_with_stars(4)
@@ -1264,6 +1493,8 @@ do
     return realLog(eventType, dataJson)
   end
   local penStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, penStart.px, penStart.py, penStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", penStart.px, penStart.py, penStart.pz))
   ke_onMissionDamage(0, "5")
   local stEv1 = split_payload(last_event_for(0, "state|"))
   advance(1)
@@ -1304,6 +1535,8 @@ do
   local KE = ke_module()
   KE.mission.loadConfig()
   local capStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, capStart.px, capStart.py, capStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", capStart.px, capStart.py, capStart.pz))
   for _ = 1, 8 do
     advance(1)
     ke_onMissionDamage(0, "5")
@@ -1398,6 +1631,8 @@ do
   reset_market()
   events = {}
   local stateStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, stateStart.px, stateStart.py, stateStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", stateStart.px, stateStart.py, stateStart.pz))
   advance(2)
   ke_onMissionDamage(0, "5")
   local stateEv = last_event_for(0, "state|")

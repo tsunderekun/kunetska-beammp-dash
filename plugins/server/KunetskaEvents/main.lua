@@ -13631,6 +13631,10 @@ function KE.mission.send(pid, payload)
     pcall(MP.TriggerClientEvent, pid, "ke_mission", payload)
 end
 
+function KE.mission.sendError(pid, code, format)
+    KE.mission.send(pid, "error|" .. tostring(code or "start_failed") .. "|" .. tostring(format or ""))
+end
+
 function KE.mission.vehicleClassOf(model)
     local wanted = tostring(model or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
     if wanted == "" then return nil end
@@ -13675,13 +13679,13 @@ function KE.mission.checkVehicleClass(playerID, format, model)
     local wanted = tostring(model or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if wanted == "" then
         MP.SendChatMessage(playerID, T("Не удалось определить модель автомобиля для миссии.", "Could not determine the vehicle model for the mission."))
-        return false
+        return false, "no_model"
     end
     local cls = KE.mission.vehicleClassOf(wanted)
     if not cls then
         if KE.mission.hasClassFile() then
             MP.SendChatMessage(playerID, T("Модель автомобиля не найдена в списке классов для миссий.", "The vehicle model is not listed in the mission class list."))
-            return false
+            return false, "class_unknown"
         end
         return true
     end
@@ -13693,7 +13697,7 @@ function KE.mission.checkVehicleClass(playerID, format, model)
     else
         MP.SendChatMessage(playerID, T("Класс автомобиля не подходит для доставки.", "This vehicle class is not allowed for delivery."))
     end
-    return false
+    return false, "wrong_class"
 end
 
 function KE.mission.calcScore(m, now)
@@ -14008,31 +14012,47 @@ end
 function ke_onMissionStart(playerID, data)
     if not moduleFlags.missions then return end
     KE.mission.loadConfig()
+    local parts = KE.mission.split(data)
+    local format = tostring(parts[1] or ""):lower()
+    local players = MP.GetPlayers() or {}
+    if not players[playerID] then return end
     if KE.duelState and KE.duelState.active then
         MP.SendChatMessage(playerID, T("Соло-миссии недоступны во время дуэли.", "Solo missions are unavailable during a duel."))
+        KE.mission.sendError(playerID, "duel_active", format)
         return
     end
     local phase = tostring(state.phase or "")
     if (phase == "ready" or phase == "countdown" or phase == "racing")
         and state.participants and state.participants[playerID] then
         MP.SendChatMessage(playerID, T("Соло-миссии недоступны во время заезда.", "Solo missions are unavailable during a race."))
+        KE.mission.sendError(playerID, "race_active", format)
         return
     end
-    local players = MP.GetPlayers() or {}
-    if not players[playerID] then return end
-    local parts = KE.mission.split(data)
-    local format = tostring(parts[1] or ""):lower()
-    if format ~= "taxi" and format ~= "delivery" then return end
+    if format ~= "taxi" and format ~= "delivery" then
+        KE.mission.sendError(playerID, "invalid_format", format)
+        return
+    end
     local hp = finiteNum(parts[2], 20, 2000)
     if not hp then
         MP.SendChatMessage(playerID, T("Некорректная мощность двигателя для миссии.", "Invalid engine power for the mission."))
+        KE.mission.sendError(playerID, "invalid_power", format)
         return
     end
     if state.missions[playerID] then
         MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
+        local existing = state.missions[playerID]
+        if existing.stage == "browsing" then
+            KE.mission.sendOffers(playerID, existing)
+        else
+            KE.mission.sendError(playerID, "already_active", format)
+        end
         return
     end
-    if not KE.mission.checkVehicleClass(playerID, format, parts[3]) then return end
+    local classOk, classCode = KE.mission.checkVehicleClass(playerID, format, parts[3])
+    if not classOk then
+        KE.mission.sendError(playerID, classCode or "wrong_class", format)
+        return
+    end
     local tariff
     if format == "delivery" then
         tariff = "cargo"
@@ -14052,6 +14072,7 @@ function ke_onMissionStart(playerID, data)
     end
     if not origin then
         MP.SendChatMessage(playerID, T("Не удалось определить позицию автомобиля.", "Could not determine the vehicle position."))
+        KE.mission.sendError(playerID, "no_position", format)
         return
     end
     local now = os.time()
@@ -14524,7 +14545,7 @@ function ke_onMissionDamage(playerID, data)
     local m = state.missions[playerID]
     if not m then return end
     local stage = m.stage
-    if stage ~= "to_pickup" and stage ~= "loading" and stage ~= "to_dropoff" and stage ~= "unloading" then
+    if stage ~= "loading" and stage ~= "to_dropoff" and stage ~= "unloading" then
         return
     end
     local parts = KE.mission.split(data)
@@ -14561,7 +14582,10 @@ end
 function ke_onMissionAbandon(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
-    if not m then return end
+    if not m then
+        KE.mission.send(playerID, "abandoned|idle")
+        return
+    end
     if m.stage == "browsing" then
         KE.mission.releaseReservation(playerID, m)
         state.missions[playerID] = nil

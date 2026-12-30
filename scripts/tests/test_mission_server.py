@@ -136,6 +136,10 @@ REQUIRED_PASSES = (
     'mission_complete_contains_uid',
     'mission_complete_durable_uid_only',
     'race_events_and_results_include_uid',
+    'penalties_ignored_before_pickup',
+    'abandon_without_mission_ack',
+    'start_rejections_emit_error_codes',
+    'duplicate_start_active_emits_error',
 )
 
 

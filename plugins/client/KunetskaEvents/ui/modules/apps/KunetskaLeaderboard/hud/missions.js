@@ -36,7 +36,9 @@ export function createMissions(core) {
   const profileError = ref(false)
   const pendingFormat = ref('')
   const pendingAcceptId = ref('')
-  const missionActionError = ref('')
+  const missionErrorCode = ref('')
+  const missionErrorFormat = ref('')
+  const missionActionMessage = ref('')
   const missionBrowsing = ref(false)
   const missionResultScore = ref(0)
   const missionResultStars = ref(0)
@@ -46,8 +48,20 @@ export function createMissions(core) {
   const busyFlags = { start: missionBusy, accept: acceptBusy, cancel: cancelBusy, profile: profileBusy }
   const busyTimers = {}
 
+  function clearMissionError() {
+    missionErrorCode.value = ''
+    missionErrorFormat.value = ''
+    missionActionMessage.value = ''
+  }
+
+  function setMissionError(code, format, message = '') {
+    missionErrorCode.value = code
+    missionErrorFormat.value = format
+    missionActionMessage.value = message
+  }
+
   function armBusy(key) {
-    if (key !== 'profile') missionActionError.value = ''
+    if (key !== 'profile') clearMissionError()
     busyFlags[key].value = true
     clearTimeout(busyTimers[key])
     busyTimers[key] = setTimeout(() => {
@@ -56,7 +70,7 @@ export function createMissions(core) {
       if (key === 'profile') {
         profileError.value = true
       } else {
-        missionActionError.value = t('Сервер не ответил — повторите действие', 'Server did not respond — try again')
+        setMissionError('', '', t('Сервер не ответил — повторите действие', 'Server did not respond — try again'))
       }
       if (key === 'start') pendingFormat.value = ''
       if (key === 'accept') pendingAcceptId.value = ''
@@ -215,6 +229,38 @@ export function createMissions(core) {
     return t(e[0], e[1])
   })
 
+  const MISSION_ERROR_LABELS = {
+    no_vehicle: ['Сядьте в автомобиль, чтобы начать работу', 'Get into a vehicle to start work'],
+    no_model: ['Не удалось определить модель автомобиля', 'Could not determine the vehicle model'],
+    class_unknown: ['Модель автомобиля не найдена в списке классов для миссий', 'The vehicle model is not listed in the mission class list'],
+    duel_active: ['Соло-миссии недоступны во время дуэли', 'Solo missions are unavailable during a duel'],
+    race_active: ['Соло-миссии недоступны во время заезда', 'Solo missions are unavailable during a race'],
+    invalid_power: ['Некорректная мощность двигателя для миссии', 'Invalid engine power for the mission'],
+    already_active: ['Миссия уже активна', 'A mission is already active'],
+    no_position: ['Не удалось определить позицию автомобиля', 'Could not determine the vehicle position'],
+    invalid_format: ['Неизвестный тип заказа', 'Unknown order type'],
+    start_failed: ['Не удалось начать работу', 'Could not start work'],
+  }
+
+  function missionErrorLabel(code, format) {
+    const key = String(code || '').trim()
+    if (key === 'wrong_class') {
+      if (format === 'taxi') {
+        return t('Этот автомобиль не подходит для такси', 'This vehicle is not allowed for taxi')
+      }
+      if (format === 'delivery') {
+        return t('Этот автомобиль не подходит для доставки', 'This vehicle is not allowed for delivery')
+      }
+      return t('Этот автомобиль не подходит для выбранного заказа', 'This vehicle is not allowed for this order')
+    }
+    const entry = Object.prototype.hasOwnProperty.call(MISSION_ERROR_LABELS, key)
+      ? MISSION_ERROR_LABELS[key]
+      : MISSION_ERROR_LABELS.start_failed
+    return t(entry[0], entry[1])
+  }
+
+  const missionActionError = computed(() => (missionErrorCode.value ? missionErrorLabel(missionErrorCode.value, missionErrorFormat.value) : missionActionMessage.value))
+
   function clearMissionResult() {
     missionResultRecorded.value = false
     missionResultScore.value = 0
@@ -292,7 +338,40 @@ export function createMissions(core) {
   function applyMission(payload) {
     if (!payload || typeof payload !== 'object') return
     missionBrowsing.value = false
-    missionActionError.value = ''
+    clearMissionError()
+    const rawError = payload.error_code != null ? payload.error_code : payload.error
+    const errorCode = String(rawError == null ? '' : rawError).trim()
+    const hasError = errorCode !== '' || payload.failed === true
+    if (hasError) {
+      const code = errorCode || 'start_failed'
+      missionActive.value = false
+      missionFormat.value = String(payload.format || '')
+      missionTariff.value = ''
+      missionStage.value = ''
+      missionPassenger.value = ''
+      missionDestination.value = ''
+      missionStars.value = 5
+      missionScore.value = 0
+      missionPrompt.value = ''
+      missionDistance.value = 0
+      missionRouteDistance.value = 0
+      missionFare.value = null
+      missionEta.value = 0
+      missionUrgent.value = false
+      missionTimerKind.value = ''
+      missionTimeLeft.value = 0
+      missionWeightKg.value = 0
+      missionWaitBonus.value = 0
+      missionPenalties.value = []
+      offersOpen.value = false
+      offersList.value = []
+      missionResult.value = ''
+      clearMissionResult()
+      releaseBusy('start', 'accept', 'cancel')
+      pendingAcceptId.value = ''
+      setMissionError(code, payload.format)
+      return
+    }
     missionActive.value = payload.active === true && !payload.abandoned && !payload.ended
     if (missionActive.value) {
       missionResult.value = ''
@@ -302,7 +381,7 @@ export function createMissions(core) {
       missionResult.value = reason === 'completed'
         ? ''
         : (MISSION_RESULT_LABELS[reason] ? reason : 'failed')
-      missionResultRecorded.value = true
+      missionResultRecorded.value = !(payload.abandoned && payload.browsing === true)
       missionResultScore.value = Math.max(0, Math.round(toNumber(payload.score, 0)))
       missionResultStars.value = Math.max(0, Math.min(5, Math.round(toNumber(payload.stars, 0))))
       missionResultPenalties.value = parsePenaltyTokens(payload.penalties ?? payload.penalties_list)
@@ -351,7 +430,7 @@ export function createMissions(core) {
     if (moduleDisabled()) return
     if (!payload || !Array.isArray(payload.offers)) return
     missionBrowsing.value = true
-    missionActionError.value = ''
+    clearMissionError()
     missionResult.value = ''
     clearMissionResult()
     missionPenalties.value = []
@@ -489,7 +568,7 @@ export function createMissions(core) {
     pendingAcceptId.value = ''
     missionActive.value = false
     missionBrowsing.value = false
-    missionActionError.value = ''
+    clearMissionError()
     missionPrompt.value = ''
     missionFare.value = null
     missionResult.value = ''

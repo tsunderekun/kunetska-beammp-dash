@@ -590,6 +590,278 @@ assert.equal(m.missionResultSummary.value, '')
 for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
   assert.equal(m[flag].value, false, flag)
 }
+
+// Start errors: localized, reset active/browsing/busy/offers, no trip result.
+const errorLabels = {
+  no_vehicle: ['Сядьте в автомобиль, чтобы начать работу', 'Get into a vehicle to start work'],
+  no_model: ['Не удалось определить модель автомобиля', 'Could not determine the vehicle model'],
+  class_unknown: ['Модель автомобиля не найдена в списке классов для миссий', 'The vehicle model is not listed in the mission class list'],
+  duel_active: ['Соло-миссии недоступны во время дуэли', 'Solo missions are unavailable during a duel'],
+  race_active: ['Соло-миссии недоступны во время заезда', 'Solo missions are unavailable during a race'],
+  invalid_power: ['Некорректная мощность двигателя для миссии', 'Invalid engine power for the mission'],
+  already_active: ['Миссия уже активна', 'A mission is already active'],
+  no_position: ['Не удалось определить позицию автомобиля', 'Could not determine the vehicle position'],
+  invalid_format: ['Неизвестный тип заказа', 'Unknown order type'],
+  start_failed: ['Не удалось начать работу', 'Could not start work'],
+}
+for (const [code, [ru, en]] of Object.entries(errorLabels)) {
+  lang = 'ru'
+  m.applyMission({ active: false, failed: true, error_code: code, format: 'taxi' })
+  assert.equal(m.missionActionError.value, ru, code)
+  assert.equal(m.missionActive.value, false, code)
+  assert.equal(m.missionResultLabel.value, '', code)
+  assert.equal(m.missionResultSummary.value, '', code)
+  lang = 'en'
+  m.applyMission({ active: false, failed: true, error_code: code, format: 'taxi' })
+  assert.equal(m.missionActionError.value, en, code)
+}
+// wrong_class depends on format; unknown/empty format uses the generic text.
+lang = 'en'
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'taxi' })
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for taxi')
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'delivery' })
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for delivery')
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: '' })
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for this order')
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class' })
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for this order')
+lang = 'ru'
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'taxi' })
+assert.equal(m.missionActionError.value, 'Этот автомобиль не подходит для такси')
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'delivery' })
+assert.equal(m.missionActionError.value, 'Этот автомобиль не подходит для доставки')
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: '' })
+assert.equal(m.missionActionError.value, 'Этот автомобиль не подходит для выбранного заказа')
+// Unknown code and payload.error fall back to start_failed.
+lang = 'en'
+m.applyMission({ active: false, failed: true, error_code: 'mystery' })
+assert.equal(m.missionActionError.value, 'Could not start work')
+m.applyMission({ active: false, error: 'no_vehicle' })
+assert.equal(m.missionActionError.value, 'Get into a vehicle to start work')
+m.applyMission({ active: false, error: true })
+assert.equal(m.missionActionError.value, 'Could not start work')
+// Empty/whitespace error_code with failed:true falls back to start_failed.
+lang = 'en'
+m.applyMission({ active: false, failed: true, error_code: '' })
+assert.equal(m.missionActionError.value, 'Could not start work')
+m.applyMission({ active: false, failed: true, error_code: '   ' })
+assert.equal(m.missionActionError.value, 'Could not start work')
+lang = 'ru'
+assert.equal(m.missionActionError.value, 'Не удалось начать работу')
+m.applyMission({ active: false, failed: true, error_code: '' })
+assert.equal(m.missionActionError.value, 'Не удалось начать работу')
+m.applyMission({ active: false, failed: true, error_code: '   ' })
+assert.equal(m.missionActionError.value, 'Не удалось начать работу')
+// Prototype keys are not treated as label entries.
+for (const badKey of ['constructor', 'toString', '__proto__']) {
+  lang = 'en'
+  m.applyMission({ active: false, failed: true, error_code: badKey })
+  assert.equal(m.missionActionError.value, 'Could not start work', badKey)
+  lang = 'ru'
+  assert.equal(m.missionActionError.value, 'Не удалось начать работу', badKey)
+}
+// Changing the language re-renders the stored error without a new server event.
+lang = 'en'
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'taxi' })
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for taxi')
+lang = 'ru'
+assert.equal(m.missionActionError.value, 'Этот автомобиль не подходит для такси')
+lang = 'en'
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for taxi')
+
+// Error event wipes active mission state, browsing, offers, busy locks and result.
+m.clearMissionUi()
+m.applyMission({
+  active: true, format: 'delivery', tariff: 'cargo', stage: 'to_dropoff',
+  passenger: 'Cargo A', destination: 'End', prompt: 'wait_loading',
+  distance_to_target: 500, route_distance: 1200, fare_estimate: 456,
+  eta: 120, urgent: true, timer_kind: 'load', timer_left: 30,
+  weight_kg: 700, wait_bonus: 20, penalties: 'damage:5',
+})
+m.applyMissionOffers({ format: 'delivery', tariff: 'cargo', offers: [
+  { order_id: '55', passenger: 'Cargo B', distance: 100 },
+] })
+m.acceptOffer('55')
+m.startMission('delivery')
+lang = 'en'
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'delivery' })
+assert.equal(m.missionActive.value, false)
+assert.equal(m.missionFormat.value, 'delivery')
+assert.equal(m.missionTariff.value, '')
+assert.equal(m.missionStage.value, '')
+assert.equal(m.missionPassenger.value, '')
+assert.equal(m.missionDestination.value, '')
+assert.equal(m.missionPrompt.value, '')
+assert.equal(m.missionDistance.value, 0)
+assert.equal(m.distanceLabel.value, '0 m')
+assert.equal(m.estimatedFare.value, 0)
+assert.equal(m.missionTimerKind.value, '')
+assert.equal(m.missionTimeLeft.value, 0)
+assert.equal(m.missionWeightKg.value, 0)
+assert.equal(m.missionWaitBonus.value, 0)
+assert.deepEqual(m.missionPenalties.value, [])
+assert.equal(m.missionUrgent.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionResultLabel.value, '')
+assert.equal(m.missionResultSummary.value, '')
+assert.equal(m.missionResultScore.value, 0)
+assert.equal(m.missionResultStars.value, 0)
+assert.deepEqual(m.missionResultPenalties.value, [])
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for delivery')
+assert.equal(m.pendingFormat.value, '')
+assert.equal(m.pendingAcceptId.value, '')
+for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
+  assert.equal(m[flag].value, false, flag)
+}
+// After an error the work tiles can be pressed again and send a new command.
+const startsBeforeRetry = commands.filter(c => c.startsWith('ke_mission_start')).length
+m.startMission('taxi')
+assert.equal(commands.filter(c => c.startsWith('ke_mission_start')).length, startsBeforeRetry + 1)
+assert.equal(commands.at(-1), "ke_mission_start('taxi')")
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.missionBusy.value, true)
+// A successful response after that error clears the error text and lists offers.
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: '77', passenger: 'A', distance: 50 }] })
+assert.equal(m.missionActionError.value, '')
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.offersOpen.value, true)
+
+// Start error does not unlock a pending profile request or its timer.
+m.clearMissionUi()
+const savedSetTimeout = globalThis.setTimeout
+const savedClearTimeout = globalThis.clearTimeout
+const pendingTimers = new Map()
+let nextTimerId = 1
+globalThis.setTimeout = (fn, ms) => {
+  const id = nextTimerId++
+  pendingTimers.set(id, { fn, ms })
+  return id
+}
+globalThis.clearTimeout = (id) => { pendingTimers.delete(id) }
+lang = 'en'
+m.requestProfile()
+assert.equal(m.profileBusy.value, true)
+assert.equal(pendingTimers.size, 1)
+m.startMission('taxi')
+assert.equal(m.missionBusy.value, true)
+assert.equal(pendingTimers.size, 2)
+m.applyMission({ active: false, failed: true, error_code: 'wrong_class', format: 'taxi' })
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for taxi')
+assert.equal(m.profileBusy.value, true)
+assert.equal(pendingTimers.size, 1)
+const profileTimer = [...pendingTimers.values()][0]
+assert.equal(profileTimer.ms, 4000)
+profileTimer.fn()
+assert.equal(m.profileBusy.value, false)
+assert.equal(m.profileError.value, true)
+assert.equal(m.missionActionError.value, 'This vehicle is not allowed for taxi')
+m.applyMissionProfile({ total: 3 })
+assert.equal(m.profileError.value, false)
+assert.equal(m.profileBusy.value, false)
+m.clearMissionUi()
+globalThis.setTimeout = savedSetTimeout
+globalThis.clearTimeout = savedClearTimeout
+
+// Start timeout (4 s) keeps browsing; cancel sends the command, and a cancel
+// answer that never started a trip unlocks the screen without a 0 ₽ · 0★ result.
+m.clearMissionUi()
+let startTimeoutFn = null
+let startTimeoutMs = 0
+globalThis.setTimeout = (fn, ms) => { startTimeoutFn = fn; startTimeoutMs = ms; return 321 }
+globalThis.clearTimeout = () => {}
+lang = 'ru'
+m.startMission('taxi')
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.missionBusy.value, true)
+assert.equal(startTimeoutMs, 4000)
+startTimeoutFn()
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.missionActionError.value, 'Сервер не ответил — повторите действие')
+const cancelsBeforeSearchCancel = commands.filter(c => c === 'ke_mission_cancel()').length
+m.cancelMission()
+assert.equal(commands.filter(c => c === 'ke_mission_cancel()').length, cancelsBeforeSearchCancel + 1)
+assert.equal(commands.at(-1), 'ke_mission_cancel()')
+assert.equal(m.cancelBusy.value, true)
+m.applyMission({ active: false, abandoned: true, reason: 'abandoned', browsing: true })
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionActionError.value, '')
+assert.equal(m.missionActive.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.pendingFormat.value, '')
+assert.equal(m.cancelBusy.value, false)
+assert.equal(m.acceptBusy.value, false)
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.missionResultLabel.value, 'Заказ отменён')
+assert.equal(m.missionResultSummary.value, '')
+lang = 'en'
+assert.equal(m.missionResultLabel.value, 'Order cancelled')
+lang = 'ru'
+// The driver can start browsing again right after the abandoned answer.
+m.startMission('taxi')
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.missionBusy.value, true)
+assert.equal(commands.at(-1), "ke_mission_start('taxi')")
+
+// Accept flow: a cancelled search after accepting an offer also stays quiet.
+m.clearMissionUi()
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: '9', passenger: 'A', distance: 100 }] })
+m.acceptOffer('9')
+assert.equal(m.acceptBusy.value, true)
+m.applyMission({ active: false, abandoned: true, reason: 'abandoned', browsing: true })
+assert.equal(m.acceptBusy.value, false)
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.missionResultLabel.value, 'Заказ отменён')
+assert.equal(m.missionResultSummary.value, '')
+globalThis.setTimeout = savedSetTimeout
+globalThis.clearTimeout = savedClearTimeout
+m.clearMissionUi()
+lang = 'en'
+
+// Clearing browsing keeps a previous trip result and drops browsing/busy/offers.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+m.applyMission({ active: false, ended: true, reason: 'completed', score: 128, stars: 5 })
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★')
+m.missionBrowsing.value = true
+m.offersOpen.value = true
+m.offersList.value = [{ index: 1, orderId: '1', passenger: 'A', distance: 10 }]
+m.cancelMission()
+assert.equal(m.cancelBusy.value, true)
+m.applyMission({ active: false, cleared: true })
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.cancelBusy.value, false)
+assert.equal(m.acceptBusy.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.missionActive.value, false)
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★')
+assert.equal(m.missionResultLabel.value, '')
+m.clearMissionUi()
+m.startMission('taxi')
+m.applyMission({ active: false, cleared: true })
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.missionResultSummary.value, '')
+assert.equal(m.missionResultLabel.value, '')
+
+// Active cancel (not browsing) still records the trip result, including zero.
+m.startMission('taxi')
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+m.applyMission({ active: false, abandoned: true, reason: 'abandoned', browsing: false })
+assert.equal(m.missionResultLabel.value, 'Order cancelled')
+assert.equal(m.missionResultSummary.value, '0 ₽ · 0★')
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+m.applyMission({ active: false, abandoned: true, reason: 'abandoned' })
+assert.equal(m.missionResultSummary.value, '0 ₽ · 0★')
+m.clearMissionUi()
 """, encoding='utf-8')
             result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
                                     encoding='utf-8', timeout=15)

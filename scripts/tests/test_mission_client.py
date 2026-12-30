@@ -60,6 +60,12 @@ EXPECTED = [
     'PASS modules_missions_on_restores_flag_and_bridge',
     'PASS on_stop_keeps_mission_and_restores_gps',
     'PASS client_end_mission_resets_and_clears_dummy',
+    'PASS mission_start_no_vehicle_emits_error',
+    'PASS mission_error_event_resets_and_emits',
+    'PASS mission_error_preserves_existing_mission',
+    'PASS penalties_not_sent_on_the_way_to_pickup',
+    'PASS abandoned_idle_clears_without_result',
+    'PASS abandoned_abandoned_browsing_flag',
     'PASS radio_bridge_returns_same_playlist',
 ]
 
