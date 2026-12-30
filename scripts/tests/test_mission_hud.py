@@ -63,6 +63,9 @@ assert.equal(m.fareAvailable.value, true)
 assert.equal(m.missionUrgent.value, true)
 assert.equal(m.timerTitle.value, 'Client waiting')
 assert.equal(m.timerLabel.value, '0:42')
+// Old payloads without weight_kg/wait_bonus stay clean.
+assert.equal(m.missionWeightKg.value, 0)
+assert.equal(m.missionWaitBonus.value, 0)
 // The fare stays fixed while approaching the target.
 m.applyMission({
   active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
@@ -92,14 +95,39 @@ assert.equal(m.timerTitle.value, 'Погрузка/выгрузка')
 assert.equal(m.stageLabel.value, 'Погрузка')
 lang = 'en'
 
-// Offers carry format/tariff, both points, ETA, fare and urgency.
+// Grace timer, cargo weight and wait bonus payload fields.
+m.applyMission({
+  active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup',
+  weight_kg: '850', wait_bonus: 35, timer_kind: 'grace', timer_left: 20,
+})
+assert.equal(m.timerTitle.value, 'Grace period')
+assert.equal(m.missionWeightKg.value, 850)
+assert.equal(m.missionWaitBonus.value, 35)
+lang = 'ru'
+assert.equal(m.timerTitle.value, 'Льготное время')
+lang = 'en'
+m.applyMission({
+  active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup',
+  weight_kg: -5, wait_bonus: 'bad',
+})
+assert.equal(m.missionWeightKg.value, 0)
+assert.equal(m.missionWaitBonus.value, 0)
+m.applyMission({
+  active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup',
+  weight_kg: 600, wait_bonus: 15,
+})
+m.applyMission({ active: false, ended: true, reason: 'completed' })
+assert.equal(m.missionWeightKg.value, 0)
+assert.equal(m.missionWaitBonus.value, 0)
+
+// Offers carry format/tariff, both points, ETA, fare, weight and urgency.
 m.profileOpen.value = true
 m.applyMissionOffers({
   format: 'delivery', tariff: 'cargo',
   offers: [
     { order_id: '101', passenger: 'Cargo A', pickup_label: 'Start', destination: 'End',
-      distance: 1000, eta: 120, fare: 420, urgent: true, x: 1, y: 2, z: 3,
-      dx: 4, dy: 5, dz: 6 },
+      distance: 1000, eta: 120, fare: 420, urgent: true, weight_kg: 1200,
+      x: 1, y: 2, z: 3, dx: 4, dy: 5, dz: 6 },
     { passenger: 'Cargo B', distance: 1450 },
   ],
 })
@@ -117,7 +145,11 @@ assert.equal(m.offersList.value[0].fare, 420)
 assert.equal(m.offersList.value[0].urgent, true)
 assert.equal(m.offersList.value[0].dx, 4)
 assert.equal(m.offersList.value[0].distance, 1000)
+assert.equal(m.offersList.value[0].weightKg, 1200)
 assert.equal(m.offersList.value[1].urgent, false)
+assert.equal(m.offersList.value[1].weightKg, 0)
+assert.equal(m.missionWeightKg.value, 0)
+assert.equal(m.missionWaitBonus.value, 0)
 assert.equal(m.missionActive.value, false)
 assert.equal(m.passengerLabel.value, 'Cargo')
 assert.equal(m.missionHeading.value, 'Delivery · Cargo')
@@ -458,9 +490,12 @@ m.offersList.value = [{ index: 1, passenger: 'A', distance: 10 }]
 m.profileOpen.value = true
 m.startMission('delivery')
 m.applyMission({
-  active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', penalties: 'damage:5',
+  active: true, format: 'delivery', tariff: 'cargo', stage: 'to_dropoff',
+  penalties: 'damage:5', weight_kg: 500, wait_bonus: 20,
 })
 m.clearMissionUi()
+assert.equal(m.missionWeightKg.value, 0)
+assert.equal(m.missionWaitBonus.value, 0)
 assert.equal(m.missionActive.value, false)
 assert.equal(m.offersOpen.value, false)
 assert.deepEqual(m.offersList.value, [])
@@ -479,6 +514,23 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
     def test_load_timer_labels_use_localized_t(self):
         self.assertIn("kind === 'load'", self.missions_source)
         self.assertIn("t('Погрузка/выгрузка', 'Loading')", self.missions_source)
+
+    def test_mission_weight_wait_bonus_and_grace_markers(self):
+        for marker in ("kind === 'grace'", "t('Льготное время', 'Grace period')",
+                       'missionWeightKg', 'missionWaitBonus', 'weight_kg', 'wait_bonus'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.missions_source)
+        for marker in ('missionWeightKg', 'missionWaitBonus', 'offer.weightKg',
+                       "t('кг', 'kg')", "t('Ожидание', 'Waiting')",
+                       'class="km-offer-weight"', 'class="km-row km-wait-bonus"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.template)
+        for marker in ('missionWeightKg', 'missionWaitBonus'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.script)
+        for marker in ('.km-offer-weight', '.km-wait-bonus'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.style)
 
     def test_mission_penalties_and_profile_history_markup(self):
         for marker in (

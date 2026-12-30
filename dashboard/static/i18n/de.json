@@ -1347,6 +1347,7 @@
   "{count} {unit} · {size}": "{count} {unit} · {size}",
   "Настройки заездов": "Renn-Einstellungen",
   "nav.race-settings": "Renn-Einstellungen",
+  "nav.mission-settings": "Arbeitseinstellungen",
   "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "Start-Countdown, Ready-Check, Mod-Sprache, Winterreifen und Streckenbibliothek befinden sich auf dem Tab „Renn-Einstellungen“.",
   "Открыть настройки заездов": "Renn-Einstellungen öffnen",
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Nur Lesen: Die Rolle viewer kann Renneinstellungen nicht ändern.",

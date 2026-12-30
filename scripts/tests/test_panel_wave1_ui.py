@@ -138,8 +138,8 @@ class SkipLinkAndHeadingsTests(unittest.TestCase):
 
     def test_every_pane_has_exactly_one_page_title_h1_outside_card_title(self):
         panes = re.findall(r'<section id="(pane-[^"]+)"', self.html)
-        self.assertEqual(14, len(panes))
-        self.assertEqual(14, len(re.findall(r'<h1\b', self.html)))
+        self.assertEqual(15, len(panes))
+        self.assertEqual(15, len(re.findall(r'<h1\b', self.html)))
         for index, match in enumerate(re.finditer(r'<section id="(pane-[^"]+)"', self.html)):
             nxt = self.html.find('<section id="pane-', match.end())
             seg = self.html[match.start(): nxt if nxt != -1 else len(self.html)]

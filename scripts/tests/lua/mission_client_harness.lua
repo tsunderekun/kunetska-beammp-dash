@@ -615,6 +615,123 @@ do
     penEnd and penEnd.penalties == "damage:5;late:1"
       and M._mission.penalties == "",
     penEnd and tostring(penEnd.penalties))
+
+  resetState()
+  M.onMission("offers|delivery|cargo|501|Cargo A|Start|End|1|2|3|4|5|6|1000|120|420|1|850|502|Cargo B|P2|D2|10|20|30|40|50|60|1500|180|500|0|0")
+  local newOffers = lastGui("KunetskaMissionOffers")
+  report("offers_15_fields_weight_kg",
+    newOffers ~= nil and type(newOffers.offers) == "table" and #newOffers.offers == 2
+      and newOffers.offers[1].order_id == "501"
+      and newOffers.offers[1].passenger == "Cargo A"
+      and newOffers.offers[1].pickup_label == "Start"
+      and newOffers.offers[1].destination == "End"
+      and approx(newOffers.offers[1].fare, 420)
+      and newOffers.offers[1].urgent == true
+      and approx(newOffers.offers[1].weight_kg, 850)
+      and newOffers.offers[2].passenger == "Cargo B"
+      and approx(newOffers.offers[2].weight_kg, 0),
+    newOffers and (tostring(#(newOffers.offers or {})) .. "/"
+      .. tostring(newOffers.offers[1] and newOffers.offers[1].weight_kg)))
+
+  resetState()
+  M.onMission("offers|taxi|econom|1|Anna|Start|End|10|20|30|40|50|60|1200|90|500|0")
+  local oldOffers = lastGui("KunetskaMissionOffers")
+  report("offers_14_fields_compat",
+    oldOffers ~= nil and type(oldOffers.offers) == "table" and #oldOffers.offers == 1
+      and oldOffers.offers[1].order_id == "1"
+      and oldOffers.offers[1].passenger == "Anna"
+      and approx(oldOffers.offers[1].fare, 500)
+      and oldOffers.offers[1].urgent == false
+      and approx(oldOffers.offers[1].weight_kg, 0),
+    oldOffers and tostring(oldOffers.offers[1] and oldOffers.offers[1].passenger))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Boxes|100|200|5|300|400|6|Dest|1200|90|500|0|60|120|30|25|450")
+  local startNewHud = lastGui("KunetskaMission")
+  local startNewOk = approx(M._mission.waitSoftLimit, 25)
+    and approx(M._mission.weightKg, 450)
+    and approx(M._mission.waitDeadline, 160)
+    and approx(M._mission.waitSoftDeadline, 125)
+    and startNewHud and startNewHud.active == true
+    and approx(startNewHud.weight_kg, 450)
+    and approx(startNewHud.wait_bonus, 0)
+    and startNewHud.timer_kind == "wait" and approx(startNewHud.timer_left, 25)
+  guiEvents = {}
+  fakeClock = 126
+  M._emitMissionHud()
+  local graceHud = lastGui("KunetskaMission")
+  local graceOk = graceHud and graceHud.timer_kind == "grace"
+    and approx(graceHud.timer_left, 34)
+  report("start_wait_soft_and_weight", startNewOk and graceOk,
+    "start=" .. tostring(startNewOk) .. " grace=" .. tostring(graceHud and graceHud.timer_kind)
+      .. "/" .. tostring(graceHud and graceHud.timer_left))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5|300|400|6|Dest|1000|90|400|0|50|80|20")
+  local oldStartHud = lastGui("KunetskaMission")
+  local oldStartOk = approx(M._mission.waitSoftLimit, 0)
+    and approx(M._mission.weightKg, 0)
+    and M._mission.waitSoftDeadline == nil
+    and oldStartHud and approx(oldStartHud.weight_kg, 0)
+    and oldStartHud.timer_kind == "wait" and approx(oldStartHud.timer_left, 50)
+  M.onMission("start|taxi|econom|Anna|100|200|5|300|400|6|Dest|1000|90|400|0|50|80|20|15")
+  local softOnlyOk = approx(M._mission.waitSoftLimit, 15)
+    and approx(M._mission.weightKg, 0)
+    and approx(M._mission.waitSoftDeadline, 115)
+    and approx(lastGui("KunetskaMission").timer_left, 15)
+  report("start_old_and_19_field_compat", oldStartOk and softOnlyOk,
+    "old=" .. tostring(oldStartOk) .. " soft=" .. tostring(softOnlyOk))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("state|5|120|3|damage:2|400|35")
+  local bonusHud = lastGui("KunetskaMission")
+  local bonusOk = approx(M._mission.waitBonus, 35)
+    and bonusHud and approx(bonusHud.wait_bonus, 35)
+    and approx(bonusHud.fare_estimate, 400)
+  M.onMission("state|5|120|3|damage:2|400|0")
+  local bonusCleared = approx(M._mission.waitBonus, 0)
+    and approx(lastGui("KunetskaMission").wait_bonus, 0)
+  M.onMission("state|5|120|3|damage:2|400")
+  local bonusOld = approx(M._mission.waitBonus, 0)
+  report("state_wait_bonus", bonusOk and bonusCleared and bonusOld,
+    bonusHud and tostring(bonusHud.wait_bonus))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Cargo|100|200|5|300|400|6|Old|1000|90|500|0|50|80|20|15|300")
+  M.onMission("loaded|300|400|6|Dest|55")
+  local loadedTripOk = approx(M._mission.tripLimit, 55)
+    and approx(M._mission.tripDeadline, 155)
+    and M._mission.waitDeadline == nil and M._mission.waitSoftDeadline == nil
+    and approx(M._mission.weightKg, 300)
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Cargo|100|200|5|300|400|6|Old|1000|90|500|0|50|80|20|15|300")
+  M.onMission("loaded|300|400|6|Dest")
+  local loadedLegacyOk = approx(M._mission.tripLimit, 80)
+    and approx(M._mission.tripDeadline, 180)
+  report("loaded_trip_sec_field", loadedTripOk and loadedLegacyOk,
+    tostring(M._mission.tripLimit) .. "/" .. tostring(M._mission.tripDeadline))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Boxes|100|200|5|300|400|6|Dest|1200|90|500|0|60|120|30|25|450")
+  M.onMission("state|5|10|0||400|25")
+  M.onMission("offers|delivery|cargo|501|Cargo A|Start|End|1|2|3|4|5|6|1000|120|420|0|850")
+  local offerResetOk = approx(M._mission.weightKg, 0)
+    and approx(M._mission.waitSoftLimit, 0)
+    and approx(M._mission.waitBonus, 0)
+    and M._mission.waitSoftDeadline == nil
+  report("offers_reset_clears_mission_extras", offerResetOk,
+    tostring(M._mission.weightKg) .. "/" .. tostring(M._mission.waitBonus))
 end
 
 -- ===========================================================================

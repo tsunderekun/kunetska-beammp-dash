@@ -89,7 +89,9 @@ REQUIRED_PASSES = (
     'no_show_abandons_without_failure',
     'address_change_retargets_destination_and_fare',
     'multi_stop_route_intermediate_leg_and_final_finish',
-    'chaining_reserves_and_auto_starts_next_order',
+    'multi_stop_minimal_detour_and_trip_limit',
+    'multi_stop_skips_without_valid_via',
+    'chaining_confirmation_offers_next_order',
     'chaining_releases_reservation_on_failure',
     'late_pickup_zero_fee_no_penalty_or_state',
     'delivery_full_damage_negates_wait_bonus',
@@ -98,6 +100,12 @@ REQUIRED_PASSES = (
     'chaining_reservation_released_on_race_cancel',
     'chaining_reservation_released_on_load_and_active_timeout',
     'offers_shown_stats_flush_batched',
+    'offers_include_weight_kg',
+    'start_fields_wait_soft_and_weight',
+    'state_event_shows_wait_bonus',
+    'chaining_cancel_browsing_releases_reservation',
+    'chaining_browse_timeout_releases_reservation',
+    'chaining_disconnect_releases_browsing_reservation',
 )
 
 

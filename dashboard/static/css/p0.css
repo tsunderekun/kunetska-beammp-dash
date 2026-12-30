@@ -1593,9 +1593,16 @@ main#main-content:focus { outline: none; }
 }
 @media (max-width: 900px) {
   #pane-missions,
+  #pane-mission-settings,
   #pane-missions > *,
-  #pane-missions .card {
+  #pane-mission-settings > *,
+  #pane-missions .card,
+  #pane-mission-settings .card {
     min-width: 0;
+  }
+  html[data-theme="material"] #pane-mission-settings .p0-missions-chip,
+  html[data-theme="material"] #pane-mission-settings .p0-missions-mod-select {
+    min-height: 48px;
   }
 }
 

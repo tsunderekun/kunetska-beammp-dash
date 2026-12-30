@@ -156,7 +156,7 @@
                   <span class="km-offer-dist">{{ formatOfferDistance(offer.distance) }}</span>
                 </span>
                 <span class="km-offer-route" :title="`${offer.pickupLabel || t('Точка на карте', 'Map point')} → ${offer.destination || t('Точка на карте', 'Map point')}`">{{ offer.pickupLabel || t('Точка на карте', 'Map point') }} → {{ offer.destination || t('Точка на карте', 'Map point') }}</span>
-                <span class="km-offer-bottom"><span>ETA {{ formatOfferEta(offer.eta) }}</span><span class="km-offer-fare">{{ offer.fare }} ₽</span></span>
+                <span class="km-offer-bottom"><span>ETA {{ formatOfferEta(offer.eta) }}</span><span v-if="missionFormat === 'delivery' && offer.weightKg > 0" class="km-offer-weight">{{ offer.weightKg }} {{ t('кг', 'kg') }}</span><span class="km-offer-fare">{{ offer.fare }} ₽</span></span>
               </button>
             </div>
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
@@ -173,6 +173,8 @@
             <div class="km-body">
               <div class="km-row"><span class="km-label">{{ passengerLabel }}</span><span class="km-value">{{ missionPassenger }}</span></div>
               <div v-if="missionDestination" class="km-row"><span class="km-label">{{ t('До', 'To') }}</span><span class="km-value">{{ missionDestination }}</span></div>
+              <div v-if="missionFormat === 'delivery' && missionWeightKg > 0" class="km-row"><span class="km-label">{{ t('Вес груза', 'Cargo weight') }}</span><span class="km-value">{{ missionWeightKg }} {{ t('кг', 'kg') }}</span></div>
+              <div v-if="missionWaitBonus > 0" class="km-row km-wait-bonus"><span class="km-value">{{ t('Ожидание', 'Waiting') }}: +{{ missionWaitBonus }} ₽</span></div>
               <div class="km-row"><span class="km-label">{{ t('Стадия', 'Stage') }}</span><span class="km-value">{{ stageLabel }}</span></div>
             </div>
             <div v-if="timerTitle" class="km-timer" :class="{ 'km-timer-low': missionTimeLeft <= 10 }" role="timer"><span>{{ timerTitle }}</span><span class="km-timer-val">{{ timerLabel }}</span></div>
@@ -1081,7 +1083,7 @@ const { missionActive, missionFormat, missionTariff, missionStage,
   missionPassenger, missionDestination, missionStars, missionScore,
   missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
   missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
-  missionUrgent, missionTimerKind, missionTimeLeft, missionPenalties,
+  missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
   missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
   missionResultLabel, missionPenaltyItems, profileHistory, profileRatesLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel,
   applyMission, applyMissionOffers, applyMissionProfile,
@@ -1103,7 +1105,6 @@ watch(offersOpen, (val) => {
 watch(hudScreen, (val) => {
   if (val !== 'work' && profileOpen.value) closeProfile()
 })
-
 // hud=0 hides the leaderboard and every extra panel but keeps ready-check,
 // car pick and car vote. Drop the hidden UI and its timers on disable so a
 // later hud=1 starts clean instead of reviving stale overlays.
@@ -1140,7 +1141,6 @@ function applyModules(payload) {
   trackName.value = ''
   intro.value = null
 }
-
 // Settings toggles are grouped and data-driven so the template stays inside
 // its budget and `/ke` reads as one short list of labelled sections.
 const toggleGroups = computed(() => [

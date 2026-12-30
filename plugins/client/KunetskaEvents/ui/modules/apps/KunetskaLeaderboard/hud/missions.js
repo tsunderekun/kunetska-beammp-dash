@@ -23,6 +23,8 @@ export function createMissions(core) {
   const missionUrgent = ref(false)
   const missionTimerKind = ref('')
   const missionTimeLeft = ref(0)
+  const missionWeightKg = ref(0)
+  const missionWaitBonus = ref(0)
   const offersOpen = ref(false)
   const offersList = ref([])
   const profileOpen = ref(false)
@@ -138,6 +140,7 @@ export function createMissions(core) {
     const kind = missionTimerKind.value
     if (!kind) return ''
     if (kind === 'wait') return t('Ожидание клиента', 'Client waiting')
+    if (kind === 'grace') return t('Льготное время', 'Grace period')
     if (kind === 'load') return t('Погрузка/выгрузка', 'Loading')
     return t('Время маршрута', 'Trip time')
   })
@@ -285,6 +288,10 @@ export function createMissions(core) {
     missionUrgent.value = payload.urgent === true
     missionTimerKind.value = String(payload.timer_kind || '')
     missionTimeLeft.value = Math.max(0, toNumber(payload.timer_left, 0))
+    missionWeightKg.value = missionActive.value
+      ? Math.max(0, Math.round(toNumber(payload.weight_kg, 0))) : 0
+    missionWaitBonus.value = missionActive.value
+      ? Math.max(0, Math.round(toNumber(payload.wait_bonus, 0))) : 0
     missionPenalties.value = missionActive.value
       ? parsePenaltyTokens(payload.penalties ?? payload.penalties_list)
       : []
@@ -311,6 +318,8 @@ export function createMissions(core) {
     if (moduleDisabled()) return
     if (!payload || !Array.isArray(payload.offers)) return
     missionPenalties.value = []
+    missionWeightKg.value = 0
+    missionWaitBonus.value = 0
     missionFormat.value = String(payload.format || missionFormat.value)
     missionTariff.value = String(payload.tariff || missionTariff.value)
     const pendingId = pendingAcceptId.value
@@ -324,6 +333,7 @@ export function createMissions(core) {
       eta: Math.round(Number(o.eta) || 0),
       fare: Math.round(Number(o.fare) || 0),
       urgent: o.urgent === true,
+      weightKg: Math.max(0, Math.round(Number(o.weight_kg) || 0)),
       x: Number(o.x) || 0, y: Number(o.y) || 0, z: Number(o.z) || 0,
       dx: Number(o.dx) || 0, dy: Number(o.dy) || 0, dz: Number(o.dz) || 0,
     }))
@@ -412,6 +422,8 @@ export function createMissions(core) {
     profileOpen.value = false
     missionResult.value = ''
     missionPenalties.value = []
+    missionWeightKg.value = 0
+    missionWaitBonus.value = 0
     pendingFormat.value = String(format || '')
     armBusy('start')
     engineLua(`ke_mission_start('${format}')`)
@@ -443,6 +455,8 @@ export function createMissions(core) {
     missionFare.value = null
     missionResult.value = ''
     missionPenalties.value = []
+    missionWeightKg.value = 0
+    missionWaitBonus.value = 0
     offersOpen.value = false
     offersList.value = []
     profileOpen.value = false
@@ -454,7 +468,7 @@ export function createMissions(core) {
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
     missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat, pendingAcceptId,
-    missionUrgent, missionTimerKind, missionTimeLeft, missionPenalties,
+    missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
     missionResultLabel, missionPenaltyItems, profileHistory, profileRatesLabel, formatPenaltyToken,
     estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,

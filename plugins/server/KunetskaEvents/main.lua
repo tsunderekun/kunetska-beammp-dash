@@ -12592,6 +12592,7 @@ function KE.mission.sendOffers(pid, m)
                 string.format("%.1f", order.dropoff.y), string.format("%.1f", order.dropoff.z),
                 string.format("%.0f", order.distance or 0), string.format("%d", math.floor(order.eta or 0)),
                 tostring(KE.mission.fareBaseFor(m.tariff, order, pid)), order.urgent and "1" or "0",
+                string.format("%d", math.floor(tonumber(order.weight_kg) or 0)),
             }, "|")
         end
     end
@@ -13129,6 +13130,17 @@ function KE.mission.penaltiesText(m)
     return table.concat(m.penalties, ";")
 end
 
+function KE.mission.sendState(pid, m, now)
+    if type(m) ~= "table" then return end
+    local previewScore, previewStars = KE.mission.calcScore(m, now)
+    m.score = previewScore
+    KE.mission.send(pid, string.format("state|%d|%d|%d|%s|%d|%d",
+        math.floor(previewStars or 0), math.floor(previewScore or 0),
+        math.floor(tonumber(m.damage_pct) or 0), KE.mission.penaltiesText(m),
+        math.floor(tonumber(m.fare_base) or 0),
+        math.floor(tonumber(m.wait_bonus) or 0)))
+end
+
 function KE.mission.finish(pid, reason, zero)
     local m = state.missions[pid]
     if not m then return end
@@ -13146,8 +13158,10 @@ function KE.mission.finish(pid, reason, zero)
             and now <= (tonumber(ro.expires_at) or 0)
             and ro.format == m.format
             and (ro.map_key or "") == KE.mission.currentMapKey() then
+            -- Chaining confirmation: keep the order reserved on the market and
+            -- open a fresh browsing mission offering it; the driver accepts or
+            -- declines explicitly (no auto-start).
             chainedOrder = ro
-            state.mission_orders[ro.id] = nil
         elseif ro and ro.reserved_by == pid then
             -- Any non-chained completion (failure, zero outcome, timeout,
             -- abandon) releases the reservation back to the shared market.
@@ -13219,16 +13233,22 @@ function KE.mission.finish(pid, reason, zero)
     if chainedOrder then
         local origin = KE.mission.playerPos(pid) or m.origin
             or { x = chainedOrder.pickup.x, y = chainedOrder.pickup.y, z = chainedOrder.pickup.z }
+        chainedOrder.reserved_by = pid
         local nextM = {
-            format = m.format, tariff = m.tariff, stage = "to_pickup",
+            format = m.format, tariff = m.tariff, stage = "browsing",
             origin = origin, passenger = nil, destination = "", pickup = nil, dropoff = nil,
-            distance = 0, eta = 0, accepted_at = nil, started_at = nil,
+            distance = 0, eta = 0, offers = { chainedOrder.id },
+            seen_orders = { [chainedOrder.id] = true }, next_offer_at = now + 2,
+            accepted_at = nil, started_at = now,
             stars = 5, damage_pct = 0, door_open_at = nil, wait_deadline = nil,
-            trip_deadline = nil, fill_deadline = nil, offer_timeout = nil,
-            loading_timeout = nil, active_timeout = nil, routes_accepted = 0, penalties = {},
+            trip_deadline = nil, fill_deadline = nil,
+            offer_timeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90,
+            loading_timeout = tonumber(cfg.loading_timeout) or 45,
+            active_timeout = nil, routes_accepted = 0, penalties = {},
+            chained_order_id = chainedOrder.id,
         }
         state.missions[pid] = nextM
-        KE.mission.beginOrder(pid, nextM, chainedOrder, now)
+        KE.mission.sendOffers(pid, nextM)
     end
 end
 
@@ -13283,6 +13303,7 @@ function KE.mission.tick()
     -- Before the offer is accepted nothing was earned or failed: drop quietly.
     for _, pid in ipairs(offerTimeouts) do
         if state.missions[pid] then
+            KE.mission.releaseReservation(pid, state.missions[pid])
             state.missions[pid] = nil
             KE.mission.send(pid, "abandoned|browse_timeout")
         end
@@ -13493,11 +13514,12 @@ function KE.mission.beginOrder(pid, m, order, now)
     m.trip_limit = tripLimit
     m.trip_deadline = nil
     KE.mission.send(pid, string.format(
-        "start|%s|%s|%s|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%s|%.0f|%d|%d|%d|%d|%d|%d",
+        "start|%s|%s|%s|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%s|%.0f|%d|%d|%d|%d|%d|%d|%d|%d",
         tostring(m.format or ""), tostring(m.tariff or ""), tostring(m.passenger or ""),
         m.pickup.x, m.pickup.y, m.pickup.z, m.dropoff.x, m.dropoff.y, m.dropoff.z,
         tostring(m.destination or ""), m.distance, math.floor(m.eta or 0),
-        m.fare_base, m.urgent and 1 or 0, waitLimit + grace, tripLimit, loadingTimeout))
+        m.fare_base, m.urgent and 1 or 0, waitLimit + grace, tripLimit, loadingTimeout,
+        waitLimit, math.floor(tonumber(order.weight_kg) or 0)))
     return m
 end
 
@@ -13542,6 +13564,9 @@ function ke_onMissionAccept(playerID, data)
         return
     end
     -- Taking the order removes it from the shared market: the first driver wins.
+    -- Accepting another offer also releases any pending chained reservation.
+    KE.mission.releaseReservation(playerID, m)
+    order.reserved_by = nil
     state.mission_orders[order.id] = nil
     KE.mission.addStatCounter(KE.mission.playerKey(playerID), "offers_accepted", 1)
     KE.mission.beginOrder(playerID, m, order, now)
@@ -13586,12 +13611,7 @@ function ke_onMissionArrive(playerID, data)
             if base and base > 0 and feePct > 0 then
                 m.fare_base = math.max(1, math.floor(base * (100 - feePct) / 100 + 0.5))
                 KE.mission.addPenalty(m, "late_pickup:" .. tostring(feePct) .. "%")
-                local previewScore, previewStars = KE.mission.calcScore(m, now)
-                m.score = previewScore
-                KE.mission.send(playerID, string.format("state|%d|%d|%d|%s|%d",
-                    math.floor(previewStars or 0), math.floor(previewScore or 0),
-                    math.floor(tonumber(m.damage_pct) or 0), KE.mission.penaltiesText(m),
-                    math.floor(tonumber(m.fare_base) or 0)))
+                KE.mission.sendState(playerID, m, now)
             end
         end
         m.stage = "loading"
@@ -13664,7 +13684,10 @@ end
 
 function KE.mission.tryMultiStop(m, mapKey)
     if type(m) ~= "table" or not m.pickup or not m.dropoff then return false end
-    local candidates = {}
+    local straight = KE.mission.distance(m.pickup, m.dropoff)
+    local maxPath = math.min(15000, math.max(straight * 2.2, straight + 1500))
+    local best = nil
+    local bestDetour = nil
     local fallbackLabel = T("Точка на карте", "Map point")
     for _, route in pairs(state.mission_routes or {}) do
         if (route.map_key or "") == mapKey and route.id ~= m.route_id then
@@ -13675,18 +13698,33 @@ function KE.mission.tryMultiStop(m, mapKey)
             for _, entry in ipairs(points) do
                 local pt = entry.pt
                 if pt then
-                    local d = KE.mission.distance(m.pickup, pt)
-                    if d >= 300 and d <= 4000 and KE.mission.distance(pt, m.dropoff) > 1 then
-                        candidates[#candidates + 1] = {
-                            x = pt.x, y = pt.y, z = pt.z, label = entry.label,
-                        }
+                    local d1 = KE.mission.distance(m.pickup, pt)
+                    local d2 = KE.mission.distance(pt, m.dropoff)
+                    local path = d1 + d2
+                    if d1 >= 300 and d1 <= 4000 and d2 > 1
+                        and path <= maxPath and path <= 15000 then
+                        local detour = path - straight
+                        if not bestDetour or detour < bestDetour then
+                            bestDetour = detour
+                            best = {
+                                x = pt.x, y = pt.y, z = pt.z, label = entry.label, path = path,
+                            }
+                        end
                     end
                 end
             end
         end
     end
-    if #candidates == 0 then return false end
-    local via = candidates[math.random(1, #candidates)]
+    if not best then return false end
+    local via = best
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local totalDist = KE.mission.clampRouteDistance(via.path * 1.3, via.path)
+    local newEta = math.max(10, math.min(1800, math.floor(totalDist / 12 + 0.5)))
+    local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
+    local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
+    m.distance = totalDist
+    m.eta = newEta
+    m.trip_limit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
     m.legs = {
         { x = via.x, y = via.y, z = via.z, label = via.label },
         { x = m.dropoff.x, y = m.dropoff.y, z = m.dropoff.z, label = m.destination or "" },
@@ -13768,16 +13806,19 @@ function ke_onMissionDoor(playerID, data)
         m.stage = "to_dropoff"
         m.load_deadline = nil
         m.trip_deadline = now + (tonumber(m.trip_limit) or 0)
+        if (tonumber(m.wait_bonus) or 0) > 0 then KE.mission.sendState(playerID, m, now) end
+        local tripSec = math.floor(tonumber(m.trip_limit) or 0)
         if type(m.legs) == "table" and m.legs[1] then
             local leg = m.legs[1]
-            KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s",
-                leg.x or 0, leg.y or 0, leg.z or 0, tostring(leg.label or "")))
+            KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
+                leg.x or 0, leg.y or 0, leg.z or 0, tostring(leg.label or ""), tripSec))
         else
             local targetDrop = m.dropoff or { x = 0, y = 0, z = 0 }
-            KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s",
-                targetDrop.x or 0, targetDrop.y or 0, targetDrop.z or 0, tostring(m.destination or "")))
+            KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
+                targetDrop.x or 0, targetDrop.y or 0, targetDrop.z or 0, tostring(m.destination or ""), tripSec))
         end
     elseif m.stage == "unloading" then
+        if (tonumber(m.wait_bonus) or 0) > 0 then KE.mission.sendState(playerID, m, now) end
         if type(m.legs) == "table" and (tonumber(m.leg_index) or 1) < #m.legs then
             -- Intermediate multi-stop leg: the original trip timer/limit keeps
             -- running and is intentionally not recalculated or restarted.
@@ -13825,12 +13866,7 @@ function ke_onMissionDamage(playerID, data)
     if penalize then
         m.stars = math.max(1, math.floor((tonumber(m.stars) or 5) - 1))
     end
-    local previewScore, previewStars = KE.mission.calcScore(m)
-    m.score = previewScore
-    KE.mission.send(playerID, string.format("state|%d|%d|%d|%s|%d",
-        math.floor(previewStars or 0), math.floor(previewScore or 0),
-        math.floor(tonumber(m.damage_pct) or 0), KE.mission.penaltiesText(m),
-        math.floor(tonumber(m.fare_base) or 0)))
+    KE.mission.sendState(playerID, m)
     local damageLimit = tonumber(cfg.taxi_damage_limit) or 50
     if m.format == "taxi" and m.damage_pct > damageLimit then
         KE.mission.send(playerID, "abandoned|passenger_left")
@@ -13844,6 +13880,7 @@ function ke_onMissionAbandon(playerID, data)
     local m = state.missions[playerID]
     if not m then return end
     if m.stage == "browsing" then
+        KE.mission.releaseReservation(playerID, m)
         state.missions[playerID] = nil
         KE.mission.send(playerID, "abandoned|abandoned")
         return

@@ -1347,6 +1347,7 @@
   "{count} {unit} · {size}": "{count} {unit} · {size}",
   "Настройки заездов": "Ajustes de carrera",
   "nav.race-settings": "Ajustes de carrera",
+  "nav.mission-settings": "Ajustes de trabajo",
   "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "La cuenta atrás de salida, el ready-check, el idioma del mod, los neumáticos de invierno y la biblioteca de trazados están en la pestaña «Ajustes de carrera».",
   "Открыть настройки заездов": "Abrir ajustes de carrera",
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Solo lectura: el rol viewer no puede cambiar los ajustes de carrera.",

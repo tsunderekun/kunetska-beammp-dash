@@ -9800,13 +9800,14 @@ end
 -- Server wire protocol (ke_mission, pipe-delimited):
 --   request_route|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
 --   offers|<taxi|delivery>|<tariff>|<offer...>
---     each offer: id|passenger|pickup_label|destination|px|py|pz|dx|dy|dz|distance_m|eta_sec|fare|urgent
---   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>|<dx>|<dy>|<dz>|<destination>|<distance_m>|<eta_sec>|<fare>|<urgent>|<wait_sec>|<trip_sec>|<loading_timeout>
---   loaded|<dx>|<dy>|<dz>|<destination>
+--     each offer: id|passenger|pickup_label|destination|px|py|pz|dx|dy|dz|distance_m|eta_sec|fare|urgent|weight_kg
+--     old 14-field offers (without weight_kg) are still parsed with weight 0
+--   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>|<dx>|<dy>|<dz>|<destination>|<distance_m>|<eta_sec>|<fare>|<urgent>|<wait_sec>|<trip_sec>|<loading_timeout>|<wait_soft_sec>|<weight_kg>
+--   loaded|<dx>|<dy>|<dz>|<destination>|<trip_sec>
 --   retarget|<dx>|<dy>|<dz>|<destination>|<fare>|<trip_sec>
 --   leg|<dx>|<dy>|<dz>|<destination>
 --   prompt|wait_loading
---   state|<stars>|<score>|<damage_pct>|<penalties>|<fare_base>
+--   state|<stars>|<score>|<damage_pct>|<penalties>|<fare_base>|<wait_bonus>
 --   end|<score>|<stars>|<distance_m>|<time_sec>|<reason>|<penalties>
 --   abandoned|<reason>
 --   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>|<window>|<recent>|<acceptance_rate>|<cancellation_rate>|<priority>
@@ -9885,8 +9886,10 @@ M._resetMission = function(emit)
         stage = nil, pickup = nil, dropoff = nil,
         passenger = nil, destination = nil, offers = nil,
         pickupLabel = nil, routeDistance = 0, eta = 0, fare = nil,
-        urgent = false, waitDeadline = nil, tripDeadline = nil, loadDeadline = nil,
-        waitLimit = 0, tripLimit = 0, loadLimit = 0, timerKind = "", timeLeft = 0,
+        urgent = false, waitDeadline = nil, waitSoftDeadline = nil,
+        tripDeadline = nil, loadDeadline = nil,
+        waitLimit = 0, waitSoftLimit = 0, tripLimit = 0, loadLimit = 0,
+        weightKg = 0, waitBonus = 0, timerKind = "", timeLeft = 0,
         stars = 5, score = 0, target = nil, distance_to_target = 0,
         doorOpenAt = nil, damage = 0, sharp = 0, penalties = "",
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
@@ -10244,8 +10247,13 @@ M._emitMissionHud = function()
     local now = os.clock()
     local timerKind, timeLeft = "", 0
     if m.waitDeadline and m.stage == "to_pickup" then
-        timerKind = "wait"
-        timeLeft = math.max(0, m.waitDeadline - now)
+        if m.waitSoftDeadline and now > m.waitSoftDeadline then
+            timerKind = "grace"
+            timeLeft = math.max(0, m.waitDeadline - now)
+        else
+            timerKind = "wait"
+            timeLeft = math.max(0, (m.waitSoftDeadline or m.waitDeadline) - now)
+        end
     elseif m.tripDeadline and (m.stage == "to_dropoff" or m.stage == "unloading") then
         timerKind = "trip"
         timeLeft = math.max(0, m.tripDeadline - now)
@@ -10272,6 +10280,8 @@ M._emitMissionHud = function()
                 timer_kind = timerKind,
                 timer_left = timeLeft,
                 penalties = m.penalties or "",
+                weight_kg = m.weightKg or 0,
+                wait_bonus = m.waitBonus or 0,
             })
         end
     end)
@@ -10304,7 +10314,30 @@ function M.onMission(raw)
         m.tariff = p[3] or ""
         local offers = {}
         local total = #p
-        if total >= 17 and tonumber(p[4]) ~= nil and (total - 3) % 14 == 0 then
+        if total >= 18 and tonumber(p[4]) ~= nil and (total - 3) % 15 == 0 then
+            local base = 4
+            while base + 14 <= total do
+                offers[#offers + 1] = {
+                    index = #offers + 1,
+                    order_id = tostring(p[base] or ""),
+                    passenger = tostring(p[base + 1] or ""),
+                    pickup_label = tostring(p[base + 2] or ""),
+                    destination = tostring(p[base + 3] or ""),
+                    x = tonumber(p[base + 4]) or 0,
+                    y = tonumber(p[base + 5]) or 0,
+                    z = tonumber(p[base + 6]) or 0,
+                    dx = tonumber(p[base + 7]) or 0,
+                    dy = tonumber(p[base + 8]) or 0,
+                    dz = tonumber(p[base + 9]) or 0,
+                    distance = tonumber(p[base + 10]) or 0,
+                    eta = tonumber(p[base + 11]) or 0,
+                    fare = tonumber(p[base + 12]) or 0,
+                    urgent = p[base + 13] == "1",
+                    weight_kg = math.max(0, math.floor(tonumber(p[base + 14]) or 0)),
+                }
+                base = base + 15
+            end
+        elseif total >= 17 and tonumber(p[4]) ~= nil and (total - 3) % 14 == 0 then
             local base = 4
             while base + 13 <= total do
                 offers[#offers + 1] = {
@@ -10323,6 +10356,7 @@ function M.onMission(raw)
                     eta = tonumber(p[base + 11]) or 0,
                     fare = tonumber(p[base + 12]) or 0,
                     urgent = p[base + 13] == "1",
+                    weight_kg = 0,
                 }
                 base = base + 14
             end
@@ -10337,6 +10371,7 @@ function M.onMission(raw)
                         x = tonumber(p[base + 2]) or 0,
                         y = tonumber(p[base + 3]) or 0,
                         z = tonumber(p[base + 4]) or 0,
+                        weight_kg = 0,
                     }
                 end
             end
@@ -10351,6 +10386,9 @@ function M.onMission(raw)
             if p[5] ~= nil then m.penalties = tostring(p[5]) end
             local fareBase = tonumber(p[6])
             if fareBase and fareBase > 0 then m.fare = fareBase end
+            local waitBonus = tonumber(p[7]) or 0
+            if waitBonus ~= waitBonus or waitBonus < 0 or waitBonus == math.huge then waitBonus = 0 end
+            m.waitBonus = waitBonus
             if M._emitMissionHud then M._emitMissionHud() end
         end
     elseif kind == "start" then
@@ -10373,7 +10411,12 @@ function M.onMission(raw)
         m.waitLimit = tonumber(p[16]) or 0
         m.tripLimit = tonumber(p[17]) or 0
         m.loadLimit = tonumber(p[18]) or 0
+        m.waitSoftLimit = tonumber(p[19]) or 0
+        m.weightKg = math.max(0, math.floor(tonumber(p[20]) or 0))
         if m.waitLimit > 0 then m.waitDeadline = os.clock() + m.waitLimit end
+        if m.waitSoftLimit > 0 and m.waitLimit > 0 then
+            m.waitSoftDeadline = os.clock() + m.waitSoftLimit
+        end
         m.stage = "to_pickup"
         m.target = m.pickup
         m.arriveSent = false
@@ -10390,7 +10433,10 @@ function M.onMission(raw)
         m.stage = "to_dropoff"
         m.prompt = nil
         m.waitDeadline = nil
+        m.waitSoftDeadline = nil
         m.loadDeadline = nil
+        local tripSec = tonumber(p[6])
+        if tripSec and tripSec > 0 then m.tripLimit = tripSec end
         if m.tripLimit and m.tripLimit > 0 then
             m.tripDeadline = os.clock() + m.tripLimit
         end
@@ -10454,6 +10500,7 @@ function M.onMission(raw)
             if m.stage == "to_pickup" then
                 m.stage = "loading"
                 m.waitDeadline = nil
+                m.waitSoftDeadline = nil
                 if m.loadLimit > 0 then m.loadDeadline = os.clock() + m.loadLimit end
             elseif m.stage == "to_dropoff" then
                 m.stage = "unloading"

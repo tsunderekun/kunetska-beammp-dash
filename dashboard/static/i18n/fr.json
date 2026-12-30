@@ -1347,6 +1347,7 @@
   "{count} {unit} · {size}": "{count} {unit} · {size}",
   "Настройки заездов": "Paramètres de course",
   "nav.race-settings": "Paramètres de course",
+  "nav.mission-settings": "Paramètres du travail",
   "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "Le compte à rebours de départ, le ready-check, la langue du mod, les pneus d'hiver et la bibliothèque de circuits se trouvent dans l'onglet « Paramètres de course ».",
   "Открыть настройки заездов": "Ouvrir les paramètres de course",
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Lecture seule : le rôle viewer ne peut pas modifier les paramètres de course.",

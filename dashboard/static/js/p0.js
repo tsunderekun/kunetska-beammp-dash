@@ -3760,7 +3760,9 @@
 
   function p0InitMissionsTab() {
     var pane = $('pane-missions');
-    if (pane && pane.classList.contains('active')) { p0LoadMissionsConfig(); p0LoadMissions(); }
+    if (pane && pane.classList.contains('active')) { p0LoadMissions(); }
+    var settingsPane = $('pane-mission-settings');
+    if (settingsPane && settingsPane.classList.contains('active')) { p0LoadMissionsConfig(); }
   }
 
   function p0LoadPlayers() {
@@ -5365,11 +5367,15 @@
 
     var missionsRefresh = $('p0-missions-refresh');
     if (missionsRefresh) {
-      missionsRefresh.addEventListener('click', function () { p0LoadMissions(); p0LoadMissionsConfig(); });
+      missionsRefresh.addEventListener('click', function () { p0LoadMissions(); });
     }
-    var missionsPane = $('pane-missions');
-    if (missionsPane) {
-      missionsPane.addEventListener('change', function (ev) {
+    var missionsConfigRefresh = $('p0-missions-config-refresh');
+    if (missionsConfigRefresh) {
+      missionsConfigRefresh.addEventListener('click', function () { p0LoadMissionsConfig(); });
+    }
+    var missionsSettingsPane = $('pane-mission-settings');
+    if (missionsSettingsPane) {
+      missionsSettingsPane.addEventListener('change', function (ev) {
         var chip = ev.target && ev.target.closest ? ev.target.closest('.p0-missions-chip') : null;
         if (chip) chip.classList.toggle('is-on', !!(ev.target.checked));
       });
@@ -5758,7 +5764,6 @@
         p0LoadModules();
       } else if (action === 'missions-retry') {
         p0LoadMissions();
-        p0LoadMissionsConfig();
       } else if (action === 'missions-config-save') {
         p0SaveMissionsConfig(el);
       } else if (action === 'missions-config-retry') {
@@ -5795,8 +5800,11 @@
   }
 
   function p0OnShowMissions() {
-    p0LoadMissionsConfig();
     return p0LoadMissions();
+  }
+
+  function p0OnShowMissionSettings() {
+    return p0LoadMissionsConfig();
   }
 
   function p0OnShowSystem() {
@@ -6144,6 +6152,7 @@
   window.P0 = {
     onShowHistory: p0OnShowHistory,
     onShowMissions: p0OnShowMissions,
+    onShowMissionSettings: p0OnShowMissionSettings,
     onShowSystem: p0OnShowSystem,
     onShowModules: p0OnShowModules,
     onShowEvents: p0OnShowEvents,

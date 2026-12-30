@@ -1347,6 +1347,7 @@
   "{count} {unit} · {size}": "{count} {unit} · {size}",
   "Настройки заездов": "Configurações de corrida",
   "nav.race-settings": "Configurações de corrida",
+  "nav.mission-settings": "Configurações de trabalho",
   "Отсчёт перед стартом, Ready-check, язык мода, зимние шины и библиотека трасс — во вкладке «Настройки заездов».": "A contagem regressiva de largada, o ready-check, o idioma do mod, os pneus de inverno e a biblioteca de traçados ficam na aba \"Configurações de corrida\".",
   "Открыть настройки заездов": "Abrir configurações de corrida",
   "Только просмотр: роли viewer недоступно изменение настроек заездов.": "Somente leitura: a função viewer não pode alterar as configurações de corrida.",

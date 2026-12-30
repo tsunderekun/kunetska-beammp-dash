@@ -400,6 +400,7 @@
         if (tabId === 'calendar' && window.P0) { window.P0.onShowCalendar(); }
         if (tabId === 'history' && window.P0) { window.P0.onShowHistory(); }
         if (tabId === 'missions' && window.P0) { window.P0.onShowMissions(); }
+        if (tabId === 'mission-settings' && window.P0) { window.P0.onShowMissionSettings(); }
        if (tabId === 'system' && window.P0) { window.P0.onShowSystem(); }
        if (tabId === 'modules') {
          if (window.P0) { window.P0.onShowModules(); }
@@ -518,6 +519,7 @@
       if (activeTab === 'status') fetchStatusLogs();
       else if (activeTab === 'logs') fetchLogs();
       else if (activeTab === 'events' || activeTab === 'race-settings') { fetchEventsStatus(); fetchEventsTracks(true); }
+      else if (activeTab === 'mission-settings' && window.P0) { window.P0.onShowMissionSettings(); }
       else if (activeTab === 'telemetry') fetchTelemetryStats();
     }
     document.addEventListener('visibilitychange', refreshAfterVisible);

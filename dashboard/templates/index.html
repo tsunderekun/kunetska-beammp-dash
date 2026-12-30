@@ -93,6 +93,10 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="7" width="20" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M2 12h20"/></svg>
           <span data-i18n="nav.missions">Работа</span>
         </button>
+        <button type="button" class="nav-item" id="nav-tab-mission-settings" role="tab" data-tab="mission-settings" aria-selected="false" aria-controls="pane-mission-settings" tabindex="-1" onclick="switchNavTab('mission-settings')">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span data-i18n="nav.mission-settings">Настройки работы</span>
+        </button>
         <button type="button" class="nav-item" id="nav-tab-telemetry" role="tab" data-tab="telemetry" aria-selected="false" aria-controls="pane-telemetry" tabindex="-1" onclick="switchNavTab('telemetry')">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
           <span data-i18n="nav.telemetry">Телеметрия</span>
@@ -1643,67 +1647,6 @@
           <span id="p0-missions-module-off-saved" hidden>Показана сохранённая статистика.</span>
           <button type="button" class="btn btn-sm" id="p0-missions-open-modules" onclick="switchNavTab('modules')">Открыть «Модули»</button>
         </div>
-        <div class="card" id="p0-missions-settings">
-          <div class="card-title"><span data-i18n="Настройки работы">Настройки работы</span></div>
-          <div class="p0-readonly-banner" id="p0-missions-config-readonly" role="status" hidden data-i18n="Только просмотр: роли viewer недоступно изменение настроек работы.">Только просмотр: роли viewer недоступно изменение настроек работы.</div>
-          <div class="p0-missions-config">
-            <fieldset class="p0-missions-fieldset">
-              <legend data-i18n="Классы машин">Классы машин</legend>
-              <div class="p0-missions-class-row">
-                <span class="p0-missions-label" data-i18n="Для такси">Для такси</span>
-                <div class="p0-missions-chips" id="p0-missions-taxi-classes" role="group" aria-label="Для такси" data-i18n-aria="Для такси"></div>
-              </div>
-              <div class="p0-missions-class-row">
-                <span class="p0-missions-label" data-i18n="Для доставки">Для доставки</span>
-                <div class="p0-missions-chips" id="p0-missions-delivery-classes" role="group" aria-label="Для доставки" data-i18n-aria="Для доставки"></div>
-              </div>
-            </fieldset>
-            <fieldset class="p0-missions-fieldset">
-              <legend data-i18n="Таймаут (сек)">Таймаут (сек)</legend>
-              <label class="p0-field" for="p0-missions-offer-timeout"><span data-i18n="Ожидание выбора оффера, сек">Ожидание выбора оффера, сек</span><input class="input-field" type="number" id="p0-missions-offer-timeout" min="10" max="600" step="1" value="90" required disabled></label>
-              <label class="p0-field" for="p0-missions-active-timeout"><span data-i18n="Таймаут активной миссии, сек">Таймаут активной миссии, сек</span><input class="input-field" type="number" id="p0-missions-active-timeout" min="60" max="7200" step="1" value="1200" required disabled></label>
-            </fieldset>
-            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
-              <legend data-i18n="Тарифы, штрафы и таймеры">Тарифы, штрафы и таймеры</legend>
-              <div class="p0-missions-fields">
-                <label class="p0-field" for="p0-missions-tariff-scale"><span data-i18n="Множитель тарифов">Множитель тарифов</span><input class="input-field" type="number" id="p0-missions-tariff-scale" min="0.5" max="2" step="0.01" value="1" required disabled></label>
-                <label class="p0-field" for="p0-missions-taxi-damage-limit"><span data-i18n="Порог урона такси, %">Порог урона такси, %</span><input class="input-field" type="number" id="p0-missions-taxi-damage-limit" min="20" max="90" step="1" value="50" required disabled></label>
-                <label class="p0-field" for="p0-missions-harsh-cooldown"><span data-i18n="Кулдаун резких манёвров, сек">Кулдаун резких манёвров, сек</span><input class="input-field" type="number" id="p0-missions-harsh-cooldown" min="1" max="10" step="1" value="2" required disabled></label>
-                <label class="p0-field" for="p0-missions-loading-timeout"><span data-i18n="Таймер погрузки/выгрузки, сек">Таймер погрузки/выгрузки, сек</span><input class="input-field" type="number" id="p0-missions-loading-timeout" min="10" max="120" step="1" value="45" required disabled></label>
-                <label class="p0-field" for="p0-missions-trip-extra-time"><span data-i18n="Доп. время на маршрут, сек">Доп. время на маршрут, сек</span><input class="input-field" type="number" id="p0-missions-trip-extra-time" min="0" max="300" step="1" value="0" required disabled></label>
-                <label class="p0-field" for="p0-missions-rating-window"><span data-i18n="Окно рейтинга, миссий">Окно рейтинга, миссий</span><input class="input-field" type="number" id="p0-missions-rating-window" min="20" max="500" step="1" value="100" required disabled></label>
-                <label class="p0-field" for="p0-missions-pickup-grace"><span data-i18n="Дедлайн подачи, сек">Дедлайн подачи, сек</span><input class="input-field" type="number" id="p0-missions-pickup-grace" min="0" max="120" step="1" value="30" required disabled></label>
-                <label class="p0-field" for="p0-missions-pickup-late-fee"><span data-i18n="Удержание за опоздание, %">Удержание за опоздание, %</span><input class="input-field" type="number" id="p0-missions-pickup-late-fee" min="0" max="50" step="1" value="15" required disabled></label>
-                <label class="p0-field" for="p0-missions-waiting-free-seconds"><span data-i18n="Бесплатное ожидание, сек">Бесплатное ожидание, сек</span><input class="input-field" type="number" id="p0-missions-waiting-free-seconds" min="0" max="60" step="1" value="10" required disabled></label>
-                <label class="p0-field" for="p0-missions-waiting-pay-per-sec"><span data-i18n="Плата за ожидание, ₽/сек">Плата за ожидание, ₽/сек</span><input class="input-field" type="number" id="p0-missions-waiting-pay-per-sec" min="0" max="10" step="1" value="2" required disabled></label>
-                <label class="p0-field" for="p0-missions-rating-bonus-max"><span data-i18n="Макс. бонус за рейтинг, %">Макс. бонус за рейтинг, %</span><input class="input-field" type="number" id="p0-missions-rating-bonus-max" min="0" max="25" step="1" value="10" required disabled></label>
-                <label class="p0-field" for="p0-missions-cargo-weight-bonus-max"><span data-i18n="Макс. бонус за вес груза, %">Макс. бонус за вес груза, %</span><input class="input-field" type="number" id="p0-missions-cargo-weight-bonus-max" min="0" max="25" step="1" value="10" required disabled></label>
-              </div>
-            </fieldset>
-            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
-              <legend data-i18n="Редкие события и цепочки">Редкие события и цепочки</legend>
-              <div class="p0-missions-chips p0-missions-flag-chips" role="group" aria-label="Редкие события и цепочки" data-i18n-aria="Редкие события и цепочки">
-                <label class="p0-missions-chip" for="p0-missions-events-enabled"><input type="checkbox" id="p0-missions-events-enabled" disabled><span data-i18n="Редкие события">Редкие события</span></label>
-                <label class="p0-missions-chip" for="p0-missions-multi-stop-enabled"><input type="checkbox" id="p0-missions-multi-stop-enabled" disabled><span data-i18n="Мульти-стопы">Мульти-стопы</span></label>
-                <label class="p0-missions-chip" for="p0-missions-chaining-enabled"><input type="checkbox" id="p0-missions-chaining-enabled" disabled><span data-i18n="Цепочка заказов">Цепочка заказов</span></label>
-              </div>
-              <div class="p0-missions-fields">
-                <label class="p0-field" for="p0-missions-no-show-chance"><span data-i18n="Шанс неявки, %">Шанс неявки, %</span><input class="input-field" type="number" id="p0-missions-no-show-chance" min="0" max="50" step="1" value="10" required disabled></label>
-                <label class="p0-field" for="p0-missions-address-change-chance"><span data-i18n="Шанс смены адреса, %">Шанс смены адреса, %</span><input class="input-field" type="number" id="p0-missions-address-change-chance" min="0" max="50" step="1" value="15" required disabled></label>
-                <label class="p0-field" for="p0-missions-multi-stop-chance"><span data-i18n="Шанс мульти-стопа, %">Шанс мульти-стопа, %</span><input class="input-field" type="number" id="p0-missions-multi-stop-chance" min="0" max="50" step="1" value="25" required disabled></label>
-              </div>
-            </fieldset>
-            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
-              <legend data-i18n="Классы модовых машин">Классы модовых машин</legend>
-              <div class="p0-missions-mod-list" id="p0-missions-mod-classes"></div>
-            </fieldset>
-            <div class="p0-missions-config-actions">
-              <button type="button" class="btn btn-sm btn-primary" id="p0-missions-config-save" data-p0-action="missions-config-save" data-i18n="Сохранить" disabled>Сохранить</button>
-              <button type="button" class="btn btn-sm" id="p0-missions-config-retry" data-p0-action="missions-config-retry" data-i18n="Повторить" hidden>Повторить</button>
-              <span class="p0-note" id="p0-missions-config-note" role="status" aria-live="polite" hidden></span>
-            </div>
-          </div>
-        </div>
         <div class="hero-stats-grid" id="p0-missions-kpis" aria-live="polite">
           <div class="stat-card">
             <div class="stat-label">Всего миссий</div>
@@ -1772,6 +1715,78 @@
                 <tr class="p0-empty"><td colspan="4">Загрузка…</td></tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: WORK SETTINGS (SOLO MISSIONS) ================= -->
+      <section id="pane-mission-settings" class="tab-pane" role="tabpanel" aria-labelledby="nav-tab-mission-settings" aria-hidden="true">
+        <div class="pane-head">
+          <h1 class="page-title" data-i18n="Настройки работы">Настройки работы</h1>
+          <div class="p0-toolbar">
+            <button type="button" class="btn btn-sm btn-icon" id="p0-missions-config-refresh" aria-label="Обновить" title="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+          </div>
+        </div>
+        <p class="p0-hint" data-i18n="Соло-миссии: такси и доставка">Соло-миссии: такси и доставка</p>
+        <div class="card" id="p0-missions-settings">
+          <div class="card-title"><span data-i18n="Настройки работы">Настройки работы</span></div>
+          <div class="p0-readonly-banner" id="p0-missions-config-readonly" role="status" hidden data-i18n="Только просмотр: роли viewer недоступно изменение настроек работы.">Только просмотр: роли viewer недоступно изменение настроек работы.</div>
+          <div class="p0-missions-config">
+            <fieldset class="p0-missions-fieldset">
+              <legend data-i18n="Классы машин">Классы машин</legend>
+              <div class="p0-missions-class-row">
+                <span class="p0-missions-label" data-i18n="Для такси">Для такси</span>
+                <div class="p0-missions-chips" id="p0-missions-taxi-classes" role="group" aria-label="Для такси" data-i18n-aria="Для такси"></div>
+              </div>
+              <div class="p0-missions-class-row">
+                <span class="p0-missions-label" data-i18n="Для доставки">Для доставки</span>
+                <div class="p0-missions-chips" id="p0-missions-delivery-classes" role="group" aria-label="Для доставки" data-i18n-aria="Для доставки"></div>
+              </div>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset">
+              <legend data-i18n="Таймаут (сек)">Таймаут (сек)</legend>
+              <label class="p0-field" for="p0-missions-offer-timeout"><span data-i18n="Ожидание выбора оффера, сек">Ожидание выбора оффера, сек</span><input class="input-field" type="number" id="p0-missions-offer-timeout" min="10" max="600" step="1" value="90" required disabled></label>
+              <label class="p0-field" for="p0-missions-active-timeout"><span data-i18n="Таймаут активной миссии, сек">Таймаут активной миссии, сек</span><input class="input-field" type="number" id="p0-missions-active-timeout" min="60" max="7200" step="1" value="1200" required disabled></label>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
+              <legend data-i18n="Тарифы, штрафы и таймеры">Тарифы, штрафы и таймеры</legend>
+              <div class="p0-missions-fields">
+                <label class="p0-field" for="p0-missions-tariff-scale"><span data-i18n="Множитель тарифов">Множитель тарифов</span><input class="input-field" type="number" id="p0-missions-tariff-scale" min="0.5" max="2" step="0.01" value="1" required disabled></label>
+                <label class="p0-field" for="p0-missions-taxi-damage-limit"><span data-i18n="Порог урона такси, %">Порог урона такси, %</span><input class="input-field" type="number" id="p0-missions-taxi-damage-limit" min="20" max="90" step="1" value="50" required disabled></label>
+                <label class="p0-field" for="p0-missions-harsh-cooldown"><span data-i18n="Кулдаун резких манёвров, сек">Кулдаун резких манёвров, сек</span><input class="input-field" type="number" id="p0-missions-harsh-cooldown" min="1" max="10" step="1" value="2" required disabled></label>
+                <label class="p0-field" for="p0-missions-loading-timeout"><span data-i18n="Таймер погрузки/выгрузки, сек">Таймер погрузки/выгрузки, сек</span><input class="input-field" type="number" id="p0-missions-loading-timeout" min="10" max="120" step="1" value="45" required disabled></label>
+                <label class="p0-field" for="p0-missions-trip-extra-time"><span data-i18n="Доп. время на маршрут, сек">Доп. время на маршрут, сек</span><input class="input-field" type="number" id="p0-missions-trip-extra-time" min="0" max="300" step="1" value="0" required disabled></label>
+                <label class="p0-field" for="p0-missions-rating-window"><span data-i18n="Окно рейтинга, миссий">Окно рейтинга, миссий</span><input class="input-field" type="number" id="p0-missions-rating-window" min="20" max="500" step="1" value="100" required disabled></label>
+                <label class="p0-field" for="p0-missions-pickup-grace"><span data-i18n="Дедлайн подачи, сек">Дедлайн подачи, сек</span><input class="input-field" type="number" id="p0-missions-pickup-grace" min="0" max="120" step="1" value="30" required disabled></label>
+                <label class="p0-field" for="p0-missions-pickup-late-fee"><span data-i18n="Удержание за опоздание, %">Удержание за опоздание, %</span><input class="input-field" type="number" id="p0-missions-pickup-late-fee" min="0" max="50" step="1" value="15" required disabled></label>
+                <label class="p0-field" for="p0-missions-waiting-free-seconds"><span data-i18n="Бесплатное ожидание, сек">Бесплатное ожидание, сек</span><input class="input-field" type="number" id="p0-missions-waiting-free-seconds" min="0" max="60" step="1" value="10" required disabled></label>
+                <label class="p0-field" for="p0-missions-waiting-pay-per-sec"><span data-i18n="Плата за ожидание, ₽/сек">Плата за ожидание, ₽/сек</span><input class="input-field" type="number" id="p0-missions-waiting-pay-per-sec" min="0" max="10" step="1" value="2" required disabled></label>
+                <label class="p0-field" for="p0-missions-rating-bonus-max"><span data-i18n="Макс. бонус за рейтинг, %">Макс. бонус за рейтинг, %</span><input class="input-field" type="number" id="p0-missions-rating-bonus-max" min="0" max="25" step="1" value="10" required disabled></label>
+                <label class="p0-field" for="p0-missions-cargo-weight-bonus-max"><span data-i18n="Макс. бонус за вес груза, %">Макс. бонус за вес груза, %</span><input class="input-field" type="number" id="p0-missions-cargo-weight-bonus-max" min="0" max="25" step="1" value="10" required disabled></label>
+              </div>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
+              <legend data-i18n="Редкие события и цепочки">Редкие события и цепочки</legend>
+              <div class="p0-missions-chips p0-missions-flag-chips" role="group" aria-label="Редкие события и цепочки" data-i18n-aria="Редкие события и цепочки">
+                <label class="p0-missions-chip" for="p0-missions-events-enabled"><input type="checkbox" id="p0-missions-events-enabled" disabled><span data-i18n="Редкие события">Редкие события</span></label>
+                <label class="p0-missions-chip" for="p0-missions-multi-stop-enabled"><input type="checkbox" id="p0-missions-multi-stop-enabled" disabled><span data-i18n="Мульти-стопы">Мульти-стопы</span></label>
+                <label class="p0-missions-chip" for="p0-missions-chaining-enabled"><input type="checkbox" id="p0-missions-chaining-enabled" disabled><span data-i18n="Цепочка заказов">Цепочка заказов</span></label>
+              </div>
+              <div class="p0-missions-fields">
+                <label class="p0-field" for="p0-missions-no-show-chance"><span data-i18n="Шанс неявки, %">Шанс неявки, %</span><input class="input-field" type="number" id="p0-missions-no-show-chance" min="0" max="50" step="1" value="10" required disabled></label>
+                <label class="p0-field" for="p0-missions-address-change-chance"><span data-i18n="Шанс смены адреса, %">Шанс смены адреса, %</span><input class="input-field" type="number" id="p0-missions-address-change-chance" min="0" max="50" step="1" value="15" required disabled></label>
+                <label class="p0-field" for="p0-missions-multi-stop-chance"><span data-i18n="Шанс мульти-стопа, %">Шанс мульти-стопа, %</span><input class="input-field" type="number" id="p0-missions-multi-stop-chance" min="0" max="50" step="1" value="25" required disabled></label>
+              </div>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
+              <legend data-i18n="Классы модовых машин">Классы модовых машин</legend>
+              <div class="p0-missions-mod-list" id="p0-missions-mod-classes"></div>
+            </fieldset>
+            <div class="p0-missions-config-actions">
+              <button type="button" class="btn btn-sm btn-primary" id="p0-missions-config-save" data-p0-action="missions-config-save" data-i18n="Сохранить" disabled>Сохранить</button>
+              <button type="button" class="btn btn-sm" id="p0-missions-config-retry" data-p0-action="missions-config-retry" data-i18n="Повторить" hidden>Повторить</button>
+              <span class="p0-note" id="p0-missions-config-note" role="status" aria-live="polite" hidden></span>
+            </div>
           </div>
         </div>
       </section>

@@ -557,6 +557,8 @@ class MissionsApiTests(unittest.TestCase):
             html = self.client.get('/').get_data(as_text=True)
         self.assertIn('id="nav-tab-missions"', html)
         self.assertIn('id="pane-missions"', html)
+        self.assertIn('id="nav-tab-mission-settings"', html)
+        self.assertIn('id="pane-mission-settings"', html)
         self.assertNotIn('ev-missions-enabled', html)
 
     def test_events_pool_has_no_missions_enabled(self):
@@ -595,46 +597,100 @@ class MissionsMissingTableTests(unittest.TestCase):
 
 
 class MissionsMarkupTests(unittest.TestCase):
+    CONFIG_IDS = (
+        'p0-missions-settings', 'p0-missions-config-readonly',
+        'p0-missions-config-save', 'p0-missions-config-retry',
+        'p0-missions-config-refresh', 'p0-missions-config-note',
+        'p0-missions-offer-timeout', 'p0-missions-active-timeout',
+        'p0-missions-tariff-scale', 'p0-missions-taxi-damage-limit',
+        'p0-missions-harsh-cooldown', 'p0-missions-loading-timeout',
+        'p0-missions-trip-extra-time', 'p0-missions-rating-window',
+        'p0-missions-pickup-grace', 'p0-missions-pickup-late-fee',
+        'p0-missions-waiting-free-seconds', 'p0-missions-waiting-pay-per-sec',
+        'p0-missions-rating-bonus-max', 'p0-missions-cargo-weight-bonus-max',
+        'p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
+        'p0-missions-chaining-enabled', 'p0-missions-no-show-chance',
+        'p0-missions-address-change-chance', 'p0-missions-multi-stop-chance',
+        'p0-missions-taxi-classes', 'p0-missions-delivery-classes',
+        'p0-missions-mod-classes',
+    )
+    STATS_IDS = (
+        'p0-missions-refresh', 'p0-missions-module-off',
+        'p0-missions-module-off-text', 'p0-missions-module-off-pending',
+        'p0-missions-module-off-saved', 'p0-missions-open-modules',
+        'p0-missions-kpis', 'p0-missions-body', 'p0-missions-top-body',
+        'p0-missions-note',
+    )
+
     @classmethod
     def setUpClass(cls):
         cls.html = INDEX_HTML.read_text(encoding='utf-8')
         cls.p0 = read_asset('js/p0.js')
         cls.events = read_asset('js/app-events.js')
+        cls.core = read_asset('js/app-core.js')
         cls.css = read_asset('css/p0.css')
-        start = cls.html.index('id="pane-missions"')
-        cls.pane = cls.html[start:cls.html.index('id="pane-system"', start)]
+        start = cls.html.index('<section id="pane-missions"')
+        settings_start = cls.html.index('<section id="pane-mission-settings"', start)
+        system_start = cls.html.index('<section id="pane-system"', settings_start)
+        cls.pane = cls.html[start:settings_start]
+        cls.settings_pane = cls.html[settings_start:system_start]
 
     def test_nav_tab_and_pane_are_wired(self):
         self.assertEqual(1, self.html.count('id="nav-tab-missions"'))
+        self.assertEqual(1, self.html.count('id="nav-tab-mission-settings"'))
         self.assertIn('data-tab="missions"', self.html)
         self.assertIn('aria-controls="pane-missions"', self.html)
         self.assertIn('data-i18n="nav.missions"', self.html)
+        self.assertIn('data-tab="mission-settings"', self.html)
+        self.assertIn('aria-controls="pane-mission-settings"', self.html)
+        self.assertIn('data-i18n="nav.mission-settings"', self.html)
+        nav_start = self.html.index('<nav class="sidebar-nav"')
+        nav = self.html[nav_start:self.html.index('</nav>', nav_start)]
+        self.assertLess(nav.index('id="nav-tab-missions"'),
+                        nav.index('id="nav-tab-mission-settings"'))
+        self.assertLess(nav.index('id="nav-tab-mission-settings"'),
+                        nav.index('id="nav-tab-telemetry"'))
+        settings_nav = nav[nav.index('id="nav-tab-mission-settings"'):]
+        settings_nav = settings_nav[:settings_nav.index('</button>')]
+        self.assertIn('onclick="switchNavTab(\'mission-settings\')"', settings_nav)
+        self.assertIn('aria-controls="pane-mission-settings"', settings_nav)
+        self.assertIn('role="tab"', settings_nav)
+        self.assertIn('<line x1="4" y1="21" x2="4" y2="14"/>', settings_nav)
+
         self.assertIn('id="pane-missions"', self.pane)
         self.assertIn('role="tabpanel"', self.pane)
+        self.assertIn('aria-labelledby="nav-tab-missions"', self.pane)
+        self.assertIn('class="pane-head"', self.pane)
         self.assertIn('class="page-title"', self.pane)
-        for element_id in ('p0-missions-refresh', 'p0-missions-module-off',
-                           'p0-missions-settings', 'p0-missions-config-readonly',
-                           'p0-missions-config-save', 'p0-missions-config-retry',
-                           'p0-missions-offer-timeout', 'p0-missions-active-timeout',
-                           'p0-missions-tariff-scale', 'p0-missions-taxi-damage-limit',
-                           'p0-missions-harsh-cooldown', 'p0-missions-loading-timeout',
-                           'p0-missions-trip-extra-time', 'p0-missions-rating-window',
-                           'p0-missions-pickup-grace', 'p0-missions-pickup-late-fee',
-                           'p0-missions-waiting-free-seconds', 'p0-missions-waiting-pay-per-sec',
-                           'p0-missions-rating-bonus-max', 'p0-missions-cargo-weight-bonus-max',
-                           'p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
-                           'p0-missions-chaining-enabled', 'p0-missions-no-show-chance',
-                           'p0-missions-address-change-chance', 'p0-missions-multi-stop-chance',
-                           'p0-missions-module-off-text', 'p0-missions-module-off-pending',
-                           'p0-missions-module-off-saved', 'p0-missions-open-modules',
-                           'p0-missions-kpis', 'p0-missions-body',
-                           'p0-missions-top-body', 'p0-missions-note'):
-            with self.subTest(element_id=element_id):
+        for element_id in self.STATS_IDS:
+            with self.subTest(stats_id=element_id):
                 self.assertIn('id="%s"' % element_id, self.pane)
+                self.assertNotIn('id="%s"' % element_id, self.settings_pane)
+        for element_id in self.CONFIG_IDS:
+            with self.subTest(settings_id=element_id):
+                self.assertIn('id="%s"' % element_id, self.settings_pane)
+                self.assertNotIn('id="%s"' % element_id, self.pane)
         self.assertIn('id="p0-missions-open-modules"', self.pane)
         self.assertIn("switchNavTab('modules')", self.pane)
-        self.assertIn('data-i18n="Тарифы, штрафы и таймеры"', self.pane)
-        self.assertIn('data-i18n="Редкие события и цепочки"', self.pane)
+        self.assertIn('<th scope="col">Штрафы</th>', self.pane)
+        self.assertIn('<td colspan="10">Загрузка…</td>', self.pane)
+        self.assertIn('id="p0-missions-kpis" aria-live="polite"', self.pane)
+        self.assertIn('<tbody id="p0-missions-body" data-i18n-skip>', self.pane)
+        self.assertIn('<tbody id="p0-missions-top-body" data-i18n-skip>', self.pane)
+        self.assertIn(
+            'Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули», '
+            'затем перезапустите сервер и переподключите клиентов.', self.pane)
+
+        self.assertIn('id="pane-mission-settings"', self.settings_pane)
+        self.assertIn('role="tabpanel"', self.settings_pane)
+        self.assertIn('aria-labelledby="nav-tab-mission-settings"', self.settings_pane)
+        self.assertIn('aria-hidden="true"', self.settings_pane)
+        self.assertIn('class="pane-head"', self.settings_pane)
+        self.assertIn('<h1 class="page-title" data-i18n="Настройки работы">Настройки работы</h1>',
+                      self.settings_pane)
+        self.assertIn('data-i18n="Тарифы, штрафы и таймеры"', self.settings_pane)
+        self.assertIn('data-i18n="Редкие события и цепочки"', self.settings_pane)
+        self.assertIn('data-i18n="Настройки работы"', self.settings_pane)
         for element_id, attrs in (
             ('p0-missions-tariff-scale', 'min="0.5" max="2" step="0.01"'),
             ('p0-missions-taxi-damage-limit', 'min="20" max="90" step="1"'),
@@ -653,23 +709,38 @@ class MissionsMarkupTests(unittest.TestCase):
             ('p0-missions-multi-stop-chance', 'min="0" max="50" step="1"'),
         ):
             with self.subTest(field=element_id):
-                self.assertIn('id="%s"' % element_id, self.pane)
-                self.assertIn(attrs, self.pane)
+                self.assertIn('id="%s"' % element_id, self.settings_pane)
+                self.assertIn(attrs, self.settings_pane)
         for element_id in ('p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
                            'p0-missions-chaining-enabled'):
             with self.subTest(checkbox=element_id):
                 self.assertRegex(
-                    self.pane,
+                    self.settings_pane,
                     r'<label class="p0-missions-chip" for="%s"><input type="checkbox" id="%s" disabled>'
                     % (element_id, element_id))
-        self.assertIn('<th scope="col">Штрафы</th>', self.pane)
-        self.assertIn('<td colspan="10">Загрузка…</td>', self.pane)
-        self.assertIn('id="p0-missions-kpis" aria-live="polite"', self.pane)
-        self.assertIn('<tbody id="p0-missions-body" data-i18n-skip>', self.pane)
-        self.assertIn('<tbody id="p0-missions-top-body" data-i18n-skip>', self.pane)
-        self.assertIn(
-            'Модуль «Соло-миссии» выключен. Включите его во вкладке «Модули», '
-            'затем перезапустите сервер и переподключите клиентов.', self.pane)
+        self.assertIn('id="p0-missions-config-readonly" role="status" hidden', self.settings_pane)
+        self.assertIn('id="p0-missions-config-save" data-p0-action="missions-config-save"',
+                      self.settings_pane)
+        self.assertIn('id="p0-missions-config-retry" data-p0-action="missions-config-retry"',
+                      self.settings_pane)
+        self.assertIn('id="p0-missions-config-note" role="status" aria-live="polite"',
+                      self.settings_pane)
+
+    def test_new_locale_key_present_in_all_dictionaries(self):
+        expected = {
+            'ru': 'Настройки работы',
+            'en': 'Work settings',
+            'de': 'Arbeitseinstellungen',
+            'es': 'Ajustes de trabajo',
+            'fr': 'Paramètres du travail',
+            'pl': 'Ustawienia pracy',
+            'pt-br': 'Configurações de trabalho',
+        }
+        self.assertEqual(set(LOCALES), set(expected))
+        for code in LOCALES:
+            with self.subTest(locale=code):
+                data = json.loads((I18N_DIR / (code + '.json')).read_text(encoding='utf-8'))
+                self.assertEqual(expected[code], data.get('nav.mission-settings'))
 
     def test_race_settings_no_longer_has_missions_checkbox(self):
         self.assertNotIn('ev-missions-enabled', self.html)
@@ -692,7 +763,43 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn("setAttribute('aria-busy', 'true')", self.p0)
         self.assertNotIn('.observe(pane,', self.p0)
         self.assertIn("if (tabId === 'missions' && window.P0) { window.P0.onShowMissions(); }",
-                      read_asset('js/app-core.js'))
+                      self.core)
+        self.assertIn("if (tabId === 'mission-settings' && window.P0) { window.P0.onShowMissionSettings(); }",
+                      self.core)
+        self.assertIn("else if (activeTab === 'mission-settings' && window.P0) { window.P0.onShowMissionSettings(); }",
+                      self.core)
+        self.assertIn('onShowMissionSettings: p0OnShowMissionSettings', self.p0)
+        on_show_start = self.p0.index('function p0OnShowMissions()')
+        on_show_end = self.p0.index('function p0OnShowSystem()', on_show_start)
+        on_show = self.p0[on_show_start:on_show_end]
+        self.assertIn('function p0OnShowMissionSettings()', on_show)
+        mission_show = on_show[:on_show.index('function p0OnShowMissionSettings()')]
+        settings_show = on_show[on_show.index('function p0OnShowMissionSettings()'):]
+        self.assertIn('return p0LoadMissions();', mission_show)
+        self.assertNotIn('p0LoadMissionsConfig', mission_show)
+        self.assertIn('return p0LoadMissionsConfig();', settings_show)
+        self.assertNotIn('p0LoadMissions();', settings_show)
+        init_start = self.p0.index('function p0InitMissionsTab()')
+        init_block = self.p0[init_start:self.p0.index('function p0LoadPlayers()', init_start)]
+        self.assertIn("$('pane-missions')", init_block)
+        self.assertIn("$('pane-mission-settings')", init_block)
+        refresh_start = self.p0.index("var missionsRefresh = $('p0-missions-refresh');")
+        refresh_block = self.p0[refresh_start:self.p0.index('var analyticsDays', refresh_start)]
+        self.assertIn("missionsRefresh.addEventListener('click', function () { p0LoadMissions(); });",
+                      refresh_block)
+        self.assertIn("var missionsConfigRefresh = $('p0-missions-config-refresh');", refresh_block)
+        self.assertIn("missionsConfigRefresh.addEventListener('click', function () { p0LoadMissionsConfig(); });",
+                      refresh_block)
+        self.assertIn("var missionsSettingsPane = $('pane-mission-settings');", refresh_block)
+        self.assertNotIn("$('pane-missions')", refresh_block)
+        self.assertIn('p0ApplyReadOnlySurfaces();', self.p0)
+        self.assertIn('if (state.missionsConfig) p0RenderMissionsConfig();', self.p0)
+        self.assertNotIn('#pane-mission-settings tbody[data-p0-mobile]', self.css)
+        self.assertIn('#pane-mission-settings', self.css)
+        retry_start = self.p0.index("} else if (action === 'missions-retry') {")
+        retry_block = self.p0[retry_start:retry_start + 160]
+        self.assertIn('p0LoadMissions();', retry_block)
+        self.assertNotIn('p0LoadMissionsConfig', retry_block)
         self.assertIn('#pane-missions tbody[data-p0-mobile]', self.css)
         self.assertIn('#pane-missions tbody[data-p0-mobile] > tr > td:nth-child(9)::before',
                       self.css)
@@ -739,6 +846,82 @@ class MissionsMarkupTests(unittest.TestCase):
         ):
             with self.subTest(banner_line=line):
                 self.assertIn(line, block)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_on_show_keeps_stats_and_settings_loads_separate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(self.p0, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function ensure(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '',
+      step: '', className: '', attrs: {}, dataset: {}, parentElement: null,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      checkValidity: function () { return true },
+      focus: function () {},
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] }
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: ensure,
+  querySelector: function () { return null },
+  querySelectorAll: function () { return [] }
+}
+const calls = []
+global.window = { addEventListener: function () {}, console: console }
+window.api = function (path, options) {
+  calls.push(path)
+  if (path === '/api/p0/missions?limit=50') {
+    return Promise.resolve({
+      summary: { total: 0 }, top_drivers: [], missions: [],
+      module_enabled: true, pending_restart: false
+    })
+  }
+  if (path === '/api/p0/missions/config') {
+    return Promise.resolve({
+      config: { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'], class_overrides: {} },
+      classes: [], mod_vehicles: [], limits: {}
+    })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+;(async function () {
+  await P0.onShowMissions()
+  assert.deepStrictEqual(calls, ['/api/p0/missions?limit=50'])
+  assert.strictEqual(P0._state.busy.missions, undefined)
+  await P0.onShowMissionSettings()
+  assert.deepStrictEqual(calls, ['/api/p0/missions?limit=50', '/api/p0/missions/config'])
+  assert.strictEqual(P0._state.busy['missions-config'], undefined)
+  assert.ok(P0._state.missionsConfig)
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
 
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_missions_render_in_node_escapes_xss_and_toggles_banner(self):
@@ -858,8 +1041,11 @@ assert.strictEqual(saved.hidden, true)
                 self.assertIn(line, self.p0 if line.startswith("'Не удалось") else block)
         self.assertIn("state.missionsModScanError = !!(data && data.mod_scan_error);", self.p0)
         self.assertIn("else if (action === 'missions-config-retry')", self.p0)
-        self.assertIn('id="p0-missions-config-readonly"', self.pane)
-        self.assertIn('Только просмотр: роли viewer недоступно изменение настроек работы.', self.pane)
+        self.assertIn('id="p0-missions-config-readonly"', self.settings_pane)
+        self.assertIn('Только просмотр: роли viewer недоступно изменение настроек работы.',
+                      self.settings_pane)
+        self.assertNotIn('Только просмотр: роли viewer недоступно изменение настроек работы.',
+                         self.pane)
         render_start = self.p0.index('function p0RenderMissionsConfig(')
         render_block = self.p0[render_start:start]
         for marker in (
@@ -1046,6 +1232,7 @@ state.missionsConfig = {
   class_overrides: {}
 }
 render()
+assert.strictEqual(el('p0-missions-config-readonly').hidden, true, 'admin sees no readonly banner')
 assert.strictEqual(el(ids.tariff).value, '1.23')
 assert.strictEqual(el(ids.tariff).min, '0.5')
 assert.strictEqual(el(ids.tariff).max, '2')
@@ -1080,6 +1267,7 @@ Object.keys(flags).forEach(function (k) {
 })
 state.role = 'viewer'
 render()
+assert.strictEqual(el('p0-missions-config-readonly').hidden, false, 'viewer sees readonly banner')
 Object.keys(ids).forEach(function (k) {
   const node = el(ids[k])
   assert.strictEqual(node.disabled, false, k + ' not disabled for viewer')
