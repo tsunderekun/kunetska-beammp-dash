@@ -1304,6 +1304,26 @@
     return label ? p0T(label) : p0T('Нет данных');
   }
 
+  function p0MissionPenaltiesText(value) {
+    var raw = String(value === null || value === undefined ? '' : value).trim();
+    if (!raw) return '—';
+    var labels = { damage: 'Урон', harsh: 'Резкое вождение', late_pickup: 'Опоздание к подаче' };
+    var parts = raw.split(';').map(function (part) {
+      return part.trim();
+    }).filter(function (part) {
+      return part.length > 0;
+    });
+    if (!parts.length) return '—';
+    return parts.map(function (token) {
+      var sep = token.indexOf(':');
+      var key = sep >= 0 ? token.slice(0, sep) : token;
+      var amount = sep >= 0 ? token.slice(sep + 1) : '';
+      var label = Object.prototype.hasOwnProperty.call(labels, key) ? p0T(labels[key]) : '';
+      if (!label) return token;
+      return amount ? label + ': ' + amount : label;
+    }).join('; ');
+  }
+
   function p0MissionDistance(value) {
     if (value === null || value === undefined || value === '') return '—';
     var n = Number(value);
@@ -1477,7 +1497,7 @@
     'p0-players-body': ['Игрок:', 'Заездов:', 'Побед:', 'Подиумов:', 'Лучшее время:', ''],
     'p0-incidents-body': ['Время:', 'Заезд:', 'Игрок:', 'Тип:', 'Деталь:', 'Другой игрок:'],
     'p0-season-body': ['Место:', 'Игрок:', 'Очки:'],
-    'p0-missions-body': ['Дата:', 'Водитель:', 'Формат:', 'Тариф:', 'Звёзды:', 'Счёт:', 'Дистанция:', 'Время в пути:', 'Итог:'],
+    'p0-missions-body': ['Дата:', 'Водитель:', 'Формат:', 'Тариф:', 'Звёзды:', 'Счёт:', 'Дистанция:', 'Время в пути:', 'Итог:', 'Штрафы:'],
     'p0-missions-top-body': ['Водитель:', 'Миссий:', 'Счёт:', 'Средний рейтинг:'],
     'modsTableBody': ['', '', '', 'Версия:', 'Размер:', 'Изменён:', 'Статус:', ''],
     'serverPluginsTableBody': ['', 'Описание:', 'Размер:', 'Статус:', '']
@@ -3346,7 +3366,7 @@
         'p0-missions-avg-stars', 'p0-missions-drivers', 'p0-missions-avg-distance'].forEach(function (id) {
         setText(id, '—');
       });
-      if (body) body.innerHTML = '<tr class="p0-empty"><td colspan="9"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
+      if (body) body.innerHTML = '<tr class="p0-empty"><td colspan="10"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
       if (topBody) topBody.innerHTML = '<tr class="p0-empty"><td colspan="4"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
       p0RenderMissionsModuleState();
       return;
@@ -3369,6 +3389,10 @@
         var pid = p0Pick(mission, ['pid'], '');
         var name = mission.name || ('PID ' + (pid !== '' ? pid : '—'));
         var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);
+        var penalties = p0MissionPenaltiesText(mission.penalties);
+        var penaltiesCell = '<td' +
+          (penalties === '—' ? ' title="' + p0Esc(p0T('Нет штрафов')) + '"' : '') +
+          '>' + p0Esc(penalties) + '</td>';
         return '<tr>' +
           '<td class="p0-mono p0-nowrap">' + p0Esc(p0Date(mission.ts)) + '</td>' +
           '<td><span class="p0-truncate" title="' + p0Esc(name) + '">' + nameCell + '</span></td>' +
@@ -3379,8 +3403,9 @@
           '<td class="p0-mono">' + p0Esc(p0MissionDistance(mission.distance)) + '</td>' +
           '<td class="p0-mono p0-nowrap">' + p0Esc(p0MissionTime(mission.time)) + '</td>' +
           '<td>' + p0Esc(p0MissionReasonLabel(mission.reason)) + '</td>' +
+          penaltiesCell +
           '</tr>';
-      }).join('') : p0EmptyRow(9, p0T('Миссий пока нет'));
+      }).join('') : p0EmptyRow(10, p0T('Миссий пока нет'));
     }
 
     if (topBody) {
@@ -3414,6 +3439,58 @@
     var modBox = $('p0-missions-mod-classes');
     var offer = $('p0-missions-offer-timeout');
     var active = $('p0-missions-active-timeout');
+    var configBusy = state.busy['missions-config'] === true;
+    var missionNumberFields = [
+      ['p0-missions-tariff-scale', 'tariff_scale', 1],
+      ['p0-missions-taxi-damage-limit', 'taxi_damage_limit', 50],
+      ['p0-missions-harsh-cooldown', 'harsh_cooldown', 2],
+      ['p0-missions-loading-timeout', 'loading_timeout', 45],
+      ['p0-missions-trip-extra-time', 'trip_extra_time', 0],
+      ['p0-missions-rating-window', 'rating_window', 100],
+      ['p0-missions-pickup-grace', 'pickup_grace', 30],
+      ['p0-missions-pickup-late-fee', 'pickup_late_fee', 15],
+      ['p0-missions-waiting-free-seconds', 'waiting_free_seconds', 10],
+      ['p0-missions-waiting-pay-per-sec', 'waiting_pay_per_sec', 2],
+      ['p0-missions-rating-bonus-max', 'rating_bonus_max', 10],
+      ['p0-missions-cargo-weight-bonus-max', 'cargo_weight_bonus_max', 10],
+      ['p0-missions-no-show-chance', 'no_show_chance', 10],
+      ['p0-missions-address-change-chance', 'address_change_chance', 15],
+      ['p0-missions-multi-stop-chance', 'multi_stop_chance', 25]
+    ];
+    missionNumberFields.forEach(function (spec) {
+      var input = $(spec[0]);
+      if (!input) return;
+      var limits = (state.missionsConfigLimits && state.missionsConfigLimits[spec[1]]) || {};
+      if (limits.min !== undefined && limits.min !== null) input.min = String(limits.min);
+      if (limits.max !== undefined && limits.max !== null) input.max = String(limits.max);
+      if (limits.step !== undefined && limits.step !== null) input.step = String(limits.step);
+      input.readOnly = !editable;
+      input.disabled = !cfg || configBusy;
+      input.removeAttribute('aria-invalid');
+      if (!cfg) return;
+      var raw = cfg[spec[1]];
+      input.value = String(raw === undefined || raw === null || raw === '' ? spec[2] : p0Num(raw, spec[2]));
+    });
+    var missionFlagFields = [
+      ['p0-missions-events-enabled', 'events_enabled'],
+      ['p0-missions-multi-stop-enabled', 'multi_stop_enabled'],
+      ['p0-missions-chaining-enabled', 'chaining_enabled']
+    ];
+    missionFlagFields.forEach(function (spec) {
+      var input = $(spec[0]);
+      if (!input) return;
+      input.disabled = !cfg || configBusy || !editable;
+      input.removeAttribute('aria-invalid');
+      var chip = input.parentElement;
+      if (!cfg) {
+        input.checked = false;
+        if (chip && chip.classList) chip.classList.remove('is-on');
+        return;
+      }
+      var on = p0Num(cfg[spec[1]], 0) === 1;
+      input.checked = on;
+      if (chip && chip.classList) chip.classList.toggle('is-on', on);
+    });
     if (!cfg) {
       if (taxi) taxi.innerHTML = '';
       if (delivery) delivery.innerHTML = '';
@@ -3431,13 +3508,13 @@
       return '<label class="p0-missions-chip' + (checked ? ' is-on' : '') + '">' +
         '<input type="checkbox" class="p0-missions-class-chk" data-group="' + p0Esc(group) +
         '" data-class="' + p0Esc(item.id) + '"' + (checked ? ' checked' : '') +
-        (editable ? '' : ' disabled') + '>' +
+        (editable && !configBusy ? '' : ' disabled') + '>' +
         '<span>' + p0Esc(p0T(item.label)) + '</span></label>';
     };
     if (taxi) taxi.innerHTML = classes.map(function (item) { return chipHtml(item, 'taxi', !!taxiSet[item.id]); }).join('');
     if (delivery) delivery.innerHTML = classes.map(function (item) { return chipHtml(item, 'delivery', !!deliverySet[item.id]); }).join('');
-    if (offer) { offer.value = String(p0Num(cfg.offer_timeout, 90)); offer.disabled = !editable; offer.removeAttribute('aria-invalid'); }
-    if (active) { active.value = String(p0Num(cfg.active_timeout, 1200)); active.disabled = !editable; active.removeAttribute('aria-invalid'); }
+    if (offer) { offer.value = String(p0Num(cfg.offer_timeout, 90)); offer.disabled = !editable || configBusy; offer.removeAttribute('aria-invalid'); }
+    if (active) { active.value = String(p0Num(cfg.active_timeout, 1200)); active.disabled = !editable || configBusy; active.removeAttribute('aria-invalid'); }
     var mods = Array.isArray(state.missionsModVehicles) ? state.missionsModVehicles : [];
     if (modBox) {
       if (!mods.length) {
@@ -3456,7 +3533,7 @@
             '<div class="p0-missions-mod-info"><span class="p0-missions-mod-name">' + p0Esc(mv.name || mv.model) + '</span>' +
             '<span class="p0-missions-mod-meta">' + p0Esc(mv.model + (mv.zip ? ' · ' + mv.zip : '')) + '</span></div>' +
             '<select class="input-field p0-missions-mod-select" data-p0-mission-mod="' + p0Esc(mv.model) + '" aria-label="' +
-            p0Esc(mv.name || mv.model) + '"' + (editable ? '' : ' disabled') + '>' + options + '</select></div>';
+            p0Esc(mv.name || mv.model) + '"' + (editable && !configBusy ? '' : ' disabled') + '>' + options + '</select></div>';
         }).join('');
       }
     }
@@ -3486,7 +3563,8 @@
   }
 
   function p0SaveMissionsConfig(btn) {
-    if (!state.missionsConfig) return;
+    if (!state.missionsConfig) return Promise.resolve(null);
+    if (state.busy['missions-config'] === true) return Promise.resolve(null);
     if (state.roleKnown && !p0Can('operator')) {
       p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
       return;
@@ -3518,8 +3596,34 @@
     var offerEl = $('p0-missions-offer-timeout');
     var activeEl = $('p0-missions-active-timeout');
     if (!offerEl || !activeEl) return;
+    var numericSpecs = [
+      [$('p0-missions-tariff-scale'), 'tariff_scale', false],
+      [$('p0-missions-taxi-damage-limit'), 'taxi_damage_limit', true],
+      [$('p0-missions-harsh-cooldown'), 'harsh_cooldown', true],
+      [$('p0-missions-loading-timeout'), 'loading_timeout', true],
+      [$('p0-missions-trip-extra-time'), 'trip_extra_time', true],
+      [$('p0-missions-rating-window'), 'rating_window', true],
+      [$('p0-missions-pickup-grace'), 'pickup_grace', true],
+      [$('p0-missions-pickup-late-fee'), 'pickup_late_fee', true],
+      [$('p0-missions-waiting-free-seconds'), 'waiting_free_seconds', true],
+      [$('p0-missions-waiting-pay-per-sec'), 'waiting_pay_per_sec', true],
+      [$('p0-missions-rating-bonus-max'), 'rating_bonus_max', true],
+      [$('p0-missions-cargo-weight-bonus-max'), 'cargo_weight_bonus_max', true],
+      [$('p0-missions-no-show-chance'), 'no_show_chance', true],
+      [$('p0-missions-address-change-chance'), 'address_change_chance', true],
+      [$('p0-missions-multi-stop-chance'), 'multi_stop_chance', true]
+    ];
+    numericSpecs.forEach(function (spec) {
+      if (spec[0]) spec[0].removeAttribute('aria-invalid');
+    });
     var timeoutError = function (field) {
       var message = p0T('Проверьте таймауты: целое число в допустимых пределах.');
+      p0SetNote('p0-missions-config-note', message, 'error');
+      p0Toast(message, 'error');
+      if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); }
+    };
+    var numericError = function (field) {
+      var message = p0T('Проверьте числовые настройки: значения в допустимых пределах.');
       p0SetNote('p0-missions-config-note', message, 'error');
       p0Toast(message, 'error');
       if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); }
@@ -3529,8 +3633,33 @@
       var value = Number(el.value);
       return Number.isFinite(value) && Math.floor(value) === value;
     };
+    var isFiniteNumber = function (el) {
+      if (!String(el.value).trim() || !el.checkValidity()) return false;
+      var value = Number(el.value);
+      return Number.isFinite(value);
+    };
     if (!isWhole(offerEl)) { timeoutError(offerEl); return; }
     if (!isWhole(activeEl)) { timeoutError(activeEl); return; }
+    var numericValues = {};
+    for (var i = 0; i < numericSpecs.length; i++) {
+      var spec = numericSpecs[i];
+      var field = spec[0];
+      if (!field) return;
+      var valid = spec[2] ? isWhole(field) : isFiniteNumber(field);
+      if (!valid) { numericError(field); return; }
+      numericValues[spec[1]] = Number(field.value);
+    }
+    var flagSpecs = [
+      [$('p0-missions-events-enabled'), 'events_enabled'],
+      [$('p0-missions-multi-stop-enabled'), 'multi_stop_enabled'],
+      [$('p0-missions-chaining-enabled'), 'chaining_enabled']
+    ];
+    var flagValues = {};
+    for (var j = 0; j < flagSpecs.length; j++) {
+      var flagField = flagSpecs[j][0];
+      if (!flagField) return;
+      flagValues[flagSpecs[j][1]] = flagField.checked ? 1 : 0;
+    }
     var offer = Number(offerEl.value);
     var active = Number(activeEl.value);
     // Preserve overrides for models that are not currently listed (mod removed
@@ -3546,12 +3675,30 @@
       if (sel.value) overrides[key] = sel.value;
       else delete overrides[key];
     });
-    p0Busy(btn, function () {
+    var pending = p0Guard('missions-config', function () {
       return p0Api('/api/p0/missions/config', p0JsonBody({
         taxi_classes: taxiClasses,
         delivery_classes: deliveryClasses,
         offer_timeout: offer,
         active_timeout: active,
+        tariff_scale: numericValues.tariff_scale,
+        taxi_damage_limit: numericValues.taxi_damage_limit,
+        harsh_cooldown: numericValues.harsh_cooldown,
+        loading_timeout: numericValues.loading_timeout,
+        trip_extra_time: numericValues.trip_extra_time,
+        rating_window: numericValues.rating_window,
+        pickup_grace: numericValues.pickup_grace,
+        pickup_late_fee: numericValues.pickup_late_fee,
+        waiting_free_seconds: numericValues.waiting_free_seconds,
+        waiting_pay_per_sec: numericValues.waiting_pay_per_sec,
+        rating_bonus_max: numericValues.rating_bonus_max,
+        cargo_weight_bonus_max: numericValues.cargo_weight_bonus_max,
+        events_enabled: flagValues.events_enabled,
+        no_show_chance: numericValues.no_show_chance,
+        address_change_chance: numericValues.address_change_chance,
+        multi_stop_enabled: flagValues.multi_stop_enabled,
+        multi_stop_chance: numericValues.multi_stop_chance,
+        chaining_enabled: flagValues.chaining_enabled,
         class_overrides: overrides
       })).then(function (data) {
         state.missionsConfig = (data && data.config) || state.missionsConfig;
@@ -3559,11 +3706,15 @@
         state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
         state.missionsConfigLimits = (data && data.limits) || state.missionsConfigLimits;
         state.missionsModScanError = !!(data && data.mod_scan_error);
-        p0RenderMissionsConfig();
         p0SetNote('p0-missions-config-note', p0T('Настройки сохранены.'), 'ok');
       }).catch(function (err) {
         p0SetNote('p0-missions-config-note', p0T('Не удалось сохранить настройки работы.') + ' ' + p0Error(err), 'error');
       });
+    });
+    p0RenderMissionsConfig();
+    return pending.then(function (result) {
+      p0RenderMissionsConfig();
+      return result;
     });
   }
 

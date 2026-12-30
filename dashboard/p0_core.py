@@ -75,7 +75,7 @@ def _init_db(db_path):
               id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
               format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
               distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
-              season_id INTEGER
+              season_id INTEGER, penalties TEXT DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS mission_results_pid_idx ON mission_results(pid);
             CREATE INDEX IF NOT EXISTS mission_results_season_idx ON mission_results(season_id);
@@ -157,6 +157,9 @@ def _init_db(db_path):
             conn.execute('ALTER TABLE races ADD COLUMN suspicious INTEGER DEFAULT 0')
         if 'suspicion' not in cols:
             conn.execute("ALTER TABLE races ADD COLUMN suspicion TEXT DEFAULT ''")
+        mission_cols = {row['name'] for row in conn.execute('PRAGMA table_info(mission_results)')}
+        if 'penalties' not in mission_cols:
+            conn.execute("ALTER TABLE mission_results ADD COLUMN penalties TEXT DEFAULT ''")
         event_cols = {row['name'] for row in conn.execute('PRAGMA table_info(race_events)')}
         if 'kind' not in event_cols:
             conn.execute("ALTER TABLE race_events ADD COLUMN kind TEXT NOT NULL DEFAULT 'race'")

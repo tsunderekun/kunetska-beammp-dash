@@ -72,6 +72,33 @@ NEW_KEYS = (
     'Только просмотр: роли viewer недоступно изменение настроек работы.',
     'Проверьте таймауты: целое число в допустимых пределах.',
     'Не удалось прочитать список модов — ручные классы сохранены.',
+    'Тарифы, штрафы и таймеры',
+    'Множитель тарифов',
+    'Порог урона такси, %',
+    'Кулдаун резких манёвров, сек',
+    'Таймер погрузки/выгрузки, сек',
+    'Доп. время на маршрут, сек',
+    'Окно рейтинга, миссий',
+    'Дедлайн подачи, сек',
+    'Удержание за опоздание, %',
+    'Бесплатное ожидание, сек',
+    'Плата за ожидание, ₽/сек',
+    'Макс. бонус за рейтинг, %',
+    'Макс. бонус за вес груза, %',
+    'Редкие события и цепочки',
+    'Редкие события',
+    'Мульти-стопы',
+    'Цепочка заказов',
+    'Шанс неявки, %',
+    'Шанс смены адреса, %',
+    'Шанс мульти-стопа, %',
+    'Проверьте числовые настройки: значения в допустимых пределах.',
+    'Штрафы',
+    'Штрафы:',
+    'Урон',
+    'Резкое вождение',
+    'Опоздание к подаче',
+    'Нет штрафов',
 )
 
 
@@ -235,6 +262,167 @@ class MissionsApiTests(unittest.TestCase):
             self.assertEqual([(0, 0, 0.0, 0.0), (5000, 5, 50000.0, 3600.0)],
                              [(row['score'], row['stars'], row['distance'], row['time'])
                               for row in rows])
+
+    def test_schema_migrates_old_mission_results_with_penalties(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'old.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (1, 'old', 'taxi', 'econom', 100, 5, 1000.0, 60, 'completed', 1000, 1))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                columns = {row['name'] for row in conn.execute('PRAGMA table_info(mission_results)')}
+                row = conn.execute(
+                    'SELECT penalties FROM mission_results WHERE name=?', ('old',)).fetchone()
+            self.assertIn('penalties', columns)
+            self.assertEqual('', row['penalties'])
+
+    def test_init_db_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'idempotent.db')
+            p0_core._init_db(db)
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                columns = {row['name'] for row in conn.execute(
+                    'PRAGMA table_info(mission_results)')}
+            self.assertIn('penalties', columns)
+
+    def test_old_table_without_penalties_reads_empty_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'legacy.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (1, 'legacy', 'taxi', 'econom', 100, 5, 1000.0, 60, 'completed', 1000, 1))
+            app = Flask(__name__)
+            p0_history.register_history_routes(app, _Runtime(db))
+            response = app.test_client().get('/api/p0/missions')
+            self.assertEqual(200, response.status_code, response.get_json())
+            payload = response.get_json()
+            self.assertEqual(1, payload['summary']['total'])
+            self.assertEqual('', payload['missions'][0]['penalties'])
+
+    def test_insert_into_migrated_old_table(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'migrated.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (1, 'old', 'taxi', 'econom', 100, 5, 1000.0, 60, 'completed', 1000, 1))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                p0_history._process_event(conn, {
+                    'ts': 2000, 'type': 'mission_complete',
+                    'data': {'pid': 2, 'name': 'new', 'format': 'taxi',
+                             'tariff': 'econom', 'score': 100, 'stars': 5,
+                             'distance': 1000, 'time': 60, 'reason': 'completed',
+                             'penalties': 'late_pickup:15%'}})
+            with p0_core._connect(db) as conn:
+                rows = conn.execute(
+                    'SELECT name,penalties FROM mission_results ORDER BY id').fetchall()
+            self.assertEqual([('old', ''), ('new', 'late_pickup:15%')],
+                             [(row['name'], row['penalties']) for row in rows])
+
+    def test_read_from_db_sanitizes_penalties_and_broken_numbers(self):
+        self._write_runtime(True)
+        with p0_core._connect(self.db) as conn:
+            conn.execute(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id,penalties) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (1, 'late', 'taxi', 'econom', 100, 5, 1000.0, 60, 'completed', 7100, 1,
+                 'late_pickup:15%;damage:.;damage:1..2;bad<script>;harsh:0.5'))
+            conn.execute(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id,penalties) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (2, 'broken', 'taxi', 'econom', 100, 5, 1000.0, 60, 'completed', 7101, 1,
+                 'late_pickup:15%;damage:.;damage:1..2'))
+        payload = self._missions()
+        by_ts = {row['ts']: row for row in payload['missions']}
+        self.assertEqual('late_pickup:15%;harsh:0.5', by_ts[7100]['penalties'])
+        self.assertEqual('late_pickup:15%', by_ts[7101]['penalties'])
+
+    def test_mission_complete_sanitizes_penalties(self):
+        missing = object()
+        cases = (
+            (missing, ''),
+            (None, ''),
+            (123, ''),
+            (['damage:5'], ''),
+            ('', ''),
+            ('damage:5;harsh:0.5', 'damage:5;harsh:0.5'),
+            ('late_pickup:15%', 'late_pickup:15%'),
+            ('late_pickup:15%;damage:5', 'late_pickup:15%;damage:5'),
+            (' damage:5 ; harsh:0.5 ', 'damage:5;harsh:0.5'),
+            ('damage:5;;harsh:0.5;', 'damage:5;harsh:0.5'),
+            ('damage:5;<script>alert(1)</script>;harsh:0.5', 'damage:5;harsh:0.5'),
+            ('damage:5;DROP TABLE x;harsh:0.5', 'damage:5;harsh:0.5'),
+            ('damage:5;"onmouseover=alert(1)', 'damage:5'),
+            ('damage:.;harsh:1..2', ''),
+            ('damage:.', ''),
+            ('damage:1..2', ''),
+            ('damage:', ''),
+            ('late_pickup:15%%', ''),
+            ('late_pickup:.5%', ''),
+            ('1damage:5', ''),
+            ('damage:5;' + 'x' * 200, 'damage:5'),
+            ('x' * 300, ''),
+            (';'.join(['damage:5'] * 30), ''),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'penalties.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                for index, (raw, _expected) in enumerate(cases):
+                    data = {'pid': index + 1, 'name': 'P%d' % index,
+                            'format': 'taxi', 'tariff': 'econom', 'score': 100,
+                            'stars': 5, 'distance': 1000, 'time': 60,
+                            'reason': 'completed'}
+                    if raw is not missing:
+                        data['penalties'] = raw
+                    p0_history._process_event(conn, {
+                        'ts': 1000 + index, 'type': 'mission_complete', 'data': data})
+            with p0_core._connect(db) as conn:
+                rows = conn.execute(
+                    'SELECT penalties FROM mission_results ORDER BY id').fetchall()
+            self.assertEqual([expected for _raw, expected in cases],
+                             [row['penalties'] for row in rows])
+
+    def test_latest_missions_return_penalties_and_default_empty(self):
+        self._write_runtime(True)
+        with p0_core._connect(self.db) as conn:
+            conn.execute(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id,penalties) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (1, 'withpen', 'delivery', 'cargo', 250, 4, 1000.0, 90,
+                 'completed', 7000, 1, 'damage:5;harsh:0.5'))
+            conn.execute(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (2, 'old', 'taxi', 'econom', 100, 5, 900.0, 60, 'completed', 7001, 1))
+        payload = self._missions()
+        by_ts = {row['ts']: row for row in payload['missions']}
+        self.assertEqual('damage:5;harsh:0.5', by_ts[7000]['penalties'])
+        self.assertEqual('', by_ts[7001]['penalties'])
+        self.assertEqual(2, payload['summary']['total'])
 
     def test_completed_zero_score_counts_as_completed(self):
         self._write_runtime(True)
@@ -428,6 +616,15 @@ class MissionsMarkupTests(unittest.TestCase):
                            'p0-missions-settings', 'p0-missions-config-readonly',
                            'p0-missions-config-save', 'p0-missions-config-retry',
                            'p0-missions-offer-timeout', 'p0-missions-active-timeout',
+                           'p0-missions-tariff-scale', 'p0-missions-taxi-damage-limit',
+                           'p0-missions-harsh-cooldown', 'p0-missions-loading-timeout',
+                           'p0-missions-trip-extra-time', 'p0-missions-rating-window',
+                           'p0-missions-pickup-grace', 'p0-missions-pickup-late-fee',
+                           'p0-missions-waiting-free-seconds', 'p0-missions-waiting-pay-per-sec',
+                           'p0-missions-rating-bonus-max', 'p0-missions-cargo-weight-bonus-max',
+                           'p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
+                           'p0-missions-chaining-enabled', 'p0-missions-no-show-chance',
+                           'p0-missions-address-change-chance', 'p0-missions-multi-stop-chance',
                            'p0-missions-module-off-text', 'p0-missions-module-off-pending',
                            'p0-missions-module-off-saved', 'p0-missions-open-modules',
                            'p0-missions-kpis', 'p0-missions-body',
@@ -436,6 +633,37 @@ class MissionsMarkupTests(unittest.TestCase):
                 self.assertIn('id="%s"' % element_id, self.pane)
         self.assertIn('id="p0-missions-open-modules"', self.pane)
         self.assertIn("switchNavTab('modules')", self.pane)
+        self.assertIn('data-i18n="Тарифы, штрафы и таймеры"', self.pane)
+        self.assertIn('data-i18n="Редкие события и цепочки"', self.pane)
+        for element_id, attrs in (
+            ('p0-missions-tariff-scale', 'min="0.5" max="2" step="0.01"'),
+            ('p0-missions-taxi-damage-limit', 'min="20" max="90" step="1"'),
+            ('p0-missions-harsh-cooldown', 'min="1" max="10" step="1"'),
+            ('p0-missions-loading-timeout', 'min="10" max="120" step="1"'),
+            ('p0-missions-trip-extra-time', 'min="0" max="300" step="1"'),
+            ('p0-missions-rating-window', 'min="20" max="500" step="1"'),
+            ('p0-missions-pickup-grace', 'min="0" max="120" step="1"'),
+            ('p0-missions-pickup-late-fee', 'min="0" max="50" step="1"'),
+            ('p0-missions-waiting-free-seconds', 'min="0" max="60" step="1"'),
+            ('p0-missions-waiting-pay-per-sec', 'min="0" max="10" step="1"'),
+            ('p0-missions-rating-bonus-max', 'min="0" max="25" step="1"'),
+            ('p0-missions-cargo-weight-bonus-max', 'min="0" max="25" step="1"'),
+            ('p0-missions-no-show-chance', 'min="0" max="50" step="1"'),
+            ('p0-missions-address-change-chance', 'min="0" max="50" step="1"'),
+            ('p0-missions-multi-stop-chance', 'min="0" max="50" step="1"'),
+        ):
+            with self.subTest(field=element_id):
+                self.assertIn('id="%s"' % element_id, self.pane)
+                self.assertIn(attrs, self.pane)
+        for element_id in ('p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
+                           'p0-missions-chaining-enabled'):
+            with self.subTest(checkbox=element_id):
+                self.assertRegex(
+                    self.pane,
+                    r'<label class="p0-missions-chip" for="%s"><input type="checkbox" id="%s" disabled>'
+                    % (element_id, element_id))
+        self.assertIn('<th scope="col">Штрафы</th>', self.pane)
+        self.assertIn('<td colspan="10">Загрузка…</td>', self.pane)
         self.assertIn('id="p0-missions-kpis" aria-live="polite"', self.pane)
         self.assertIn('<tbody id="p0-missions-body" data-i18n-skip>', self.pane)
         self.assertIn('<tbody id="p0-missions-top-body" data-i18n-skip>', self.pane)
@@ -456,6 +684,8 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('p0InitMissionsTab', self.p0)
         self.assertIn('p0RenderMissions', self.p0)
         self.assertIn('p0MissionTime', self.p0)
+        self.assertIn('p0MissionPenaltiesText', self.p0)
+        self.assertIn("'p0-missions-body': ['Дата:', 'Водитель:', 'Формат:', 'Тариф:', 'Звёзды:', 'Счёт:', 'Дистанция:', 'Время в пути:', 'Итог:', 'Штрафы:']", self.p0)
         self.assertIn('p0ModuleLabel', self.p0)
         self.assertIn('p0PlayerLink(name, pid)', self.p0)
         self.assertIn('state.missionsError', self.p0)
@@ -466,6 +696,9 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('#pane-missions tbody[data-p0-mobile]', self.css)
         self.assertIn('#pane-missions tbody[data-p0-mobile] > tr > td:nth-child(9)::before',
                       self.css)
+        self.assertIn('#pane-missions tbody[data-p0-mobile] > tr > td:nth-child(10)::before',
+                      self.css)
+        self.assertIn("content: var(--p0-l10, '')", self.css)
         self.assertIn('#pane-missions', self.css)
 
     def test_missions_render_escapes_fields_and_module_banner(self):
@@ -483,6 +716,15 @@ class MissionsMarkupTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(line, block)
         self.assertIn("var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);", block)
+        for line in (
+            "var penalties = p0MissionPenaltiesText(mission.penalties);",
+            "p0Esc(p0T('Нет штрафов'))",
+            "'>' + p0Esc(penalties) + '</td>';",
+            "p0EmptyRow(10, p0T('Миссий пока нет'))",
+            'colspan="10"',
+        ):
+            with self.subTest(penalty_line=line):
+                self.assertIn(line, block)
         player_link = self.p0[self.p0.index('function p0PlayerLink('):
                              self.p0.index('function p0CardNameEq(', self.p0.index('function p0PlayerLink('))]
         self.assertIn('p0Esc(pid)', player_link)
@@ -527,15 +769,19 @@ eval(fs.readFileSync(process.argv[2], 'utf8'))
 const P0 = window.P0
 const state = P0._state
 state.missionsError = null
-state.missionsSummary = { total: 2, completed: 1, failed: 1, earned: 10,
-  avg_stars: 5, drivers: 1, avg_distance: 100 }
+state.missionsSummary = { total: 3, completed: 2, failed: 1, earned: 16,
+  avg_stars: 5, drivers: 2, avg_distance: 100 }
 state.missions = [
   { id: 1, ts: 1700000000, pid: 7, name: '<img src=x onerror=alert(1)>',
     format: 'taxi', tariff: '"><script>alert(2)</script>', score: 10, stars: 5,
-    distance: 100, time: 60, reason: '"><script>alert(3)</script>' },
+    distance: 100, time: 60, reason: '"><script>alert(3)</script>',
+    penalties: 'damage:5;harsh:0.5;late_pickup:15%' },
   { id: 2, ts: 1700000001, pid: '', name: '"><script>alert(4)</script>',
     format: 'x', tariff: 'x', score: 1, stars: 1, distance: 0, time: 0,
-    reason: 'completed' }
+    reason: 'completed', penalties: 'foo:<img src=x onerror=alert(6)>' },
+  { id: 3, ts: 1700000002, pid: 8, name: 'clean',
+    format: 'delivery', tariff: 'cargo', score: 5, stars: 4, distance: 300,
+    time: 30, reason: 'completed', penalties: '' }
 ]
 state.missionsTop = [
   { pid: 7, name: '"><img src=x onerror=alert(5)>', missions: 1, score: 10,
@@ -553,6 +799,13 @@ assert.ok(!top.includes('<script'), top)
 assert.ok(body.includes('&lt;img src=x onerror=alert(1)&gt;'), body)
 assert.ok(body.includes('&quot;&gt;&lt;script&gt;alert(4)&lt;/script&gt;'), body)
 assert.ok(top.includes('&quot;&gt;&lt;img src=x onerror=alert(5)&gt;'), top)
+assert.ok(body.includes('Урон: 5'), body)
+assert.ok(body.includes('Резкое вождение: 0.5'), body)
+assert.ok(body.includes('Опоздание к подаче: 15%'), body)
+assert.ok(body.includes('foo:&lt;img src=x onerror=alert(6)&gt;'), body)
+assert.ok(body.includes('title="Нет штрафов">—</td>'), body)
+assert.strictEqual((body.match(/<tr>/g) || []).length, 3)
+assert.strictEqual((body.match(/<td/g) || []).length, 30)
 const banner = el('p0-missions-module-off')
 const text = el('p0-missions-module-off-text')
 const pending = el('p0-missions-module-off-pending')
@@ -607,6 +860,539 @@ assert.strictEqual(saved.hidden, true)
         self.assertIn("else if (action === 'missions-config-retry')", self.p0)
         self.assertIn('id="p0-missions-config-readonly"', self.pane)
         self.assertIn('Только просмотр: роли viewer недоступно изменение настроек работы.', self.pane)
+        render_start = self.p0.index('function p0RenderMissionsConfig(')
+        render_block = self.p0[render_start:start]
+        for marker in (
+            "['p0-missions-tariff-scale', 'tariff_scale', 1]",
+            "['p0-missions-taxi-damage-limit', 'taxi_damage_limit', 50]",
+            "['p0-missions-harsh-cooldown', 'harsh_cooldown', 2]",
+            "['p0-missions-loading-timeout', 'loading_timeout', 45]",
+            "['p0-missions-trip-extra-time', 'trip_extra_time', 0]",
+            "['p0-missions-rating-window', 'rating_window', 100]",
+            "['p0-missions-pickup-grace', 'pickup_grace', 30]",
+            "['p0-missions-pickup-late-fee', 'pickup_late_fee', 15]",
+            "['p0-missions-waiting-free-seconds', 'waiting_free_seconds', 10]",
+            "['p0-missions-waiting-pay-per-sec', 'waiting_pay_per_sec', 2]",
+            "['p0-missions-rating-bonus-max', 'rating_bonus_max', 10]",
+            "['p0-missions-cargo-weight-bonus-max', 'cargo_weight_bonus_max', 10]",
+            "['p0-missions-no-show-chance', 'no_show_chance', 10]",
+            "['p0-missions-address-change-chance', 'address_change_chance', 15]",
+            "['p0-missions-multi-stop-chance', 'multi_stop_chance', 25]",
+            "['p0-missions-events-enabled', 'events_enabled']",
+            "['p0-missions-multi-stop-enabled', 'multi_stop_enabled']",
+            "['p0-missions-chaining-enabled', 'chaining_enabled']",
+            'state.missionsConfigLimits',
+            'limits.min',
+            'limits.max',
+            'limits.step',
+            'input.readOnly = !editable;',
+            'input.disabled = !cfg || configBusy;',
+            "(editable && !configBusy ? '' : ' disabled')",
+            'offer.disabled = !editable || configBusy;',
+            'active.disabled = !editable || configBusy;',
+        ):
+            with self.subTest(render_marker=marker):
+                self.assertIn(marker, render_block)
+        for marker in (
+            "var message = p0T('Проверьте числовые настройки: значения в допустимых пределах.');",
+            "numericSpecs = [",
+            "tariff_scale: numericValues.tariff_scale,",
+            'taxi_damage_limit: numericValues.taxi_damage_limit,',
+            'harsh_cooldown: numericValues.harsh_cooldown,',
+            'loading_timeout: numericValues.loading_timeout,',
+            'trip_extra_time: numericValues.trip_extra_time,',
+            'rating_window: numericValues.rating_window,',
+            'pickup_grace: numericValues.pickup_grace,',
+            'pickup_late_fee: numericValues.pickup_late_fee,',
+            'waiting_free_seconds: numericValues.waiting_free_seconds,',
+            'waiting_pay_per_sec: numericValues.waiting_pay_per_sec,',
+            'rating_bonus_max: numericValues.rating_bonus_max,',
+            'cargo_weight_bonus_max: numericValues.cargo_weight_bonus_max,',
+            'events_enabled: flagValues.events_enabled,',
+            'no_show_chance: numericValues.no_show_chance,',
+            'address_change_chance: numericValues.address_change_chance,',
+            'multi_stop_enabled: flagValues.multi_stop_enabled,',
+            'multi_stop_chance: numericValues.multi_stop_chance,',
+            'chaining_enabled: flagValues.chaining_enabled,',
+            'Number.isFinite(value)',
+            'spec[2] ? isWhole(field) : isFiniteNumber(field)',
+            "if (state.busy['missions-config'] === true) return Promise.resolve(null);",
+            "var pending = p0Guard('missions-config', function () {",
+            'p0RenderMissionsConfig();',
+        ):
+            with self.subTest(save_marker=marker):
+                self.assertIn(marker, block)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_config_render_applies_limits_readonly_and_disabled(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _renderMissionsConfig: p0RenderMissionsConfig,', 1)
+        self.assertIn('_renderMissionsConfig: p0RenderMissionsConfig', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', disabled: false,
+      checked: false, parentElement: null,
+      hidden: false, readOnly: false, min: '', max: '', step: '', attrs: {},
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      checkValidity: function () {
+        if (String(this.value).trim() === '') return false
+        var v = Number(this.value)
+        if (!isFinite(v)) return false
+        if (this.min !== '' && v < Number(this.min)) return false
+        if (this.max !== '' && v > Number(this.max)) return false
+        if (this.step !== '' && this.step !== 'any') {
+          var base = this.min !== '' ? Number(this.min) : 0
+          var ratio = (v - base) / Number(this.step)
+          if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return false
+        }
+        return true
+      },
+      focus: function () {}
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el
+}
+global.window = {}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+const render = P0._renderMissionsConfig
+const ids = {
+  tariff: 'p0-missions-tariff-scale',
+  taxi: 'p0-missions-taxi-damage-limit',
+  harsh: 'p0-missions-harsh-cooldown',
+  loading: 'p0-missions-loading-timeout',
+  trip: 'p0-missions-trip-extra-time',
+  rating: 'p0-missions-rating-window',
+  grace: 'p0-missions-pickup-grace',
+  late: 'p0-missions-pickup-late-fee',
+  waitFree: 'p0-missions-waiting-free-seconds',
+  waitPay: 'p0-missions-waiting-pay-per-sec',
+  ratingBonus: 'p0-missions-rating-bonus-max',
+  weightBonus: 'p0-missions-cargo-weight-bonus-max',
+  noShow: 'p0-missions-no-show-chance',
+  address: 'p0-missions-address-change-chance',
+  multiChance: 'p0-missions-multi-stop-chance'
+}
+const flags = {
+  events: 'p0-missions-events-enabled',
+  multi: 'p0-missions-multi-stop-enabled',
+  chain: 'p0-missions-chaining-enabled'
+}
+const numbers = {
+  pickup_grace: { id: ids.grace, min: 0, max: 120, value: 45 },
+  pickup_late_fee: { id: ids.late, min: 0, max: 50, value: 20 },
+  waiting_free_seconds: { id: ids.waitFree, min: 0, max: 60, value: 15 },
+  waiting_pay_per_sec: { id: ids.waitPay, min: 0, max: 10, value: 3 },
+  rating_bonus_max: { id: ids.ratingBonus, min: 0, max: 25, value: 12 },
+  cargo_weight_bonus_max: { id: ids.weightBonus, min: 0, max: 25, value: 8 },
+  no_show_chance: { id: ids.noShow, min: 0, max: 50, value: 20 },
+  address_change_chance: { id: ids.address, min: 0, max: 50, value: 25 },
+  multi_stop_chance: { id: ids.multiChance, min: 0, max: 50, value: 30 }
+}
+state.missionsConfigLimits = {
+  tariff_scale: { min: 0.5, max: 2.0, step: 0.01 },
+  taxi_damage_limit: { min: 20, max: 90 },
+  harsh_cooldown: { min: 1, max: 10 },
+  loading_timeout: { min: 10, max: 120 },
+  trip_extra_time: { min: 0, max: 300 },
+  rating_window: { min: 20, max: 500 }
+}
+Object.keys(numbers).forEach(function (k) {
+  state.missionsConfigLimits[k] = { min: numbers[k].min, max: numbers[k].max }
+})
+state.roleKnown = true
+state.role = 'admin'
+state.busy = {}
+state.missionsClasses = []
+state.missionsModVehicles = []
+state.missionsConfig = null
+render()
+Object.keys(ids).forEach(function (k) {
+  assert.strictEqual(el(ids[k]).disabled, true, k + ' disabled on error')
+})
+Object.keys(flags).forEach(function (k) {
+  assert.strictEqual(el(flags[k]).disabled, true, k + ' disabled on error')
+})
+state.missionsConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+  offer_timeout: 90, active_timeout: 1200,
+  tariff_scale: 1.23, taxi_damage_limit: 50, harsh_cooldown: 2,
+  loading_timeout: 45, trip_extra_time: 0, rating_window: 100,
+  pickup_grace: 45, pickup_late_fee: 20, waiting_free_seconds: 15,
+  waiting_pay_per_sec: 3, rating_bonus_max: 12,
+  cargo_weight_bonus_max: 8, events_enabled: 1, no_show_chance: 20,
+  address_change_chance: 25, multi_stop_enabled: 0,
+  multi_stop_chance: 30, chaining_enabled: 1,
+  class_overrides: {}
+}
+render()
+assert.strictEqual(el(ids.tariff).value, '1.23')
+assert.strictEqual(el(ids.tariff).min, '0.5')
+assert.strictEqual(el(ids.tariff).max, '2')
+assert.strictEqual(el(ids.tariff).step, '0.01')
+assert.strictEqual(el(ids.tariff).checkValidity(), true)
+el(ids.tariff).value = '1.235'
+assert.strictEqual(el(ids.tariff).checkValidity(), false)
+el(ids.tariff).value = '1.23'
+assert.strictEqual(el(ids.taxi).value, '50')
+assert.strictEqual(el(ids.taxi).min, '20')
+assert.strictEqual(el(ids.taxi).max, '90')
+assert.strictEqual(el(ids.harsh).value, '2')
+assert.strictEqual(el(ids.loading).value, '45')
+assert.strictEqual(el(ids.trip).value, '0')
+assert.strictEqual(el(ids.rating).value, '100')
+Object.keys(numbers).forEach(function (k) {
+  const node = el(numbers[k].id)
+  assert.strictEqual(node.value, String(numbers[k].value), k + ' value')
+  assert.strictEqual(node.min, String(numbers[k].min), k + ' min')
+  assert.strictEqual(node.max, String(numbers[k].max), k + ' max')
+})
+assert.strictEqual(el(flags.events).checked, true)
+assert.strictEqual(el(flags.multi).checked, false)
+assert.strictEqual(el(flags.chain).checked, true)
+Object.keys(ids).forEach(function (k) {
+  const node = el(ids[k])
+  assert.strictEqual(node.disabled, false, k + ' enabled')
+  assert.strictEqual(node.readOnly, false, k + ' editable')
+})
+Object.keys(flags).forEach(function (k) {
+  assert.strictEqual(el(flags[k]).disabled, false, k + ' enabled')
+})
+state.role = 'viewer'
+render()
+Object.keys(ids).forEach(function (k) {
+  const node = el(ids[k])
+  assert.strictEqual(node.disabled, false, k + ' not disabled for viewer')
+  assert.strictEqual(node.readOnly, true, k + ' readonly for viewer')
+})
+Object.keys(flags).forEach(function (k) {
+  assert.strictEqual(el(flags[k]).disabled, true, k + ' disabled for viewer')
+})
+state.role = 'admin'
+state.busy = { 'missions-config': true }
+render()
+Object.keys(ids).forEach(function (k) {
+  assert.strictEqual(el(ids[k]).disabled, true, k + ' disabled while loading')
+})
+Object.keys(flags).forEach(function (k) {
+  assert.strictEqual(el(flags[k]).disabled, true, k + ' disabled while loading')
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_config_save_sends_new_fields(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _saveMissionsConfig: p0SaveMissionsConfig,', 1)
+        self.assertIn('_saveMissionsConfig: p0SaveMissionsConfig', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '',
+      step: '', className: '', attrs: {}, dataset: {}, parentElement: null,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      focus: function () {}
+    }
+  }
+  return elements[id]
+}
+const selected = {
+  taxi: [{ getAttribute: function () { return 'passenger' } }],
+  delivery: [{ getAttribute: function () { return 'pickup_van' } }]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el,
+  querySelectorAll: function (sel) {
+    if (sel.indexOf('data-group="taxi"') !== -1) return selected.taxi
+    if (sel.indexOf('data-group="delivery"') !== -1) return selected.delivery
+    return []
+  }
+}
+global.window = {}
+const calls = []
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  const data = {
+    config: state.missionsConfig, classes: [], mod_vehicles: [],
+    limits: state.missionsConfigLimits
+  }
+  const parsed = JSON.parse(options.body)
+  data.config = Object.assign({}, state.missionsConfig, parsed)
+  return Promise.resolve(data)
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+state.roleKnown = true
+state.role = 'admin'
+state.busy = {}
+state.missionsClasses = []
+state.missionsModVehicles = []
+state.missionsConfigLimits = {}
+state.missionsConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+  class_overrides: { HiddenVan: 'pickup_van' }
+}
+const values = {
+  'p0-missions-offer-timeout': '90',
+  'p0-missions-active-timeout': '1200',
+  'p0-missions-tariff-scale': '1.25',
+  'p0-missions-taxi-damage-limit': '50',
+  'p0-missions-harsh-cooldown': '2',
+  'p0-missions-loading-timeout': '45',
+  'p0-missions-trip-extra-time': '0',
+  'p0-missions-rating-window': '100',
+  'p0-missions-pickup-grace': '40',
+  'p0-missions-pickup-late-fee': '20',
+  'p0-missions-waiting-free-seconds': '15',
+  'p0-missions-waiting-pay-per-sec': '4',
+  'p0-missions-rating-bonus-max': '12',
+  'p0-missions-cargo-weight-bonus-max': '9',
+  'p0-missions-no-show-chance': '18',
+  'p0-missions-address-change-chance': '22',
+  'p0-missions-multi-stop-chance': '33'
+}
+Object.keys(values).forEach(function (id) { el(id).value = values[id] })
+el('p0-missions-events-enabled').checked = true
+el('p0-missions-multi-stop-enabled').checked = false
+el('p0-missions-chaining-enabled').checked = true
+P0._saveMissionsConfig(null)
+setTimeout(function () {
+  assert.strictEqual(calls.length, 1)
+  assert.strictEqual(calls[0].path, '/api/p0/missions/config')
+  const body = JSON.parse(calls[0].options.body)
+  assert.strictEqual(body.pickup_grace, 40)
+  assert.strictEqual(body.pickup_late_fee, 20)
+  assert.strictEqual(body.waiting_free_seconds, 15)
+  assert.strictEqual(body.waiting_pay_per_sec, 4)
+  assert.strictEqual(body.rating_bonus_max, 12)
+  assert.strictEqual(body.cargo_weight_bonus_max, 9)
+  assert.strictEqual(body.events_enabled, 1)
+  assert.strictEqual(body.no_show_chance, 18)
+  assert.strictEqual(body.address_change_chance, 22)
+  assert.strictEqual(body.multi_stop_enabled, 0)
+  assert.strictEqual(body.multi_stop_chance, 33)
+  assert.strictEqual(body.chaining_enabled, 1)
+  assert.deepStrictEqual(body.class_overrides, { hiddenvan: 'pickup_van' })
+  assert.strictEqual(body.taxi_classes[0], 'passenger')
+  assert.strictEqual(body.delivery_classes[0], 'pickup_van')
+  // Fractional value on a new integer field blocks saving and highlights it.
+  el('p0-missions-pickup-grace').value = '1.5'
+  el('p0-missions-pickup-grace').removeAttribute('aria-invalid')
+  P0._saveMissionsConfig(null)
+  setTimeout(function () {
+    assert.strictEqual(calls.length, 1)
+    assert.strictEqual(el('p0-missions-pickup-grace').getAttribute('aria-invalid'), 'true')
+  }, 10)
+}, 10)
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_config_save_blocks_form_and_ignores_repeat_clicks(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _saveMissionsConfig: p0SaveMissionsConfig,', 1)
+        self.assertIn('_saveMissionsConfig: p0SaveMissionsConfig', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '',
+      step: '', className: '', attrs: {}, dataset: {}, parentElement: null,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      focus: function () {}
+    }
+  }
+  return elements[id]
+}
+const selected = {
+  taxi: [{ getAttribute: function () { return 'passenger' } }],
+  delivery: [{ getAttribute: function () { return 'pickup_van' } }]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el,
+  querySelectorAll: function (sel) {
+    if (sel.indexOf('data-group="taxi"') !== -1) return selected.taxi
+    if (sel.indexOf('data-group="delivery"') !== -1) return selected.delivery
+    return []
+  }
+}
+global.window = {}
+const calls = []
+let resolveApi = null
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  return new Promise(function (resolve) { resolveApi = resolve })
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+state.roleKnown = true
+state.role = 'admin'
+state.busy = {}
+state.missionsClasses = [{ id: 'passenger', label: 'Passenger' }]
+state.missionsModVehicles = [{ model: 'ModVan', name: 'Van', zip: '',
+  detected_label: 'Other', override: '' }]
+state.missionsConfigLimits = {
+  tariff_scale: { min: 0.5, max: 2.0, step: 0.01 }
+}
+state.missionsConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+  offer_timeout: 90, active_timeout: 1200, tariff_scale: 1.23,
+  taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+  trip_extra_time: 0, rating_window: 100, pickup_grace: 40,
+  pickup_late_fee: 20, waiting_free_seconds: 15, waiting_pay_per_sec: 4,
+  rating_bonus_max: 12, cargo_weight_bonus_max: 9, events_enabled: 1,
+  no_show_chance: 18, address_change_chance: 22, multi_stop_enabled: 0,
+  multi_stop_chance: 33, chaining_enabled: 1, class_overrides: {}
+}
+const values = {
+  'p0-missions-offer-timeout': '90',
+  'p0-missions-active-timeout': '1200',
+  'p0-missions-tariff-scale': '1.23',
+  'p0-missions-taxi-damage-limit': '50',
+  'p0-missions-harsh-cooldown': '2',
+  'p0-missions-loading-timeout': '45',
+  'p0-missions-trip-extra-time': '0',
+  'p0-missions-rating-window': '100',
+  'p0-missions-pickup-grace': '40',
+  'p0-missions-pickup-late-fee': '20',
+  'p0-missions-waiting-free-seconds': '15',
+  'p0-missions-waiting-pay-per-sec': '4',
+  'p0-missions-rating-bonus-max': '12',
+  'p0-missions-cargo-weight-bonus-max': '9',
+  'p0-missions-no-show-chance': '18',
+  'p0-missions-address-change-chance': '22',
+  'p0-missions-multi-stop-chance': '33'
+}
+Object.keys(values).forEach(function (id) { el(id).value = values[id] })
+el('p0-missions-events-enabled').checked = true
+el('p0-missions-multi-stop-enabled').checked = false
+el('p0-missions-chaining-enabled').checked = true
+const btn = el('p0-missions-config-save')
+;(async function () {
+  const p1 = P0._saveMissionsConfig(btn)
+  assert.strictEqual(state.busy['missions-config'], true, 'busy flag set')
+  assert.strictEqual(btn.disabled, true, 'save button disabled')
+  Object.keys(values).forEach(function (id) {
+    assert.strictEqual(el(id).disabled, true, id + ' disabled during POST')
+  })
+  Object.keys(values).forEach(function (id) {
+    assert.strictEqual(el(id).readOnly, false, id + ' stays editable after POST')
+  })
+  ;[
+    'p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
+    'p0-missions-chaining-enabled'
+  ].forEach(function (id) {
+    assert.strictEqual(el(id).disabled, true, id + ' disabled during POST')
+  })
+  assert.ok(el('p0-missions-taxi-classes').innerHTML.includes(' disabled'),
+    'class chips disabled during POST')
+  assert.ok(el('p0-missions-delivery-classes').innerHTML.includes(' disabled'),
+    'delivery chips disabled during POST')
+  assert.ok(el('p0-missions-mod-classes').innerHTML.includes(' disabled'),
+    'mod override disabled during POST')
+  const p2 = P0._saveMissionsConfig(btn)
+  await p2
+  assert.strictEqual(calls.length, 1, 'repeat click ignored; one POST started')
+  assert.strictEqual(state.busy['missions-config'], true, 'first POST still busy')
+  resolveApi({
+    config: Object.assign({}, state.missionsConfig),
+    classes: state.missionsClasses,
+    mod_vehicles: state.missionsModVehicles,
+    limits: state.missionsConfigLimits
+  })
+  await p1
+  assert.strictEqual(calls.length, 1)
+  assert.strictEqual(state.busy['missions-config'], undefined, 'busy flag cleared')
+  assert.strictEqual(btn.disabled, false, 'save button enabled again')
+  Object.keys(values).forEach(function (id) {
+    assert.strictEqual(el(id).disabled, false, id + ' enabled after POST')
+  })
+  Object.keys(values).forEach(function (id) {
+    assert.strictEqual(el(id).readOnly, false, id + ' remains editable')
+  })
+  ;[
+    'p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
+    'p0-missions-chaining-enabled'
+  ].forEach(function (id) {
+    assert.strictEqual(el(id).disabled, false, id + ' enabled after POST')
+  })
+  assert.ok(!el('p0-missions-taxi-classes').innerHTML.includes(' disabled'),
+    'class chips enabled after POST')
+  assert.strictEqual(el('p0-missions-config-note').textContent, 'Настройки сохранены.')
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
 
     def test_i18n_keys_present_in_all_locales(self):
         dictionaries = {

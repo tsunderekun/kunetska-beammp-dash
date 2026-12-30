@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.hud_assets import HUD_DIR, hud_assets
+from scripts.hud_assets import HUD_BUDGETS, HUD_DIR, hud_assets
 
 
 class MissionHudTests(unittest.TestCase):
@@ -78,6 +78,19 @@ m.applyMission({
 })
 assert.equal(m.timerTitle.value, 'Trip time')
 assert.equal(m.timerLabel.value, '0:55')
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'loading',
+  prompt: 'wait_loading', route_distance: 1200, fare_estimate: 456,
+  timer_kind: 'load', timer_left: 25,
+})
+assert.equal(m.stageLabel.value, 'Loading')
+assert.equal(m.promptLabel.value, 'Passenger boarding…')
+assert.equal(m.timerTitle.value, 'Loading')
+assert.equal(m.timerLabel.value, '0:25')
+lang = 'ru'
+assert.equal(m.timerTitle.value, 'Погрузка/выгрузка')
+assert.equal(m.stageLabel.value, 'Погрузка')
+lang = 'en'
 
 // Offers carry format/tariff, both points, ETA, fare and urgency.
 m.profileOpen.value = true
@@ -149,8 +162,24 @@ m.applyMission({ active: false, ended: true, reason: 'timeout' })
 assert.equal(m.missionResultLabel.value, 'Time is up — order cancelled')
 m.applyMission({ active: false, ended: true, reason: 'wait_timeout' })
 assert.equal(m.missionResultLabel.value, 'Client gave up waiting — order cancelled')
+m.applyMission({ active: false, ended: true, reason: 'load_timeout' })
+assert.equal(m.missionResultLabel.value, 'Loading time expired')
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Время на погрузку/выгрузку истекло')
+lang = 'en'
 m.applyMission({ active: false, abandoned: true, reason: 'cargo_destroyed' })
 assert.equal(m.missionResultLabel.value, 'Cargo was damaged')
+// No-show abandonment shows its label, clears mission state and penalties.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:5' })
+assert.equal(m.missionPenalties.value.length, 1)
+m.applyMission({ active: false, abandoned: true, reason: 'no_show' })
+assert.equal(m.missionResultLabel.value, 'Passenger no-show')
+assert.equal(m.missionActive.value, false)
+assert.deepEqual(m.missionPenalties.value, [])
+assert.equal(m.offersOpen.value, false)
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Пассажир не явился')
+lang = 'en'
 m.applyMission({ active: false, ended: true, reason: 'completed' })
 assert.equal(m.missionResultLabel.value, '')
 m.applyMission({ active: false, abandoned: true, reason: 'weird' })
@@ -169,6 +198,51 @@ m.applyMission({ active: true, format: 'delivery', tariff: 'cargo', stage: 'to_p
 assert.equal(m.promptLabel.value, 'Cargo loading…')
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'unloading', prompt: 'wait_loading' })
 assert.equal(m.promptLabel.value, 'Passenger exiting…')
+
+// Penalties are parsed from payload.penalties/penalties_list and localized;
+// unknown tokens and malformed values stay safe.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'damage:5;harsh:0.5;late;wait;weird:7',
+})
+assert.deepEqual(m.missionPenalties.value, ['damage:5', 'harsh:0.5', 'late', 'wait', 'weird:7'])
+assert.deepEqual(m.missionPenaltyItems.value,
+  ['Damage: 5', 'Harsh driving: 0.5', 'Late', 'Waiting', 'weird:7'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value,
+  ['Урон: 5', 'Резкое вождение: 0.5', 'Опоздание', 'Ожидание', 'weird:7'])
+lang = 'en'
+assert.equal(m.formatPenaltyToken('damage:5'), 'Damage: 5')
+assert.equal(m.formatPenaltyToken(''), '')
+assert.equal(m.formatPenaltyToken(null), '')
+assert.equal(m.formatPenaltyToken('unknown:x'), 'unknown:x')
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff',
+  penalties: 'late_pickup:10%;late_pickup:2;late_pickup',
+})
+assert.deepEqual(m.missionPenaltyItems.value,
+  ['Late pickup: 10%', 'Late pickup: 2', 'Late pickup'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value,
+  ['Опоздание к подаче: 10%', 'Опоздание к подаче: 2', 'Опоздание к подаче'])
+lang = 'en'
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties_list: ['damage:2', ' ; ', 'late:1'],
+})
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2', 'Late: 1'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'harsh:1' })
+assert.deepEqual(m.missionPenalties.value, ['harsh:1'])
+m.applyMission({ active: false, ended: true, reason: 'completed', penalties: 'damage:5' })
+assert.deepEqual(m.missionPenalties.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:5' })
+assert.equal(m.missionPenalties.value.length, 1)
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+assert.deepEqual(m.missionPenalties.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:5' })
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 10 }] })
+assert.deepEqual(m.missionPenalties.value, [])
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [] })
 
 // Fare fallback uses the full route distance and stays stable while driving;
 // a server fare_estimate always wins.
@@ -209,14 +283,111 @@ m.applyMissionProfile({})
 assert.equal(m.profileData.value.avgStars, 0)
 assert.equal(m.profileData.value.bestStreak, 0)
 assert.equal(m.profileData.value.total, 0)
+assert.equal(m.profileData.value.window, 0)
+assert.deepEqual(m.profileData.value.history, [])
+assert.deepEqual(m.profileHistory.value, [])
+assert.equal(m.profileData.value.acceptance_rate, 0)
+assert.equal(m.profileData.value.cancellation_rate, 0)
+assert.equal(m.profileData.value.priority, 50)
+assert.equal(m.profileRatesLabel.value, 'Accepted 0% · Cancelled 0% · Priority 50')
+
+// Profile rates and priority: fields 10-12, clamped and localized.
+m.applyMissionProfile({
+  total: 12, score: 300, avg_stars: 4.5, best_streak: 4, failures: 2,
+  tariff: 'comfort', window: 25,
+  acceptance_rate: '80', cancellation_rate: 5, priority: 90,
+})
+assert.equal(m.profileData.value.acceptance_rate, 80)
+assert.equal(m.profileData.value.cancellation_rate, 5)
+assert.equal(m.profileData.value.priority, 90)
+assert.equal(m.profileRatesLabel.value, 'Accepted 80% · Cancelled 5% · Priority 90')
+m.applyMissionProfile({ acceptance_rate: 80, cancellation_rate: 0, priority: 90 })
+assert.equal(m.profileRatesLabel.value, 'Accepted 80% · Cancelled 0% · Priority 90')
+lang = 'ru'
+assert.equal(m.profileRatesLabel.value, 'Принятие 80% · Отмены 0% · Приоритет 90')
+lang = 'en'
+m.applyMissionProfile({ acceptance_rate: 'bad', cancellation_rate: -20, priority: 999 })
+assert.equal(m.profileData.value.acceptance_rate, 0)
+assert.equal(m.profileData.value.cancellation_rate, 0)
+assert.equal(m.profileData.value.priority, 100)
+assert.equal(m.profileRatesLabel.value, 'Accepted 0% · Cancelled 0% · Priority 100')
+m.applyMissionProfile({ acceptanceRate: 70, cancellationRate: 10, priority: 60 })
+assert.equal(m.profileData.value.acceptance_rate, 70)
+assert.equal(m.profileData.value.cancellation_rate, 10)
+assert.equal(m.profileData.value.priority, 60)
+assert.equal(m.profileRatesLabel.value, 'Accepted 70% · Cancelled 10% · Priority 60')
+
+// Profile window and recent history are parsed safely; broken entries are
+// skipped, unknown reasons stay readable and localization works.
+m.applyMissionProfile({
+  total: 7, score: 500, avg_stars: 4.5, best_streak: 2, failures: 1, tariff: 'econom',
+  window: '30',
+  history: [
+    { reason: 'completed', stars: 5, score: 120, ts: 1700000000 },
+    { reason: 'timeout', stars: 2, score: 30, ts: 1700000100 },
+    { reason: 'weird_reason', stars: 9, score: '15', ts: 5 },
+    { reason: '', stars: 4, score: 10 },
+    { reason: 'completed', stars: 'bad', score: 10 },
+    null,
+    { reason: 'cargo_destroyed', stars: 1, score: 0, ts: 'x' },
+  ],
+})
+assert.equal(m.profileData.value.window, 30)
+assert.equal(m.profileData.value.history.length, 4)
+assert.equal(m.profileData.value.history[0].reason, 'completed')
+assert.equal(m.profileData.value.history[0].stars, 5)
+assert.equal(m.profileData.value.history[0].score, 120)
+assert.equal(m.profileHistory.value.length, 4)
+assert.equal(m.profileHistory.value[0].label, 'Completed')
+assert.equal(m.profileHistory.value[1].label, 'Time is up — order cancelled')
+assert.equal(m.profileHistory.value[2].label, 'weird_reason')
+assert.equal(m.profileHistory.value[2].stars, 5)
+assert.equal(m.profileHistory.value[2].score, 15)
+assert.equal(m.profileHistory.value[3].label, 'Cargo was damaged')
+lang = 'ru'
+assert.equal(m.profileHistory.value[0].label, 'Выполнено')
+assert.equal(m.profileHistory.value[1].label, 'Время вышло — заказ отменён')
+assert.equal(m.profileHistory.value[3].label, 'Груз повреждён')
+lang = 'en'
+m.applyMissionProfile({
+  window: 10,
+  history: [
+    { reason: 'legacy', stars: 3, score: 40, ts: 1 },
+    { reason: 'other', stars: 4, score: 80, ts: 2 },
+    { reason: 'load_timeout', stars: 1, score: 0, ts: 3 },
+    { reason: 'weird_reason', stars: 2, score: 5, ts: 4 },
+  ],
+})
+assert.equal(m.profileHistory.value[0].label, 'Older data')
+assert.equal(m.profileHistory.value[1].label, 'Other')
+assert.equal(m.profileHistory.value[2].label, 'Loading time expired')
+assert.equal(m.profileHistory.value[3].label, 'weird_reason')
+lang = 'ru'
+assert.equal(m.profileHistory.value[0].label, 'Старые данные')
+assert.equal(m.profileHistory.value[1].label, 'Другое')
+assert.equal(m.profileHistory.value[2].label, 'Время на погрузку/выгрузку истекло')
+lang = 'en'
+m.applyMissionProfile({
+  window: 10,
+  history: [1, 2, 3, 4, 5, 6].map(n => ({ reason: 'completed', stars: 5, score: n, ts: n })),
+})
+assert.equal(m.profileData.value.window, 10)
+assert.equal(m.profileHistory.value.length, 5)
+assert.deepEqual(m.profileHistory.value.map(h => h.score), [1, 2, 3, 4, 5])
+m.applyMissionProfile({ total: 2 })
+assert.equal(m.profileData.value.window, 0)
+assert.deepEqual(m.profileData.value.history, [])
+assert.deepEqual(m.profileHistory.value, [])
 
 // Busy guards stop double clicks and release on the next server event.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:5' })
 m.profileOpen.value = true
 m.startMission('taxi')
 assert.deepEqual(commands, ["ke_mission_start('taxi')"])
 assert.equal(m.missionBusy.value, true)
 assert.equal(m.pendingFormat.value, 'taxi')
 assert.equal(m.profileOpen.value, false)
+assert.deepEqual(m.missionPenalties.value, [])
 m.startMission('delivery')
 assert.equal(commands.length, 1)
 m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: 7, passenger: 'A', distance: 100 }] })
@@ -280,17 +451,21 @@ assert.equal(m.profileOpen.value, false)
 // clearMissionUi wipes every mission surface and pending flag.
 m.applyMission({
   active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff',
-  prompt: 'wait_loading', distance_to_target: 100,
+  prompt: 'wait_loading', distance_to_target: 100, penalties: 'damage:5',
 })
 m.offersOpen.value = true
 m.offersList.value = [{ index: 1, passenger: 'A', distance: 10 }]
 m.profileOpen.value = true
 m.startMission('delivery')
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', penalties: 'damage:5',
+})
 m.clearMissionUi()
 assert.equal(m.missionActive.value, false)
 assert.equal(m.offersOpen.value, false)
 assert.deepEqual(m.offersList.value, [])
 assert.equal(m.missionPrompt.value, '')
+assert.deepEqual(m.missionPenalties.value, [])
 assert.equal(m.profileOpen.value, false)
 assert.equal(m.pendingFormat.value, '')
 for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
@@ -300,6 +475,56 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
             result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
                                     encoding='utf-8', timeout=15)
             self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+
+    def test_load_timer_labels_use_localized_t(self):
+        self.assertIn("kind === 'load'", self.missions_source)
+        self.assertIn("t('Погрузка/выгрузка', 'Loading')", self.missions_source)
+
+    def test_mission_penalties_and_profile_history_markup(self):
+        for marker in (
+            'v-if="missionPenalties.length"',
+            'class="km-penalties"',
+            ':aria-label="t(\'Штрафы\', \'Penalties\')"',
+            'v-for="(p, i) in missionPenaltyItems"',
+            'class="km-profile-value">{{ profileData.window }}',
+            'class="km-history" role="group"',
+            ':aria-label="t(\'Последние оценки\', \'Recent ratings\')"',
+            'v-for="(h, i) in profileHistory"',
+            '{{ h.label }}',
+            '{{ h.stars }}/5 ★',
+            '{{ h.score }}',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.template)
+        for marker in (
+            'missionPenalties',
+            'missionPenaltyItems',
+            'profileHistory',
+            'formatPenaltyToken',
+            'PENALTY_LABELS',
+            'PROFILE_REASON_LABELS',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.script)
+        for marker in ('.km-penalties', '.km-penalty', '.km-history', '.km-history-row'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.style)
+
+    def test_profile_rates_no_show_late_pickup_markers(self):
+        self.assertIn('profileRatesLabel', self.template)
+        self.assertIn('profileRatesLabel', self.script)
+        self.assertIn('class="km-profile-rates"', self.template)
+        self.assertIn('.km-profile-rates', self.style)
+        for marker in ('profileRatesLabel', 'no_show', 'late_pickup',
+                       'acceptance_rate', 'cancellation_rate', 'priority'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.missions_source)
+
+    def test_hud_line_budgets(self):
+        self.assertLessEqual(len(self.assets.app_vue.splitlines()), HUD_BUDGETS['app_vue'])
+        self.assertLessEqual(len(self.assets.template.splitlines()), HUD_BUDGETS['template'])
+        self.assertLessEqual(len(self.style.splitlines()), HUD_BUDGETS['style'])
+        self.assertLessEqual(len(self.missions_source.splitlines()), HUD_BUDGETS['module'])
 
     def test_profile_panel_is_inline_and_keyboard_accessible(self):
         self.assertNotIn("profile: '.km-profile'", self.script)

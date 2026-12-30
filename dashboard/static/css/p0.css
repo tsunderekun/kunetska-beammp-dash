@@ -1647,6 +1647,10 @@ main#main-content:focus { outline: none; }
   #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(9)::before,
   #pane-history tbody[data-p0-mobile] > tr > td:nth-child(9)::before,
   #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(9)::before { content: var(--p0-l9, ''); }
+  #pane-system tbody[data-p0-mobile] > tr > td:nth-child(10)::before,
+  #pane-modules tbody[data-p0-mobile] > tr > td:nth-child(10)::before,
+  #pane-history tbody[data-p0-mobile] > tr > td:nth-child(10)::before,
+  #pane-missions tbody[data-p0-mobile] > tr > td:nth-child(10)::before { content: var(--p0-l10, ''); }
   #pane-system tbody[data-p0-mobile] > tr.p0-empty > td::before,
   #pane-modules tbody[data-p0-mobile] > tr.p0-empty > td::before,
   #pane-history tbody[data-p0-mobile] > tr.p0-empty > td::before,
@@ -2936,6 +2940,12 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   font-size: 12px;
   font-weight: var(--rc-fw-bold);
 }
+.p0-missions-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px 12px;
+}
+.p0-missions-fields .input-field { width: 100%; min-width: 0; }
 .p0-missions-class-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .p0-missions-label {
   min-width: 96px;
@@ -2958,14 +2968,17 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   cursor: pointer;
   user-select: none;
 }
-.p0-missions-chip.is-on {
+.p0-missions-chip.is-on,
+.p0-missions-chip:has(input:checked) {
   border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text-soft);
 }
+.p0-missions-flag-chips { gap: 8px; }
 @media (hover: hover) and (pointer: fine) {
   .p0-missions-chip:hover { border-color: var(--card-border-light); color: var(--text); }
-  .p0-missions-chip.is-on:hover { border-color: var(--accent-border); color: var(--accent-text-soft); }
+  .p0-missions-chip.is-on:hover,
+  .p0-missions-chip:has(input:checked):hover { border-color: var(--accent-border); color: var(--accent-text-soft); }
 }
 .p0-missions-chip:focus-within {
   outline: 2px solid var(--focus-outline);
@@ -3013,4 +3026,5 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   .p0-missions-mod-select { width: 100%; min-width: 0; }
   .p0-missions-chip { min-height: 44px; padding: 8px 12px; }
   .p0-missions-chip input { width: 16px; height: 16px; }
+  .p0-missions-fields .input-field { min-height: 44px; }
 }

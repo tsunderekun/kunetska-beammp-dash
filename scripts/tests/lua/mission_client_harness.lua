@@ -263,6 +263,7 @@ local function resetState()
   drawStats.cylinders = 0
   fakeClock = 100
   vehicle = nil
+  M._missionRouteMemory = nil
   _G.gameplay_rawPois = nil
   _G.core_vehicles = nil
   coreVehiclesMock = nil
@@ -438,8 +439,182 @@ do
   local prof = lastGui("KunetskaMissionProfile")
   report("profile_parses_avg_stars_and_streak",
     prof and prof.total == 10 and prof.score == 250 and prof.avg_stars == 4.5
-      and prof.best_streak == 3 and prof.failures == 1 and prof.tariff == "econom",
+      and prof.best_streak == 3 and prof.failures == 1 and prof.tariff == "econom"
+      and prof.window == 0 and type(prof.history) == "table" and #prof.history == 0,
     prof and tostring(prof.avg_stars))
+
+  resetState()
+  M.onMission("profile|12|300|4.2|4|2|comfort|25|completed,5,120,1700000000;timeout,2,30,1700000100;broken;completed,abc,10,1;completed,4,80,1700000200")
+  local profHist = lastGui("KunetskaMissionProfile")
+  report("profile_parses_window_and_history",
+    profHist and profHist.window == 25 and type(profHist.history) == "table"
+      and #profHist.history == 3
+      and profHist.history[1].reason == "completed" and profHist.history[1].stars == 5
+      and profHist.history[1].score == 120 and profHist.history[1].ts == 1700000000
+      and profHist.history[2].reason == "timeout" and profHist.history[2].stars == 2
+      and profHist.history[2].score == 30 and profHist.history[2].ts == 1700000100
+      and profHist.history[3].reason == "completed" and profHist.history[3].ts == 1700000200,
+    profHist and (tostring(profHist.window) .. "/" .. tostring(#profHist.history)))
+
+  resetState()
+  M.onMission("profile|1|10|4.0|0|0|econom")
+  local profOld = lastGui("KunetskaMissionProfile")
+  report("profile_old_format_has_empty_history",
+    profOld and profOld.window == 0 and type(profOld.history) == "table" and #profOld.history == 0,
+    profOld and (tostring(profOld.window) .. "/" .. tostring(#(profOld.history or {}))))
+
+  resetState()
+  M.onMission("profile|12|300|4.2|4|2|comfort|25||80|5|90")
+  local profRates = lastGui("KunetskaMissionProfile")
+  local ratesOk = profRates ~= nil and approx(profRates.acceptance_rate, 80)
+    and approx(profRates.cancellation_rate, 5) and approx(profRates.priority, 90)
+  M.onMission("profile|1|10|4|0|0|econom|||bad|-5|250")
+  local profBroken = lastGui("KunetskaMissionProfile")
+  local brokenOk = profBroken ~= nil and approx(profBroken.acceptance_rate, 0)
+    and approx(profBroken.cancellation_rate, 0) and approx(profBroken.priority, 100)
+  M.onMission("profile|1|10|4|0|0|econom")
+  local profMissing = lastGui("KunetskaMissionProfile")
+  local missingOk = profMissing ~= nil and approx(profMissing.acceptance_rate, 0)
+    and approx(profMissing.cancellation_rate, 0) and approx(profMissing.priority, 50)
+  report("profile_rates_and_priority_defaults",
+    ratesOk and brokenOk and missingOk,
+    profRates and (tostring(profRates.acceptance_rate) .. "/"
+      .. tostring(profRates.cancellation_rate) .. "/" .. tostring(profRates.priority)))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|comfort|Anna|100|200|5|300|400|6|Old Place|1000|90|500|0|0|67")
+  M.onMission("loaded|300|400|6|Old Place")
+  M._mission.arriveSent = true
+  M._mission.arriveSentAt = 120
+  guiEvents = {}
+  setPaths = {}
+  M.onMission("retarget|700|800|7|New Place|650")
+  local retHud = lastGui("KunetskaMission")
+  local retPath = setPaths[#setPaths] or {}
+  local retOk = M._mission.active and M._mission.stage == "to_dropoff"
+    and M._mission.dropoff and approx(M._mission.dropoff.x, 700)
+    and approx(M._mission.dropoff.y, 800) and approx(M._mission.dropoff.z, 7)
+    and M._mission.target and approx(M._mission.target.x, 700)
+    and M._mission.destination == "New Place" and approx(M._mission.fare, 650)
+    and M._mission.arriveSent == false and M._mission.arriveSentAt == nil
+    and retPath[1] and approx(retPath[1].x, 700)
+    and retHud and retHud.destination == "New Place" and approx(retHud.fare_estimate, 650)
+    and M._markerState.missionKey == "700.0|800.0|7.0"
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|comfort|Anna|100|200|5|300|400|6|Old Place|1000|90|500|0|0|67")
+  M.onMission("prompt|wait_loading")
+  M.onMission("retarget|710|810|8|Loading Place|700")
+  local retLoadingOk = M._mission.stage == "loading" and M._mission.active
+    and M._mission.dropoff and approx(M._mission.dropoff.x, 710)
+    and approx(M._mission.dropoff.y, 810) and approx(M._mission.dropoff.z, 8)
+    and M._mission.target and approx(M._mission.target.x, 100)
+    and M._mission.destination == "Loading Place" and approx(M._mission.fare, 700)
+    and M._mission.arriveSent == false and M._mission.arriveSentAt == nil
+  report("retarget_updates_dropoff_fare_gps_keeps_stage",
+    retOk and retLoadingOk,
+    "dropOk=" .. tostring(retOk) .. " loadingOk=" .. tostring(retLoadingOk))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|comfort|Anna|100|200|5|300|400|6|Old Place|1000|90|500|0|0|67")
+  local noDeadlineBeforeLoaded = M._mission.tripDeadline == nil
+  M.onMission("retarget|350|450|7|Before Loaded|600|80")
+  local retargetBeforeLoaded = approx(M._mission.tripLimit, 80)
+    and M._mission.tripDeadline == nil
+  M.onMission("loaded|350|450|7|Before Loaded")
+  local loadedDeadline = approx(M._mission.tripDeadline, 180)
+  fakeClock = 110
+  guiEvents = {}
+  M.onMission("retarget|700|800|7|New Place|650|95")
+  local retTargetHud = lastGui("KunetskaMission")
+  local retargetTripOk = noDeadlineBeforeLoaded and retargetBeforeLoaded and loadedDeadline
+    and approx(M._mission.tripLimit, 95)
+    and approx(M._mission.tripDeadline, 205)
+    and retTargetHud and retTargetHud.timer_kind == "trip"
+    and retTargetHud.timer_left > 94 and retTargetHud.timer_left <= 95
+  report("retarget_updates_trip_limit_and_deadline",
+    retargetTripOk,
+    "before=" .. tostring(retargetBeforeLoaded) .. " loaded="
+      .. tostring(M._mission.tripDeadline))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-leg", x = 0, y = 0, z = 0 })
+  M.onMission("start|delivery|cargo|Cargo|100|200|5|300|400|6|First|1000|90|500|0|0|60|30")
+  M.onMission("loaded|300|400|6|First")
+  local tripDeadlineBefore = M._mission.tripDeadline
+  M.onMission("prompt|wait_loading")
+  M._mission.doorStartedAt = 110
+  M._mission.doorOpenSent = true
+  M._mission.doorCloseSent = true
+  M._mission.doorRetries = 2
+  M._mission.doorRetryAt = 150
+  M._mission.arriveSent = true
+  M._mission.arriveSentAt = 120
+  fakeClock = 110
+  guiEvents = {}
+  setPaths = {}
+  M.onMission("leg|900|1000|8|Second Stop")
+  local legHud = lastGui("KunetskaMission")
+  local legPath = setPaths[#setPaths] or {}
+  local legOk = M._mission.stage == "to_dropoff"
+    and M._mission.dropoff and approx(M._mission.dropoff.x, 900)
+    and approx(M._mission.dropoff.y, 1000) and approx(M._mission.dropoff.z, 8)
+    and M._mission.target == M._mission.dropoff
+    and M._mission.destination == "Second Stop"
+    and M._mission.arriveSent == false and M._mission.arriveSentAt == nil
+    and M._mission.doorStartedAt == nil and M._mission.doorOpenSent == false
+    and M._mission.doorCloseSent == false and M._mission.doorRetries == 0
+    and M._mission.doorRetryAt == nil and M._mission.loadDeadline == nil
+    and M._mission.prompt == nil
+    and approx(M._mission.tripDeadline, tripDeadlineBefore)
+    and legPath[1] and approx(legPath[1].x, 900)
+    and legHud and legHud.destination == "Second Stop"
+    and legHud.timer_kind == "trip"
+  report("leg_advances_multistop_keeps_trip_deadline",
+    legOk,
+    "stage=" .. tostring(M._mission.stage) .. " deadline="
+      .. tostring(M._mission.tripDeadline) .. " before=" .. tostring(tripDeadlineBefore))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("state|4|90|12|damage:5;harsh:0.5")
+  local penHud = lastGui("KunetskaMission")
+  report("state_event_penalties",
+    M._mission.penalties == "damage:5;harsh:0.5"
+      and penHud ~= nil and penHud.stars == 4 and penHud.score == 90
+      and penHud.penalties == "damage:5;harsh:0.5",
+    penHud and tostring(penHud.penalties))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  M.onMission("start|taxi|econom|Anna|100|200|5|300|400|6|Dest|1000|90|500")
+  guiEvents = {}
+  M.onMission("state|4|90|12|damage:5|370")
+  local fareHud = lastGui("KunetskaMission")
+  local stateFareOk = approx(M._mission.fare, 370)
+    and fareHud ~= nil and approx(fareHud.fare_estimate, 370)
+  M.onMission("state|4|90|12|damage:5|0")
+  local stateFareKept = approx(M._mission.fare, 370)
+  report("state_event_updates_fare_base", stateFareOk and stateFareKept,
+    fareHud and tostring(fareHud.fare_estimate))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("end|150|4|1200|60|completed|damage:5;late:1")
+  local penEnd = lastGui("KunetskaMission")
+  report("end_event_carries_penalties",
+    penEnd and penEnd.penalties == "damage:5;late:1"
+      and M._mission.penalties == "",
+    penEnd and tostring(penEnd.penalties))
 end
 
 -- ===========================================================================
@@ -508,6 +683,32 @@ do
     routeShape, "sent=" .. tostring(#routesSent))
 
   resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local originalRoutePick = M._missionRoutePickCandidate
+  local avoidLog = {}
+  M._missionRoutePickCandidate = function(cands, mem, opts)
+    local avoid = not (opts and opts.avoid == false)
+    avoidLog[#avoidLog + 1] = avoid and "avoid" or "open"
+    if avoid then return nil end
+    if opts and opts.pickup then return { x = 1000, y = 0, z = 0 } end
+    return { x = 0, y = 0, z = 0 }
+  end
+  M.onMission("request_route|200|3000|0|0|0")
+  M._missionRoutePickCandidate = originalRoutePick
+  local attemptPatternOk = #avoidLog == 12
+  for ring = 0, 2 do
+    local base = ring * 4
+    if avoidLog[base + 1] ~= "avoid" or avoidLog[base + 2] ~= "avoid"
+        or avoidLog[base + 3] ~= "open" or avoidLog[base + 4] ~= "open" then
+      attemptPatternOk = false
+    end
+  end
+  local attemptRoutes = #sentData("ke_mission_route")
+  report("route_attempts_diversify_avoid_then_open",
+    attemptPatternOk and attemptRoutes == 3,
+    table.concat(avoidLog, ",") .. " routes=" .. tostring(attemptRoutes))
+
+  resetState()
   vehicle = makeVehicle({ x = 1000, y = 2000, z = 5 })
   local rpMode = "detour"
   local originalRP = core_groundMarkers.routePlanner
@@ -556,6 +757,121 @@ do
       and math.abs(distBogus - straightBogus * 1.3) <= 2,
     string.format("count=%d straight=%.0f detour=%.0f rev=%.0f bogus=%.0f fallback=%.0f",
       countDetour, straightDetour, distDetour, distReversed, distBogus, straightBogus * 1.3))
+
+  resetState()
+  local sym1 = M._missionRouteKey(120, 240, 1450, 2700)
+  local sym2 = M._missionRouteKey(1450, 2700, 120, 240)
+  local sym3 = M._missionRouteKey(120, 240, 1500, 3000)
+  local pt1 = M._missionRoutePointKey(130, 290)
+  local pt2 = M._missionRoutePointKey(10, 200)
+  local pt3 = M._missionRoutePointKey(400, 290)
+  report("route_key_symmetric_and_grid",
+    sym1 == sym2 and sym1 ~= sym3 and pt1 == pt2 and pt1 ~= pt3,
+    tostring(sym1) .. " / " .. tostring(sym3) .. " / " .. tostring(pt1) .. " / " .. tostring(pt3))
+
+  resetState()
+  M._missionRouteEnsureMemory()
+  for i = 1, 25 do
+    M._missionRouteRemember(
+      { x = i * 4000, y = 0, z = 0 },
+      { x = i * 4000 + 1000, y = 0, z = 0 })
+  end
+  local memTrim = M._missionRouteMemory
+  local trimOk = memTrim ~= nil and #memTrim.pairs == 20 and #memTrim.points == 48
+    and not M._missionRouteContains(memTrim.pairs, M._missionRouteKey(4000, 0, 5000, 0))
+    and M._missionRouteContains(memTrim.pairs, M._missionRouteKey(100000, 0, 101000, 0))
+    and M._missionRouteContains(memTrim.points, M._missionRoutePointKey(101000, 0))
+    and not M._missionRouteContains(memTrim.points, M._missionRoutePointKey(4000, 0))
+  report("route_memory_trims_pairs_and_points",
+    trimOk,
+    memTrim and (tostring(#memTrim.pairs) .. "/" .. tostring(#memTrim.points)))
+
+  resetState()
+  M._missionRouteRemember({ x = 100, y = 200, z = 0 }, { x = 900, y = 1000, z = 0 })
+  local memBefore = M._missionRouteMemory
+  local mapBefore = memBefore and memBefore.map
+  local hadBefore = memBefore ~= nil and #memBefore.pairs == 1 and #memBefore.points == 2
+  local oldLevelFn = getCurrentLevelIdentifier
+  _G.getCurrentLevelIdentifier = function() return "other_level" end
+  M._missionRouteEnsureMemory()
+  local memAfter = M._missionRouteMemory
+  _G.getCurrentLevelIdentifier = oldLevelFn
+  report("route_memory_resets_on_map_change",
+    hadBefore and memAfter ~= nil and #memAfter.pairs == 0 and #memAfter.points == 0
+      and memAfter.map ~= mapBefore,
+    tostring(hadBefore) .. "/" .. tostring(memAfter and #memAfter.pairs)
+      .. "/" .. tostring(memAfter and #memAfter.points))
+
+  resetState()
+  local originalMapData = mapData
+  local mdA = { mapName = "CacheA", nodes = { a = {} } }
+  mapData = mdA
+  local keyA1 = M._missionMapKey()
+  mdA.nodes.b = {}
+  local keyA2 = M._missionMapKey()
+  local mdB = { mapName = "CacheB", nodes = {} }
+  mapData = mdB
+  local keyB = M._missionMapKey()
+  mapData = originalMapData
+  local keyRestored = M._missionMapKey()
+  report("map_key_cached_by_mapdata_identity",
+    keyA1 == keyA2 and keyB ~= keyA1 and keyRestored ~= keyB,
+    tostring(keyA1) .. " / " .. tostring(keyB) .. " / " .. tostring(keyRestored))
+
+  resetState()
+  local cands = {
+    { x = 100, y = 100, z = 0 },
+    { x = 5000, y = 100, z = 0 },
+    { x = 9000, y = 100, z = 0 },
+  }
+  local originalPoiPick = M._missionPoiName
+  M._missionPoiName = function(x)
+    if x == 5000 then return "Main Street" end
+    return ""
+  end
+  local memEmpty = { pairs = {}, points = {} }
+  local pickedPoi = M._missionRoutePickCandidate(cands, memEmpty, { avoid = false })
+  local memRecent = {
+    pairs = {},
+    points = {
+      M._missionRoutePointKey(100, 100),
+      M._missionRoutePointKey(5000, 100),
+      M._missionRoutePointKey(9000, 100),
+    },
+  }
+  local avoided = M._missionRoutePickCandidate(cands, memRecent, { avoid = true })
+  local fallbackPick = M._missionRoutePickCandidate(cands, memRecent, { avoid = false })
+  M._missionPoiName = originalPoiPick
+  report("route_candidate_prefers_poi_and_falls_back",
+    pickedPoi ~= nil and pickedPoi.x == 5000 and avoided == nil
+      and fallbackPick ~= nil and fallbackPick.x ~= nil,
+    "poi=" .. tostring(pickedPoi and pickedPoi.x)
+      .. " avoided=" .. tostring(avoided ~= nil)
+      .. " fallback=" .. tostring(fallbackPick and fallbackPick.x))
+
+  resetState()
+  local originalPoiPick2 = M._missionPoiName
+  M._missionPoiName = function() return "" end
+  local memPair = {
+    pairs = { M._missionRouteKey(0, 0, 2000, 0) },
+    points = {},
+  }
+  local pickedDrop = M._missionRoutePickCandidate(
+    { { x = 2000, y = 0, z = 0 }, { x = 6000, y = 0, z = 0 } },
+    memPair, { avoid = true, pickup = { x = 0, y = 0, z = 0 } })
+  M._missionPoiName = originalPoiPick2
+  report("route_candidate_avoids_recent_pair",
+    pickedDrop ~= nil and pickedDrop.x == 6000,
+    tostring(pickedDrop and pickedDrop.x))
+
+  resetState()
+  sent = {}
+  M.onMission("request_route|200|3000|100|200|5")
+  local memReq = M._missionRouteMemory
+  report("route_request_remembers_offered_pairs",
+    memReq ~= nil and #memReq.pairs >= 1 and #memReq.pairs <= 3
+      and #memReq.points >= 2 and #memReq.points <= 48,
+    memReq and (tostring(#memReq.pairs) .. "/" .. tostring(#memReq.points)))
 
   resetState()
   local offer1 = "101|Anna|Start POI|End POI|150|200|5|750|200|5|1100|95|456|1"
@@ -643,6 +959,88 @@ do
       and tripHud.timer_kind == "trip" and tripHud.timer_left > 56 and tripHud.timer_left <= 57
       and approx(M._mission.fare, 456),
     tostring(startOk) .. "/" .. tostring(waitTicks) .. "/" .. tostring(waitStopped))
+
+  resetState()
+  fakeClock = 100
+  M.onMission("start|taxi|comfort|Anna|150|200|5|750|200|5|End POI|1100|95|456|1|47|67|30")
+  local startLoadHud = lastGui("KunetskaMission")
+  local loadFieldOk = approx(M._mission.loadLimit, 30) and M._mission.loadDeadline == nil
+    and startLoadHud and startLoadHud.timer_kind == "wait"
+  fakeClock = 120
+  M.onMission("prompt|wait_loading")
+  local loadStartHud = lastGui("KunetskaMission")
+  local loadStartOk = M._mission.stage == "loading"
+    and approx(M._mission.loadDeadline, 150)
+    and loadStartHud and loadStartHud.timer_kind == "load"
+    and loadStartHud.timer_left > 29 and loadStartHud.timer_left <= 30
+  fakeClock = 135
+  M._emitMissionHud()
+  local loadTickHud = lastGui("KunetskaMission")
+  local loadTickOk = loadTickHud and loadTickHud.timer_kind == "load"
+    and approx(loadTickHud.timer_left, 15)
+  M.onMission("loaded|750|200|5|End POI")
+  local loadedClearsLoad = M._mission.loadDeadline == nil
+    and M._mission.stage == "to_dropoff"
+  local loadedHud = lastGui("KunetskaMission")
+  local loadedTripOk = loadedHud and loadedHud.timer_kind == "trip"
+    and approx(loadedHud.timer_left, 67)
+  fakeClock = 136
+  M.onMission("prompt|wait_loading")
+  local unloadHud = lastGui("KunetskaMission")
+  local tripPriority = M._mission.stage == "unloading"
+    and M._mission.loadDeadline ~= nil
+    and unloadHud and unloadHud.timer_kind == "trip"
+    and unloadHud.timer_left > 65 and unloadHud.timer_left <= 66
+  M.onMission("end|150|5|1200|60|completed")
+  local endClearsLoad = M._mission.loadDeadline == nil
+  report("loading_timeout_load_timer_and_trip_priority",
+    loadFieldOk and loadStartOk and loadTickOk and loadedClearsLoad and loadedTripOk
+      and tripPriority and endClearsLoad,
+    tostring(loadFieldOk) .. "/" .. tostring(loadStartOk) .. "/" .. tostring(loadTickOk)
+      .. "/" .. tostring(loadedClearsLoad) .. "/" .. tostring(loadedTripOk)
+      .. "/" .. tostring(tripPriority) .. "/" .. tostring(endClearsLoad))
+
+  resetState()
+  fakeClock = 200
+  M.onMission("start|delivery|cargo|Cargo|100|200|5|300|400|6|Склад|1000|90|500|0|0|0|20")
+  M.onMission("prompt|wait_loading")
+  local delLoadHud = lastGui("KunetskaMission")
+  local delLoadStart = M._mission.stage == "loading"
+    and approx(M._mission.loadDeadline, 220)
+    and delLoadHud and delLoadHud.timer_kind == "load"
+    and delLoadHud.timer_left > 19 and delLoadHud.timer_left <= 20
+  fakeClock = 205
+  M._emitMissionHud()
+  local delLoadTick = lastGui("KunetskaMission")
+  M.onMission("loaded|300|400|6|Склад")
+  local delCleared = M._mission.loadDeadline == nil and M._mission.tripDeadline == nil
+    and M._mission.stage == "to_dropoff"
+  M.onMission("prompt|wait_loading")
+  local unloadLoadHud = lastGui("KunetskaMission")
+  local unloadLoadOk = M._mission.stage == "unloading"
+    and approx(M._mission.loadDeadline, 225)
+    and unloadLoadHud and unloadLoadHud.timer_kind == "load"
+    and unloadLoadHud.timer_left > 19 and unloadLoadHud.timer_left <= 20
+  M.onMission("abandoned|timeout")
+  local abClearsLoad = M._mission.loadDeadline == nil
+  report("loading_timeout_unloading_and_reset",
+    delLoadStart and delLoadTick and delLoadTick.timer_kind == "load"
+      and delLoadTick.timer_left > 14 and delLoadTick.timer_left <= 15
+      and delCleared and unloadLoadOk and abClearsLoad,
+    tostring(delLoadStart) .. "/" .. tostring(delCleared) .. "/"
+      .. tostring(unloadLoadOk) .. "/" .. tostring(abClearsLoad))
+
+  resetState()
+  fakeClock = 300
+  M.onMission("start|delivery|cargo|Cargo|100|200|5|300|400|6|Склад|1000|90|500|0|0|0")
+  local noLoadField = approx(M._mission.loadLimit, 0)
+  M.onMission("prompt|wait_loading")
+  local noLoadHud = lastGui("KunetskaMission")
+  report("loading_timer_off_without_18th_field",
+    noLoadField and M._mission.loadDeadline == nil and noLoadHud
+      and noLoadHud.timer_kind == "",
+    tostring(noLoadField) .. "/" .. tostring(M._mission.loadLimit)
+      .. "/" .. tostring(noLoadHud and noLoadHud.timer_kind))
 end
 
 -- ===========================================================================
@@ -832,6 +1230,36 @@ do
   end
   report("harsh_sends_flag_and_rate_limit",
     harsh == 2, "harsh=" .. tostring(harsh) .. " all=" .. table.concat(damages, ","))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })
+  startTaxi(100, 200, 5)
+  local function harshFlags()
+    local n = 0
+    for _, d in ipairs(sentData("ke_mission_damage")) do
+      if d == "0.5|harsh" then n = n + 1 end
+    end
+    return n
+  end
+  fakeClock = 80
+  M._missionTick(0.05)
+  vehicle.vx = 12
+  fakeClock = 80.05
+  M._missionTick(0.05)
+  local harshAfterFirst = harshFlags()
+  vehicle.vx = 14
+  fakeClock = 80.55
+  M._missionTick(0.05)
+  local harshAfterHalf = harshFlags()
+  vehicle.vx = 16
+  fakeClock = 81.15
+  M._missionTick(0.05)
+  local harshAfterOne = harshFlags()
+  report("harsh_cooldown_allows_one_second_interval",
+    harshAfterFirst == 1 and harshAfterHalf == 1 and harshAfterOne == 2
+      and (M._mission.sharp or 0) >= 3,
+    "first=" .. tostring(harshAfterFirst) .. " half=" .. tostring(harshAfterHalf)
+      .. " one=" .. tostring(harshAfterOne) .. " sharp=" .. tostring(M._mission.sharp))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })

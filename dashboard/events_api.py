@@ -106,6 +106,63 @@ MISSION_OFFER_TIMEOUT_DEFAULT = 90
 MISSION_OFFER_TIMEOUT_RANGE = (10, 600)
 MISSION_ACTIVE_TIMEOUT_DEFAULT = 1200
 MISSION_ACTIVE_TIMEOUT_RANGE = (60, 7200)
+MISSION_TARIFF_SCALE_DEFAULT = 1.0
+MISSION_TARIFF_SCALE_RANGE = (0.5, 2.0)
+MISSION_TARIFF_SCALE_STEP = 0.01
+MISSION_TAXI_DAMAGE_LIMIT_DEFAULT = 50
+MISSION_TAXI_DAMAGE_LIMIT_RANGE = (20, 90)
+MISSION_HARSH_COOLDOWN_DEFAULT = 2
+MISSION_HARSH_COOLDOWN_RANGE = (1, 10)
+MISSION_LOADING_TIMEOUT_DEFAULT = 45
+MISSION_LOADING_TIMEOUT_RANGE = (10, 120)
+MISSION_TRIP_EXTRA_TIME_DEFAULT = 0
+MISSION_TRIP_EXTRA_TIME_RANGE = (0, 300)
+MISSION_RATING_WINDOW_DEFAULT = 100
+MISSION_RATING_WINDOW_RANGE = (20, 500)
+MISSION_PICKUP_GRACE_DEFAULT = 30
+MISSION_PICKUP_GRACE_RANGE = (0, 120)
+MISSION_PICKUP_LATE_FEE_DEFAULT = 15
+MISSION_PICKUP_LATE_FEE_RANGE = (0, 50)
+MISSION_WAITING_FREE_SECONDS_DEFAULT = 10
+MISSION_WAITING_FREE_SECONDS_RANGE = (0, 60)
+MISSION_WAITING_PAY_PER_SEC_DEFAULT = 2
+MISSION_WAITING_PAY_PER_SEC_RANGE = (0, 10)
+MISSION_RATING_BONUS_MAX_DEFAULT = 10
+MISSION_RATING_BONUS_MAX_RANGE = (0, 25)
+MISSION_CARGO_WEIGHT_BONUS_MAX_DEFAULT = 10
+MISSION_CARGO_WEIGHT_BONUS_MAX_RANGE = (0, 25)
+MISSION_EVENTS_ENABLED_DEFAULT = 0
+MISSION_NO_SHOW_CHANCE_DEFAULT = 10
+MISSION_NO_SHOW_CHANCE_RANGE = (0, 50)
+MISSION_ADDRESS_CHANGE_CHANCE_DEFAULT = 15
+MISSION_ADDRESS_CHANGE_CHANCE_RANGE = (0, 50)
+MISSION_MULTI_STOP_ENABLED_DEFAULT = 0
+MISSION_MULTI_STOP_CHANCE_DEFAULT = 25
+MISSION_MULTI_STOP_CHANCE_RANGE = (0, 50)
+MISSION_CHAINING_ENABLED_DEFAULT = 0
+MISSION_INT_SETTINGS = (
+    ('pickup_grace', MISSION_PICKUP_GRACE_DEFAULT, MISSION_PICKUP_GRACE_RANGE),
+    ('pickup_late_fee', MISSION_PICKUP_LATE_FEE_DEFAULT, MISSION_PICKUP_LATE_FEE_RANGE),
+    ('waiting_free_seconds', MISSION_WAITING_FREE_SECONDS_DEFAULT,
+     MISSION_WAITING_FREE_SECONDS_RANGE),
+    ('waiting_pay_per_sec', MISSION_WAITING_PAY_PER_SEC_DEFAULT,
+     MISSION_WAITING_PAY_PER_SEC_RANGE),
+    ('rating_bonus_max', MISSION_RATING_BONUS_MAX_DEFAULT, MISSION_RATING_BONUS_MAX_RANGE),
+    ('cargo_weight_bonus_max', MISSION_CARGO_WEIGHT_BONUS_MAX_DEFAULT,
+     MISSION_CARGO_WEIGHT_BONUS_MAX_RANGE),
+    ('no_show_chance', MISSION_NO_SHOW_CHANCE_DEFAULT, MISSION_NO_SHOW_CHANCE_RANGE),
+    ('address_change_chance', MISSION_ADDRESS_CHANGE_CHANCE_DEFAULT,
+     MISSION_ADDRESS_CHANGE_CHANCE_RANGE),
+    ('multi_stop_chance', MISSION_MULTI_STOP_CHANCE_DEFAULT, MISSION_MULTI_STOP_CHANCE_RANGE),
+)
+MISSION_FLAG_SETTINGS = (
+    ('events_enabled', MISSION_EVENTS_ENABLED_DEFAULT),
+    ('multi_stop_enabled', MISSION_MULTI_STOP_ENABLED_DEFAULT),
+    ('chaining_enabled', MISSION_CHAINING_ENABLED_DEFAULT),
+)
+MISSION_INT_SETTINGS_MAP = {key: (default, limits)
+                            for key, default, limits in MISSION_INT_SETTINGS}
+MISSION_FLAG_SETTINGS_MAP = dict(MISSION_FLAG_SETTINGS)
 
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
@@ -1249,14 +1306,74 @@ def _parse_mission_timeout(value, limits):
     return max(limits[0], min(limits[1], number))
 
 
+def _clean_mission_scale(value, default, limits):
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if number != number or number in (float('inf'), float('-inf')):
+        return default
+    return round(max(limits[0], min(limits[1], number)), 2)
+
+
+def _parse_mission_scale(value, limits):
+    """Strict POST parser for fractional settings; invalid values raise, valid clamp."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError('Scale must be a number')
+    if isinstance(value, str) and not value.strip():
+        raise ValueError('Scale must be a number')
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('Scale must be a number')
+    if number != number or number in (float('inf'), float('-inf')):
+        raise ValueError('Scale must be a finite number')
+    return round(max(limits[0], min(limits[1], number)), 2)
+
+
+def _clean_mission_flag(value, default):
+    """Read a 0/1 flag from file/legacy values; anything else falls back."""
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, int) and value in (0, 1):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text in ('0', '1'):
+            return int(text)
+    return default
+
+
+def _parse_mission_flag(value):
+    """Strict POST parser for bool-int settings: only bool or int 0/1."""
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, int) and not isinstance(value, bool) and value in (0, 1):
+        return value
+    raise ValueError('Flag must be boolean or 0/1')
+
+
 def default_mission_config():
-    return {
+    cfg = {
         'taxi_classes': list(MISSION_TAXI_CLASSES_DEFAULT),
         'delivery_classes': list(MISSION_DELIVERY_CLASSES_DEFAULT),
         'offer_timeout': MISSION_OFFER_TIMEOUT_DEFAULT,
         'active_timeout': MISSION_ACTIVE_TIMEOUT_DEFAULT,
-        'class_overrides': {},
+        'tariff_scale': MISSION_TARIFF_SCALE_DEFAULT,
+        'taxi_damage_limit': MISSION_TAXI_DAMAGE_LIMIT_DEFAULT,
+        'harsh_cooldown': MISSION_HARSH_COOLDOWN_DEFAULT,
+        'loading_timeout': MISSION_LOADING_TIMEOUT_DEFAULT,
+        'trip_extra_time': MISSION_TRIP_EXTRA_TIME_DEFAULT,
+        'rating_window': MISSION_RATING_WINDOW_DEFAULT,
     }
+    for key, default, _limits in MISSION_INT_SETTINGS:
+        cfg[key] = default
+    for key, default in MISSION_FLAG_SETTINGS:
+        cfg[key] = default
+    cfg['class_overrides'] = {}
+    return cfg
 
 
 def _mission_config_path():
@@ -1289,6 +1406,29 @@ def load_mission_config():
         elif key == 'active_timeout':
             cfg[key] = _clean_mission_timeout(
                 value, MISSION_ACTIVE_TIMEOUT_DEFAULT, MISSION_ACTIVE_TIMEOUT_RANGE)
+        elif key == 'tariff_scale':
+            cfg[key] = _clean_mission_scale(
+                value, MISSION_TARIFF_SCALE_DEFAULT, MISSION_TARIFF_SCALE_RANGE)
+        elif key == 'taxi_damage_limit':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_TAXI_DAMAGE_LIMIT_DEFAULT, MISSION_TAXI_DAMAGE_LIMIT_RANGE)
+        elif key == 'harsh_cooldown':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_HARSH_COOLDOWN_DEFAULT, MISSION_HARSH_COOLDOWN_RANGE)
+        elif key == 'loading_timeout':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_LOADING_TIMEOUT_DEFAULT, MISSION_LOADING_TIMEOUT_RANGE)
+        elif key == 'trip_extra_time':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_TRIP_EXTRA_TIME_DEFAULT, MISSION_TRIP_EXTRA_TIME_RANGE)
+        elif key == 'rating_window':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_RATING_WINDOW_DEFAULT, MISSION_RATING_WINDOW_RANGE)
+        elif key in MISSION_INT_SETTINGS_MAP:
+            default, limits = MISSION_INT_SETTINGS_MAP[key]
+            cfg[key] = _clean_mission_timeout(value, default, limits)
+        elif key in MISSION_FLAG_SETTINGS_MAP:
+            cfg[key] = _clean_mission_flag(value, MISSION_FLAG_SETTINGS_MAP[key])
         elif key == 'class_override':
             parts = value.split('|', 1)
             if len(parts) == 2:
@@ -1327,6 +1467,24 @@ def save_mission_config(data):
     if 'active_timeout' in data:
         cfg['active_timeout'] = _parse_mission_timeout(
             data.get('active_timeout'), MISSION_ACTIVE_TIMEOUT_RANGE)
+    if 'tariff_scale' in data:
+        cfg['tariff_scale'] = _parse_mission_scale(
+            data.get('tariff_scale'), MISSION_TARIFF_SCALE_RANGE)
+    for field, limits in (
+        ('taxi_damage_limit', MISSION_TAXI_DAMAGE_LIMIT_RANGE),
+        ('harsh_cooldown', MISSION_HARSH_COOLDOWN_RANGE),
+        ('loading_timeout', MISSION_LOADING_TIMEOUT_RANGE),
+        ('trip_extra_time', MISSION_TRIP_EXTRA_TIME_RANGE),
+        ('rating_window', MISSION_RATING_WINDOW_RANGE),
+    ):
+        if field in data:
+            cfg[field] = _parse_mission_timeout(data.get(field), limits)
+    for field, default, limits in MISSION_INT_SETTINGS:
+        if field in data:
+            cfg[field] = _parse_mission_timeout(data.get(field), limits)
+    for field, _default in MISSION_FLAG_SETTINGS:
+        if field in data:
+            cfg[field] = _parse_mission_flag(data.get(field))
     if 'class_overrides' in data:
         raw = data.get('class_overrides')
         if not isinstance(raw, dict):
@@ -1346,7 +1504,23 @@ def save_mission_config(data):
         'delivery_classes=' + ','.join(cfg['delivery_classes']),
         'offer_timeout=' + str(cfg['offer_timeout']),
         'active_timeout=' + str(cfg['active_timeout']),
+        'tariff_scale=' + str(cfg['tariff_scale']),
+        'taxi_damage_limit=' + str(cfg['taxi_damage_limit']),
+        'harsh_cooldown=' + str(cfg['harsh_cooldown']),
+        'loading_timeout=' + str(cfg['loading_timeout']),
+        'trip_extra_time=' + str(cfg['trip_extra_time']),
+        'rating_window=' + str(cfg['rating_window']),
     ]
+    for field in (
+        'pickup_grace', 'pickup_late_fee', 'waiting_free_seconds',
+        'waiting_pay_per_sec', 'rating_bonus_max', 'cargo_weight_bonus_max',
+        'events_enabled', 'no_show_chance', 'address_change_chance',
+        'multi_stop_enabled', 'multi_stop_chance', 'chaining_enabled',
+    ):
+        if field in MISSION_FLAG_SETTINGS_MAP:
+            lines.append(field + '=' + ('1' if cfg[field] else '0'))
+        else:
+            lines.append(field + '=' + str(cfg[field]))
     for model, cls in sorted(cfg['class_overrides'].items()):
         lines.append(f'class_override={model}|{cls}')
     _dep._atomic_write_text(_mission_config_path(), '\n'.join(lines) + '\n')
@@ -1389,18 +1563,36 @@ def mission_config_payload(cfg=None):
             'effective_label': _vehicle_class_label(effective),
         })
     mods.sort(key=lambda item: (item['name'].lower(), item['model'].lower()))
+    limits = {
+        'offer_timeout': {'min': MISSION_OFFER_TIMEOUT_RANGE[0],
+                          'max': MISSION_OFFER_TIMEOUT_RANGE[1]},
+        'active_timeout': {'min': MISSION_ACTIVE_TIMEOUT_RANGE[0],
+                           'max': MISSION_ACTIVE_TIMEOUT_RANGE[1]},
+        'tariff_scale': {'min': MISSION_TARIFF_SCALE_RANGE[0],
+                         'max': MISSION_TARIFF_SCALE_RANGE[1],
+                         'step': MISSION_TARIFF_SCALE_STEP},
+        'taxi_damage_limit': {'min': MISSION_TAXI_DAMAGE_LIMIT_RANGE[0],
+                              'max': MISSION_TAXI_DAMAGE_LIMIT_RANGE[1]},
+        'harsh_cooldown': {'min': MISSION_HARSH_COOLDOWN_RANGE[0],
+                           'max': MISSION_HARSH_COOLDOWN_RANGE[1]},
+        'loading_timeout': {'min': MISSION_LOADING_TIMEOUT_RANGE[0],
+                            'max': MISSION_LOADING_TIMEOUT_RANGE[1]},
+        'trip_extra_time': {'min': MISSION_TRIP_EXTRA_TIME_RANGE[0],
+                            'max': MISSION_TRIP_EXTRA_TIME_RANGE[1]},
+        'rating_window': {'min': MISSION_RATING_WINDOW_RANGE[0],
+                          'max': MISSION_RATING_WINDOW_RANGE[1]},
+    }
+    for field, _default, limits_range in MISSION_INT_SETTINGS:
+        limits[field] = {'min': limits_range[0], 'max': limits_range[1]}
+    for field, _default in MISSION_FLAG_SETTINGS:
+        limits[field] = {'min': 0, 'max': 1}
     return {
         'config': cfg,
         'classes': [{'id': key, 'label': label}
                     for key, label in EVENTS_VEHICLE_CLASSES],
         'mod_vehicles': mods,
         'mod_scan_error': mod_scan_error,
-        'limits': {
-            'offer_timeout': {'min': MISSION_OFFER_TIMEOUT_RANGE[0],
-                              'max': MISSION_OFFER_TIMEOUT_RANGE[1]},
-            'active_timeout': {'min': MISSION_ACTIVE_TIMEOUT_RANGE[0],
-                               'max': MISSION_ACTIVE_TIMEOUT_RANGE[1]},
-        },
+        'limits': limits,
     }
 
 

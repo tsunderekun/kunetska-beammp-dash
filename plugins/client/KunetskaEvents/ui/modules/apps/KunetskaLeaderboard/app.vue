@@ -180,6 +180,7 @@
               <div class="km-stat"><span class="km-stat-num">{{ distanceLabel }}</span><span class="km-stat-cap">{{ t('до цели', 'to target') }}</span></div>
               <div v-if="fareAvailable" class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('фикс. оплата', 'fixed fare') }}</span></div>
             </div>
+            <ul v-if="missionPenalties.length" class="km-penalties" :aria-label="t('Штрафы', 'Penalties')"><li v-for="(p, i) in missionPenaltyItems" :key="i" class="km-penalty">{{ p }}</li></ul>
             <div class="km-prompt" role="status" aria-live="polite">{{ promptLabel }}</div>
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
           </section>
@@ -198,11 +199,19 @@
             <template v-else>
               <dl class="km-profile-list">
                 <div class="km-profile-row"><dt>{{ t('Рейтинг', 'Rating') }}</dt><dd class="km-profile-value">{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★</dd></div>
+                <div class="km-profile-row"><dt>{{ t('Окно рейтинга', 'Rating window') }}</dt><dd class="km-profile-value">{{ profileData.window }}</dd></div>
                 <div class="km-profile-row"><dt>{{ t('Миссий', 'Missions') }}</dt><dd class="km-profile-value">{{ profileData.total }}</dd></div>
                 <div class="km-profile-row"><dt>{{ t('Заработано', 'Earned') }}</dt><dd class="km-profile-value">{{ profileData.score }}</dd></div>
                 <div class="km-profile-row"><dt>{{ t('Лучшая серия', 'Best streak') }}</dt><dd class="km-profile-value">{{ profileData.bestStreak }}</dd></div>
                 <div class="km-profile-row"><dt>{{ t('Провалов', 'Failures') }}</dt><dd class="km-profile-value">{{ profileData.failures }}</dd></div>
               </dl>
+              <p v-if="profileRatesLabel" class="km-profile-rates" role="status">{{ profileRatesLabel }}</p>
+              <div v-if="profileHistory.length" class="km-history" role="group" :aria-label="t('Последние оценки', 'Recent ratings')">
+                <p class="km-history-title">{{ t('Последние оценки', 'Recent ratings') }}</p>
+                <ul class="km-history-list">
+                  <li v-for="(h, i) in profileHistory" :key="i" class="km-history-row"><span class="km-history-reason">{{ h.label }}</span><span class="km-history-stars" aria-hidden="true">{{ h.stars }}/5 ★</span><span class="km-history-score">{{ h.score }}</span></li>
+                </ul>
+              </div>
               <p v-if="profileError" class="km-profile-msg km-profile-err" role="status">{{ t('Не удалось обновить профиль', 'Could not refresh profile') }}</p>
             </template>
           </section>
@@ -224,7 +233,6 @@
       </div>
     </div>
   </div>
-
   <!-- Everything outside the server-required windows is hidden at hud=0. -->
   <template v-if="modulesHud">
   <!-- Full-screen race intro: car name + Forza-style power class card. -->
@@ -243,7 +251,6 @@
       </div>
     </Transition>
   </Teleport>
-
   <!-- Pre-race roulette: spins the model, config and colour the race will use. -->
   <Teleport to="body">
     <Transition name="kru-fade">
@@ -1031,13 +1038,10 @@ const { abilityList, abilitiesVisible, abilityTone, abilityCoolPct, abilityTitle
 const { fairnessResets, fairnessLimit, fairnessNotice, fairnessViolation, fairnessViolationText,
   fairnessViolationTitle, resetFairnessHud, resetFairnessViolation, applyFairnessViolation,
   applyFairnessReset } = fairness
-
 const { readyOpen, readySeconds, readyCount, readyTotal, readyRequired, readyVote, readyBarPct,
   readyBarPercent, readyRemaining, readyReached, hideReadyCheck, voteReady, applyReadyCheck } = ready
-
 const { ringLap, ringTotal, ringLastLap, ringBestLap, ringFinished, ringPanelVisible, ringTimeValue,
   ringAriaLabel, fmtLapTime, hideRing, applyRing } = ring
-
 const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, proposalYes, proposalNo,
   proposalVoted, proposalChoice, proposalBarPct, proposalBarPercent, proposalConfigsLoading,
   proposalConfigsError, proposalPickerOpen, proposalPickerSelection, proposalFilter,
@@ -1056,39 +1060,32 @@ const { proposalConfigs, proposalOpen, proposalProposer, proposalSeconds, propos
   retryMapOptions, proposeMapChange, hideMapVote, applyMapVote, voteMap, closeDuelPicker,
   closeDuelOverlays, applyDuelPlayers, openDuelPicker, selectDuelPlayer, retryDuelPlayers,
   challengeDuelPlayer, cancelDuelWait, applyDuelInvite, respondDuelInvite, applyDuelStatus } = lobby
-
 const { clearResultTimer, dismissResult, applyResult, resultReopenVisible,
   pauseResultAutoHide, resumeResultAutoHide, reopenResult,
   trackVoteActive, trackVoteChoice, applyTrackVote, voteTrack, hideTrackVote } = result
-
 const { carPickOpen, carPickSeconds, carPickBarPct, carPickBarPercent, carPickModels,
   carPickActing, carPickTurnName, carPickWindowPct, carPickHpWindow, carPickHpMin, carPickHpMax, carPickGridCols,
   carPickSent, carPickChosen, carPickCanPick, carPickImageSrc, carPickImageError,
   carPickCardLabel, carPickPowerClass, hideCarPick, applyCarPick, pickCar, carPickKeydown } = carPick
-
 const { carVoteOpen, carVoteRound, carVoteMaxRounds, carVoteSeconds, carVoteBarPct, carVoteBarPercent,
   carVoteModels, carVoteBlind, carVoteVoted, carVoteTotal, carVoteMyVote, carVoteGridCols,
   carVoteImageSrc, carVoteImageError, carVoteCount, carVoteIsLeader,
   hideCarVote, applyCarVote, voteCar, carVoteKeydown } = carVote
-
 // Isolated clock widgets: updates to the 10 Hz ring clock and 1 Hz elapsed
 // timer stay inside the tiny child components instead of re-rendering the root.
 const { RingClock, ElapsedClock } = createClocks()
 const ringClockSource = { time: ringTimeValue, fmt: fmtLapTime }
 const elapsedSource = { time: elapsed, fmt: fmtTime }
-
 const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
-
 const { missionActive, missionFormat, missionTariff, missionStage,
   missionPassenger, missionDestination, missionStars, missionScore,
   missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
   missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
-  missionUrgent, missionTimerKind, missionTimeLeft,
+  missionUrgent, missionTimerKind, missionTimeLeft, missionPenalties,
   missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-  missionResultLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel,
+  missionResultLabel, missionPenaltyItems, profileHistory, profileRatesLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel,
   applyMission, applyMissionOffers, applyMissionProfile,
   startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission, clearMissionUi } = missions
-
 // Auto-switch screens: joining a race flips to the leaderboard, starting a
 // solo mission flips to the work panel, so the relevant content is always
 // in view without a manual toggle.

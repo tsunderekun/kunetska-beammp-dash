@@ -1,4 +1,5 @@
 """P0 race history ingest, suspicion detection, player/season APIs."""
+import re
 import statistics
 import time
 
@@ -19,6 +20,27 @@ SUSPICION_MEDIAN_RATIO = 0.5
 SUSPICION_MIN_PARTICIPANTS = 2
 SUSPICION_CUTS = 2
 SUSPICION_RESETS = 10
+MISSION_PENALTIES_MAX_LENGTH = 200
+MISSION_PENALTY_TOKEN_MAX_LENGTH = 64
+_MISSION_PENALTY_TOKEN_RE = re.compile(r'[a-z][a-z_]*(?::\d+(?:\.\d+)?%?)?')
+
+
+def _sanitize_mission_penalties(raw):
+    """Keep only short ``name``/``name:number`` tokens joined with ``;``."""
+    if not isinstance(raw, str):
+        return ''
+    tokens = []
+    for part in raw.split(';'):
+        token = part.strip()
+        if not token or len(token) > MISSION_PENALTY_TOKEN_MAX_LENGTH:
+            continue
+        if _MISSION_PENALTY_TOKEN_RE.fullmatch(token) is None:
+            continue
+        tokens.append(token)
+    value = ';'.join(tokens)
+    if len(value) > MISSION_PENALTIES_MAX_LENGTH:
+        return ''
+    return value
 
 
 def _refresh_player_stats(conn, pid):
@@ -253,12 +275,13 @@ def _process_event(conn, event):
                 return
         active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
         season_id = active['id'] if active else None
+        penalties = _sanitize_mission_penalties(data.get('penalties'))
         conn.execute('''INSERT INTO mission_results(pid,name,format,tariff,score,stars,
-                distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+                distance,time,reason,ts,season_id,penalties) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
             (pid, core._name(data.get('name'), str(pid)),
              core._name(data.get('format')), core._name(data.get('tariff')),
              score, stars, distance, duration,
-             core._name(data.get('reason')), ts, season_id))
+             core._name(data.get('reason')), ts, season_id, penalties))
         _touch_player(conn, pid, data.get('name'), ts)
         if season_id is not None:
             _rebuild_season_points(conn, season_id)
@@ -371,6 +394,10 @@ def register_history_routes(app, runtime):
                     'avg_distance': round(float(row['avg_distance'] or 0), 1),
                     'drivers': int(row['drivers'] or 0),
                 }
+                mission_cols = {row['name'] for row in conn.execute(
+                    'PRAGMA table_info(mission_results)')}
+                penalties_sql = ("COALESCE(penalties, '')"
+                                 if 'penalties' in mission_cols else "''")
                 if summary['total']:
                     for item in conn.execute(
                             "SELECT pid, "
@@ -389,9 +416,13 @@ def register_history_routes(app, runtime):
                             'avg_stars': round(float(item['avg_stars'] or 0), 1),
                         })
                     missions = [dict(item) for item in conn.execute(
-                        "SELECT id, ts, pid, name, format, tariff, score, stars, distance, time, reason, season_id "
+                        "SELECT id, ts, pid, name, format, tariff, score, stars, distance, time, reason, season_id, "
+                        + penalties_sql + " AS penalties "
                         "FROM mission_results" + where + " ORDER BY ts DESC, id DESC LIMIT ?",
                         params + [limit])]
+                    for mission in missions:
+                        mission['penalties'] = _sanitize_mission_penalties(
+                            mission.get('penalties'))
         return jsonify({'success': True,
                         'module_enabled': _missions_module_enabled(runtime),
                         'pending_restart': _missions_pending_restart(db_path),
@@ -416,6 +447,24 @@ def register_history_routes(app, runtime):
                 'offer_timeout': cfg['offer_timeout'],
                 'active_timeout': cfg['active_timeout'],
                 'class_overrides': len(cfg['class_overrides']),
+                'tariff_scale': cfg['tariff_scale'],
+                'taxi_damage_limit': cfg['taxi_damage_limit'],
+                'harsh_cooldown': cfg['harsh_cooldown'],
+                'loading_timeout': cfg['loading_timeout'],
+                'trip_extra_time': cfg['trip_extra_time'],
+                'rating_window': cfg['rating_window'],
+                'pickup_grace': cfg['pickup_grace'],
+                'pickup_late_fee': cfg['pickup_late_fee'],
+                'waiting_free_seconds': cfg['waiting_free_seconds'],
+                'waiting_pay_per_sec': cfg['waiting_pay_per_sec'],
+                'rating_bonus_max': cfg['rating_bonus_max'],
+                'cargo_weight_bonus_max': cfg['cargo_weight_bonus_max'],
+                'events_enabled': cfg['events_enabled'],
+                'no_show_chance': cfg['no_show_chance'],
+                'address_change_chance': cfg['address_change_chance'],
+                'multi_stop_enabled': cfg['multi_stop_enabled'],
+                'multi_stop_chance': cfg['multi_stop_chance'],
+                'chaining_enabled': cfg['chaining_enabled'],
             })
         return jsonify({'success': True, **events_api.mission_config_payload(cfg)})
 

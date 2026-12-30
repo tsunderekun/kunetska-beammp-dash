@@ -1664,6 +1664,36 @@
               <label class="p0-field" for="p0-missions-active-timeout"><span data-i18n="Таймаут активной миссии, сек">Таймаут активной миссии, сек</span><input class="input-field" type="number" id="p0-missions-active-timeout" min="60" max="7200" step="1" value="1200" required disabled></label>
             </fieldset>
             <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
+              <legend data-i18n="Тарифы, штрафы и таймеры">Тарифы, штрафы и таймеры</legend>
+              <div class="p0-missions-fields">
+                <label class="p0-field" for="p0-missions-tariff-scale"><span data-i18n="Множитель тарифов">Множитель тарифов</span><input class="input-field" type="number" id="p0-missions-tariff-scale" min="0.5" max="2" step="0.01" value="1" required disabled></label>
+                <label class="p0-field" for="p0-missions-taxi-damage-limit"><span data-i18n="Порог урона такси, %">Порог урона такси, %</span><input class="input-field" type="number" id="p0-missions-taxi-damage-limit" min="20" max="90" step="1" value="50" required disabled></label>
+                <label class="p0-field" for="p0-missions-harsh-cooldown"><span data-i18n="Кулдаун резких манёвров, сек">Кулдаун резких манёвров, сек</span><input class="input-field" type="number" id="p0-missions-harsh-cooldown" min="1" max="10" step="1" value="2" required disabled></label>
+                <label class="p0-field" for="p0-missions-loading-timeout"><span data-i18n="Таймер погрузки/выгрузки, сек">Таймер погрузки/выгрузки, сек</span><input class="input-field" type="number" id="p0-missions-loading-timeout" min="10" max="120" step="1" value="45" required disabled></label>
+                <label class="p0-field" for="p0-missions-trip-extra-time"><span data-i18n="Доп. время на маршрут, сек">Доп. время на маршрут, сек</span><input class="input-field" type="number" id="p0-missions-trip-extra-time" min="0" max="300" step="1" value="0" required disabled></label>
+                <label class="p0-field" for="p0-missions-rating-window"><span data-i18n="Окно рейтинга, миссий">Окно рейтинга, миссий</span><input class="input-field" type="number" id="p0-missions-rating-window" min="20" max="500" step="1" value="100" required disabled></label>
+                <label class="p0-field" for="p0-missions-pickup-grace"><span data-i18n="Дедлайн подачи, сек">Дедлайн подачи, сек</span><input class="input-field" type="number" id="p0-missions-pickup-grace" min="0" max="120" step="1" value="30" required disabled></label>
+                <label class="p0-field" for="p0-missions-pickup-late-fee"><span data-i18n="Удержание за опоздание, %">Удержание за опоздание, %</span><input class="input-field" type="number" id="p0-missions-pickup-late-fee" min="0" max="50" step="1" value="15" required disabled></label>
+                <label class="p0-field" for="p0-missions-waiting-free-seconds"><span data-i18n="Бесплатное ожидание, сек">Бесплатное ожидание, сек</span><input class="input-field" type="number" id="p0-missions-waiting-free-seconds" min="0" max="60" step="1" value="10" required disabled></label>
+                <label class="p0-field" for="p0-missions-waiting-pay-per-sec"><span data-i18n="Плата за ожидание, ₽/сек">Плата за ожидание, ₽/сек</span><input class="input-field" type="number" id="p0-missions-waiting-pay-per-sec" min="0" max="10" step="1" value="2" required disabled></label>
+                <label class="p0-field" for="p0-missions-rating-bonus-max"><span data-i18n="Макс. бонус за рейтинг, %">Макс. бонус за рейтинг, %</span><input class="input-field" type="number" id="p0-missions-rating-bonus-max" min="0" max="25" step="1" value="10" required disabled></label>
+                <label class="p0-field" for="p0-missions-cargo-weight-bonus-max"><span data-i18n="Макс. бонус за вес груза, %">Макс. бонус за вес груза, %</span><input class="input-field" type="number" id="p0-missions-cargo-weight-bonus-max" min="0" max="25" step="1" value="10" required disabled></label>
+              </div>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
+              <legend data-i18n="Редкие события и цепочки">Редкие события и цепочки</legend>
+              <div class="p0-missions-chips p0-missions-flag-chips" role="group" aria-label="Редкие события и цепочки" data-i18n-aria="Редкие события и цепочки">
+                <label class="p0-missions-chip" for="p0-missions-events-enabled"><input type="checkbox" id="p0-missions-events-enabled" disabled><span data-i18n="Редкие события">Редкие события</span></label>
+                <label class="p0-missions-chip" for="p0-missions-multi-stop-enabled"><input type="checkbox" id="p0-missions-multi-stop-enabled" disabled><span data-i18n="Мульти-стопы">Мульти-стопы</span></label>
+                <label class="p0-missions-chip" for="p0-missions-chaining-enabled"><input type="checkbox" id="p0-missions-chaining-enabled" disabled><span data-i18n="Цепочка заказов">Цепочка заказов</span></label>
+              </div>
+              <div class="p0-missions-fields">
+                <label class="p0-field" for="p0-missions-no-show-chance"><span data-i18n="Шанс неявки, %">Шанс неявки, %</span><input class="input-field" type="number" id="p0-missions-no-show-chance" min="0" max="50" step="1" value="10" required disabled></label>
+                <label class="p0-field" for="p0-missions-address-change-chance"><span data-i18n="Шанс смены адреса, %">Шанс смены адреса, %</span><input class="input-field" type="number" id="p0-missions-address-change-chance" min="0" max="50" step="1" value="15" required disabled></label>
+                <label class="p0-field" for="p0-missions-multi-stop-chance"><span data-i18n="Шанс мульти-стопа, %">Шанс мульти-стопа, %</span><input class="input-field" type="number" id="p0-missions-multi-stop-chance" min="0" max="50" step="1" value="25" required disabled></label>
+              </div>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
               <legend data-i18n="Классы модовых машин">Классы модовых машин</legend>
               <div class="p0-missions-mod-list" id="p0-missions-mod-classes"></div>
             </fieldset>
@@ -1716,10 +1746,11 @@
                   <th scope="col">Дистанция</th>
                   <th scope="col">Время в пути</th>
                   <th scope="col">Итог</th>
+                  <th scope="col">Штрафы</th>
                 </tr>
               </thead>
               <tbody id="p0-missions-body" data-i18n-skip>
-                <tr class="p0-empty"><td colspan="9">Загрузка…</td></tr>
+                <tr class="p0-empty"><td colspan="10">Загрузка…</td></tr>
               </tbody>
             </table>
           </div>

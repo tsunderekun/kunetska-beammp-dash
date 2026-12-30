@@ -9801,13 +9801,16 @@ end
 --   request_route|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
 --   offers|<taxi|delivery>|<tariff>|<offer...>
 --     each offer: id|passenger|pickup_label|destination|px|py|pz|dx|dy|dz|distance_m|eta_sec|fare|urgent
---   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>|<dx>|<dy>|<dz>|<destination>|<distance_m>|<eta_sec>|<fare>|<urgent>|<wait_sec>|<trip_sec>
+--   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>|<dx>|<dy>|<dz>|<destination>|<distance_m>|<eta_sec>|<fare>|<urgent>|<wait_sec>|<trip_sec>|<loading_timeout>
 --   loaded|<dx>|<dy>|<dz>|<destination>
+--   retarget|<dx>|<dy>|<dz>|<destination>|<fare>|<trip_sec>
+--   leg|<dx>|<dy>|<dz>|<destination>
 --   prompt|wait_loading
---   state|<stars>|<score>|<damage_pct>
---   end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
+--   state|<stars>|<score>|<damage_pct>|<penalties>|<fare_base>
+--   end|<score>|<stars>|<distance_m>|<time_sec>|<reason>|<penalties>
 --   abandoned|<reason>
---   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
+--   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>|<window>|<recent>|<acceptance_rate>|<cancellation_rate>|<priority>
+--     recent: up to 10 entries separated by ';', each reason,stars,score,ts
 --   request_point (legacy) and the old 5-field offers / 7-field start are
 --   still parsed for old servers, but new traffic uses the formats above.
 -- client replies: ke_mission_route <px>|<py>|<pz>|<pickup_label>|<dx>|<dy>|<dz>|<dest_label>|<distance_m>|<eta_sec>
@@ -9882,10 +9885,10 @@ M._resetMission = function(emit)
         stage = nil, pickup = nil, dropoff = nil,
         passenger = nil, destination = nil, offers = nil,
         pickupLabel = nil, routeDistance = 0, eta = 0, fare = nil,
-        urgent = false, waitDeadline = nil, tripDeadline = nil,
-        waitLimit = 0, tripLimit = 0, timerKind = "", timeLeft = 0,
+        urgent = false, waitDeadline = nil, tripDeadline = nil, loadDeadline = nil,
+        waitLimit = 0, tripLimit = 0, loadLimit = 0, timerKind = "", timeLeft = 0,
         stars = 5, score = 0, target = nil, distance_to_target = 0,
-        doorOpenAt = nil, damage = 0, sharp = 0,
+        doorOpenAt = nil, damage = 0, sharp = 0, penalties = "",
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
         prompt = nil, passengerDummy = nil, lastPos = nil,
         -- internal timers/telemetry
@@ -9986,6 +9989,135 @@ M._missionPickRoadPoint = function(pointType, minDist, maxDist, ox, oy, oz)
     pick(mn, mx)
 end
 
+-- Route diversity: memory of recently offered pickup/dropoff cells. Pairs use
+-- a symmetric 400 m grid (A->B and B->A share one key), single points a 150 m
+-- grid. Reset whenever the loaded map changes.
+M._missionRouteKey = function(ax, ay, bx, by)
+    local function cell(x, y)
+        return math.floor((tonumber(x) or 0) / 400) .. ":" .. math.floor((tonumber(y) or 0) / 400)
+    end
+    local a, b = cell(ax, ay), cell(bx, by)
+    if b < a then a, b = b, a end
+    return a .. "|" .. b
+end
+
+M._missionRoutePointKey = function(x, y)
+    return math.floor((tonumber(x) or 0) / 150) .. ":" .. math.floor((tonumber(y) or 0) / 150)
+end
+
+M._missionMapKey = function()
+    local id = ""
+    pcall(function()
+        if getCurrentLevelIdentifier then id = tostring(getCurrentLevelIdentifier() or "") end
+    end)
+    local md = nil
+    pcall(function()
+        md = map and map.getMap and map.getMap() or nil
+    end)
+    local cache = M._missionMapKeyCache
+    if cache and cache.md == md and cache.id == id then
+        return cache.key
+    end
+    local name, count = "", 0
+    if type(md) == "table" then
+        name = tostring(md.mapName or md.name or md.path or md.levelName or "")
+        if type(md.nodes) == "table" then
+            for _ in pairs(md.nodes) do count = count + 1 end
+        end
+    end
+    local key = id .. "|" .. name .. "|" .. tostring(count)
+    M._missionMapKeyCache = { md = md, id = id, key = key }
+    return key
+end
+
+M._missionRouteEnsureMemory = function()
+    local key = M._missionMapKey and M._missionMapKey() or ""
+    local mem = M._missionRouteMemory
+    if type(mem) ~= "table" then
+        mem = { map = key, pairs = {}, points = {} }
+        M._missionRouteMemory = mem
+    elseif mem.map ~= key then
+        mem.map = key
+        mem.pairs = {}
+        mem.points = {}
+    end
+    if type(mem.pairs) ~= "table" then mem.pairs = {} end
+    if type(mem.points) ~= "table" then mem.points = {} end
+    return mem
+end
+
+M._missionRouteContains = function(list, key)
+    if type(list) ~= "table" then return false end
+    for i = 1, #list do
+        if list[i] == key then return true end
+    end
+    return false
+end
+
+M._missionRouteRemember = function(pickup, dropoff)
+    if not (pickup and dropoff) then return end
+    local mem = M._missionRouteEnsureMemory()
+    local function push(list, key, limit)
+        for i = #list, 1, -1 do
+            if list[i] == key then table.remove(list, i) end
+        end
+        list[#list + 1] = key
+        while #list > limit do table.remove(list, 1) end
+    end
+    push(mem.pairs, M._missionRouteKey(pickup.x, pickup.y, dropoff.x, dropoff.y), 20)
+    push(mem.points, M._missionRoutePointKey(pickup.x, pickup.y), 48)
+    push(mem.points, M._missionRoutePointKey(dropoff.x, dropoff.y), 48)
+    return mem
+end
+
+-- Pick a candidate from a list: during the first attempts skip recent
+-- cells/pairs and prefer points with a non-empty POI name; when avoid=false
+-- (after 3 misses) any valid candidate is accepted.
+M._missionRoutePickCandidate = function(candidates, mem, opts)
+    if type(candidates) ~= "table" or #candidates == 0 then return nil end
+    opts = opts or {}
+    local avoid = opts.avoid ~= false
+    local pickup = opts.pickup
+    local poiFn = opts.poi or M._missionPoiName
+    local points = mem and mem.points or {}
+    local pairsList = mem and mem.pairs or {}
+    local skip = opts.skip
+    local maxScan = tonumber(opts.max_scan) or 24
+    local total = #candidates
+    if maxScan < total then total = maxScan end
+    local start = math.random(1, #candidates)
+    local backup = nil
+    for off = 0, total - 1 do
+        local c = candidates[((start + off - 1) % #candidates) + 1]
+        if c and tonumber(c.x) and tonumber(c.y) then
+            local valid = true
+            if skip and skip[tostring(c.x) .. ":" .. tostring(c.y)] then valid = false end
+            if valid and avoid then
+                local pk = M._missionRoutePointKey(c.x, c.y)
+                if M._missionRouteContains(points, pk) then valid = false end
+                if valid and pickup then
+                    local pair = M._missionRouteKey(pickup.x, pickup.y, c.x, c.y)
+                    if M._missionRouteContains(pairsList, pair) then valid = false end
+                end
+            end
+            if valid and pickup then
+                local dx, dy = c.x - pickup.x, c.y - pickup.y
+                if dx * dx + dy * dy < 50 * 50 then valid = false end
+            end
+            if valid then
+                local label = ""
+                if type(poiFn) == "function" then
+                    local ok, res = pcall(poiFn, c.x, c.y, c.z or 0)
+                    if ok then label = tostring(res or "") end
+                end
+                if label ~= "" then return c end
+                if not backup then backup = c end
+            end
+        end
+    end
+    return backup
+end
+
 M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
     local x0 = tonumber(ox) or 0
     local y0 = tonumber(oy) or 0
@@ -10008,21 +10140,22 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
         local radius = mn + math.random() * math.max(0, mx - mn)
         return { x = cx + math.cos(angle) * radius, y = cy + math.sin(angle) * radius, z = cz }
     end
-    local function pickRoad(cx, cy, cz, mn, mx, strict)
-        local result = nil
+    local function roadList(cx, cy, cz, mn, mx)
+        local out = {}
         pcall(function()
-            local roads = collectRoadCandidates(vec3(cx, cy, cz), mn, mx, strict == true)
-            if #roads > 0 then
-                local item = roads[math.random(1, #roads)]
-                if item and item.pos then
-                    result = { x = item.pos.x, y = item.pos.y, z = item.pos.z }
+            local roads = collectRoadCandidates(vec3(cx, cy, cz), mn, mx, true)
+            if type(roads) ~= "table" or #roads == 0 then
+                roads = collectRoadCandidates(vec3(cx, cy, cz), mn, mx, false)
+            end
+            if type(roads) == "table" then
+                for _, item in ipairs(roads) do
+                    if item and item.pos then
+                        out[#out + 1] = { x = item.pos.x, y = item.pos.y, z = item.pos.z }
+                    end
                 end
             end
         end)
-        if not result and not graphAvailable then
-            result = fallbackPoint(cx, cy, cz, mn, mx)
-        end
-        return result
+        return out
     end
     local function estimateRoute(a, b)
         local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
@@ -10060,26 +10193,47 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
         local eta = math.max(10, math.min(1800, math.floor(dist / 12 + 0.5)))
         return dist, eta
     end
+    local mem = M._missionRouteEnsureMemory and M._missionRouteEnsureMemory() or { pairs = {}, points = {} }
     local rings = { { 200, 500 }, { 500, 1200 }, { 1200, 3000 } }
     for _, ring in ipairs(rings) do
-        local pickup = pickRoad(x0, y0, z0, ring[1], ring[2], true)
-            or pickRoad(x0, y0, z0, ring[1], ring[2], false)
-        if pickup then
-            local dropoff = pickRoad(pickup.x, pickup.y, pickup.z, 700, 2800, true)
-                or pickRoad(pickup.x, pickup.y, pickup.z, 700, 2800, false)
-            if dropoff then
-                local dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
-                local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
-                if straight >= 50 then
-                    local dist, eta = estimateRoute(pickup, dropoff)
-                    local plabel = M._missionPoiName and M._missionPoiName(pickup.x, pickup.y, pickup.z) or ""
-                    local dlabel = M._missionPoiName and M._missionPoiName(dropoff.x, dropoff.y, dropoff.z) or ""
-                    pcall(TriggerServerEvent, "ke_mission_route", string.format(
-                        "%.2f|%.2f|%.2f|%s|%.2f|%.2f|%.2f|%s|%.0f|%d",
-                        pickup.x, pickup.y, pickup.z, plabel,
-                        dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta))
+        local pickupRoads = roadList(x0, y0, z0, ring[1], ring[2])
+        local sent = false
+        local triedPickup = {}
+        for attempt = 1, 3 do
+            local avoid = attempt <= 2
+            local pickupList = pickupRoads
+            if #pickupList == 0 and not graphAvailable then
+                pickupList = { fallbackPoint(x0, y0, z0, ring[1], ring[2]) }
+            end
+            local pickupOpts = { avoid = avoid }
+            if attempt == 2 then pickupOpts.skip = triedPickup end
+            local pickup = M._missionRoutePickCandidate(pickupList, mem, pickupOpts)
+            if pickup then
+                triedPickup[tostring(pickup.x) .. ":" .. tostring(pickup.y)] = true
+                local dropRoads = roadList(pickup.x, pickup.y, pickup.z, 700, 2800)
+                local dropList = dropRoads
+                if #dropList == 0 and not graphAvailable then
+                    dropList = { fallbackPoint(pickup.x, pickup.y, pickup.z, 700, 2800) }
+                end
+                local dropoff = M._missionRoutePickCandidate(dropList, mem,
+                    { avoid = avoid, pickup = pickup })
+                if dropoff then
+                    local dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
+                    local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if straight >= 50 then
+                        local dist, eta = estimateRoute(pickup, dropoff)
+                        local plabel = M._missionPoiName and M._missionPoiName(pickup.x, pickup.y, pickup.z) or ""
+                        local dlabel = M._missionPoiName and M._missionPoiName(dropoff.x, dropoff.y, dropoff.z) or ""
+                        pcall(TriggerServerEvent, "ke_mission_route", string.format(
+                            "%.2f|%.2f|%.2f|%s|%.2f|%.2f|%.2f|%s|%.0f|%d",
+                            pickup.x, pickup.y, pickup.z, plabel,
+                            dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta))
+                        if M._missionRouteRemember then M._missionRouteRemember(pickup, dropoff) end
+                        sent = true
+                    end
                 end
             end
+            if sent then break end
         end
     end
 end
@@ -10095,6 +10249,9 @@ M._emitMissionHud = function()
     elseif m.tripDeadline and (m.stage == "to_dropoff" or m.stage == "unloading") then
         timerKind = "trip"
         timeLeft = math.max(0, m.tripDeadline - now)
+    elseif m.loadDeadline and (m.stage == "loading" or m.stage == "unloading") then
+        timerKind = "load"
+        timeLeft = math.max(0, m.loadDeadline - now)
     end
     m.timerKind = timerKind
     m.timeLeft = timeLeft
@@ -10114,6 +10271,7 @@ M._emitMissionHud = function()
                 urgent = m.urgent == true,
                 timer_kind = timerKind,
                 timer_left = timeLeft,
+                penalties = m.penalties or "",
             })
         end
     end)
@@ -10190,6 +10348,9 @@ function M.onMission(raw)
         if m and m.active then
             m.stars = math.max(0, math.min(5, math.floor(tonumber(p[2]) or m.stars or 5)))
             m.score = math.max(0, math.floor(tonumber(p[3]) or m.score or 0))
+            if p[5] ~= nil then m.penalties = tostring(p[5]) end
+            local fareBase = tonumber(p[6])
+            if fareBase and fareBase > 0 then m.fare = fareBase end
             if M._emitMissionHud then M._emitMissionHud() end
         end
     elseif kind == "start" then
@@ -10211,6 +10372,7 @@ function M.onMission(raw)
         m.urgent = p[15] == "1"
         m.waitLimit = tonumber(p[16]) or 0
         m.tripLimit = tonumber(p[17]) or 0
+        m.loadLimit = tonumber(p[18]) or 0
         if m.waitLimit > 0 then m.waitDeadline = os.clock() + m.waitLimit end
         m.stage = "to_pickup"
         m.target = m.pickup
@@ -10228,6 +10390,7 @@ function M.onMission(raw)
         m.stage = "to_dropoff"
         m.prompt = nil
         m.waitDeadline = nil
+        m.loadDeadline = nil
         if m.tripLimit and m.tripLimit > 0 then
             m.tripDeadline = os.clock() + m.tripLimit
         end
@@ -10240,6 +10403,47 @@ function M.onMission(raw)
         if m.format == "taxi" and M._missionDummySet then M._missionDummySet() end
         if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
         M._emitMissionHud()
+    elseif kind == "retarget" then
+        local m = M._mission
+        if m and m.active then
+            local dx, dy, dz = tonumber(p[2]) or 0, tonumber(p[3]) or 0, tonumber(p[4]) or 0
+            m.dropoff = { x = dx, y = dy, z = dz }
+            m.destination = p[5] or m.destination
+            local fare = tonumber(p[6])
+            if fare then m.fare = fare end
+            local tripSec = tonumber(p[7])
+            if tripSec and tripSec > 0 then
+                m.tripLimit = tripSec
+                if m.tripDeadline then m.tripDeadline = os.clock() + m.tripLimit end
+            end
+            m.arriveSent = false
+            m.arriveSentAt = nil
+            if m.target and (m.stage == "to_dropoff" or m.stage == "unloading") then
+                m.target = m.dropoff
+            end
+            if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+            if M._emitMissionHud then M._emitMissionHud() end
+        end
+    elseif kind == "leg" then
+        local m = M._mission
+        if m then
+            local dx, dy, dz = tonumber(p[2]) or 0, tonumber(p[3]) or 0, tonumber(p[4]) or 0
+            m.dropoff = { x = dx, y = dy, z = dz }
+            m.destination = p[5] or m.destination
+            m.target = m.dropoff
+            m.stage = "to_dropoff"
+            m.prompt = nil
+            m.arriveSent = false
+            m.arriveSentAt = nil
+            m.doorStartedAt = nil
+            m.doorOpenSent = false
+            m.doorCloseSent = false
+            m.doorRetries = 0
+            m.doorRetryAt = nil
+            m.loadDeadline = nil
+            if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
+            if M._emitMissionHud then M._emitMissionHud() end
+        end
     elseif kind == "prompt" then
         local m = M._mission
         if not m then return end
@@ -10250,8 +10454,10 @@ function M.onMission(raw)
             if m.stage == "to_pickup" then
                 m.stage = "loading"
                 m.waitDeadline = nil
+                if m.loadLimit > 0 then m.loadDeadline = os.clock() + m.loadLimit end
             elseif m.stage == "to_dropoff" then
                 m.stage = "unloading"
+                if m.loadLimit > 0 then m.loadDeadline = os.clock() + m.loadLimit end
                 if M._missionDummyClear then M._missionDummyClear() end
             elseif (m.stage == "loading" or m.stage == "unloading") and m.doorCloseSent then
                 -- The server rejected the close (too far, early or rate-limited).
@@ -10287,6 +10493,7 @@ function M.onMission(raw)
             distance = tonumber(p[4]) or 0,
             time = tonumber(p[5]) or 0,
             reason = p[6] or "",
+            penalties = p[7] or "",
         }
         pcall(function()
             if guihooks and guihooks.trigger then
@@ -10310,6 +10517,37 @@ function M.onMission(raw)
         M._resetMission()
         if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
     elseif kind == "profile" then
+        local history = {}
+        local recent = p[9] or ""
+        for token in recent:gmatch("[^;]+") do
+            local fields = {}
+            for piece in (token .. ","):gmatch("([^,]*),") do
+                fields[#fields + 1] = piece
+            end
+            if #fields == 4 and fields[1] ~= "" then
+                local stars = tonumber(fields[2])
+                local score = tonumber(fields[3])
+                local ts = tonumber(fields[4])
+                if stars and score and ts and stars == stars and score == score and ts == ts
+                    and stars ~= math.huge and score ~= math.huge and ts ~= math.huge
+                    and stars ~= -math.huge and score ~= -math.huge and ts ~= -math.huge then
+                    if #history < 10 then
+                        history[#history + 1] = {
+                            reason = fields[1],
+                            stars = math.max(0, math.min(5, math.floor(stars))),
+                            score = score,
+                            ts = ts,
+                        }
+                    end
+                end
+            end
+        end
+        local window = tonumber(p[8])
+        local function rate(value, default)
+            local n = tonumber(value)
+            if not n or n ~= n or n == math.huge or n == -math.huge then return default end
+            return math.max(0, math.min(100, n))
+        end
         local prof = {
             total = tonumber(p[2]) or 0,
             score = tonumber(p[3]) or 0,
@@ -10317,6 +10555,12 @@ function M.onMission(raw)
             best_streak = tonumber(p[5]) or 0,
             failures = tonumber(p[6]) or 0,
             tariff = p[7] or "",
+            window = (window and window == window and window ~= math.huge and window ~= -math.huge)
+                and math.max(0, math.floor(window)) or 0,
+            acceptance_rate = rate(p[10], 0),
+            cancellation_rate = rate(p[11], 0),
+            priority = rate(p[12], 50),
+            history = history,
         }
         pcall(function()
             if guihooks and guihooks.trigger then
@@ -10437,8 +10681,9 @@ M._missionTick = function(dt)
     -- 2. Harsh driving detection. Only truly violent manoeuvres count:
     -- normal cornering peaks at 6-10 m/s^2 lateral, emergency braking at
     -- 15-20. The threshold is 18 (well above any legitimate driving) and
-    -- damage reports are rate-limited to once per 2 s so a single slide
-    -- cannot drain the rating in one second. A long hitch or a teleport jump
+    -- damage reports are rate-limited to once per 1 s so the server's
+    -- harsh_cooldown minimum (1) works while a single slide cannot spam.
+    -- A long hitch or a teleport jump
     -- skips the acceleration calculation and only resets the velocity base.
     local moved = 0
     if pos and m.lastPos then
@@ -10463,7 +10708,7 @@ M._missionTick = function(dt)
             elseif accel > 18.0 then
                 m.sharp = (m.sharp or 0) + 1
                 m.sharpCalmAt = nil
-                if now - (m.lastSharpReportAt or 0) >= 2 then
+                if now - (m.lastSharpReportAt or 0) >= 1 then
                     m.lastSharpReportAt = now
                     pcall(TriggerServerEvent, "ke_mission_damage", "0.5|harsh")
                 end

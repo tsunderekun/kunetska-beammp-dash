@@ -134,6 +134,16 @@ local function state_ref()
   return nil
 end
 
+local function ke_module()
+  if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then return nil end
+  for i = 1, 64 do
+    local key, value = debug.getupvalue(ke_onMissionStart, i)
+    if not key then break end
+    if key == "KE" then return value end
+  end
+  return nil
+end
+
 local function reset_market()
   local st = state_ref()
   if not st then return end
@@ -199,6 +209,7 @@ local function parse_start(ev)
     destination = p[11], distance = tonumber(p[12]) or 0, eta = tonumber(p[13]) or 0,
     fare = tonumber(p[14]) or 0, urgent = p[15] == "1",
     wait_limit = tonumber(p[16]) or 0, trip_limit = tonumber(p[17]) or 0,
+    loading_timeout = tonumber(p[18]) or 0,
   }
 end
 
@@ -294,10 +305,10 @@ local stillOne = #parse_offer_list(last_event_for(0, "offers|")).offers
 advance(2)
 ke_onTick()
 local twoOffers = #parse_offer_list(last_event_for(0, "offers|")).offers
-advance(6)
+advance(7)
 ke_onTick()
 local threeOffers = #parse_offer_list(last_event_for(0, "offers|")).offers
-advance(6)
+advance(7)
 ke_onTick()
 local stillThree = #parse_offer_list(last_event_for(0, "offers|")).offers
 report("offers_appear_gradually_max_three",
@@ -354,9 +365,11 @@ report("accept_starts_full_order_and_removes_from_market",
     and sp.px == 150 and sp.py == 200 and sp.pz == 5
     and sp.dx == 750 and sp.destination ~= nil and sp.distance == 1100
     and sp.fare > 0 and sp.wait_limit > 0 and sp.trip_limit > 0
+    and sp.loading_timeout == 45 and sp.raw[18] == "45"
     and m0 ~= nil and m0.stage == "to_pickup" and m0.wait_deadline ~= nil
     and m0.fare_base == sp.fare,
-  sp and ("start=" .. tostring(sp.raw and sp.raw[1]) .. " fare=" .. tostring(sp.fare)))
+  sp and ("start=" .. tostring(sp.raw and sp.raw[1]) .. " fare=" .. tostring(sp.fare)
+    .. " loading=" .. tostring(sp.raw and sp.raw[18])))
 
 -- Shared market: second player's offer for the taken order is pruned.
 setup_world()
@@ -428,13 +441,15 @@ math.random = realRandom
 local urgentStart = accept_first(0)
 local normalBase = 80 + 1.2 * 40 -- comfort 1.2 km
 local urgentExpectedFare = math.floor(normalBase * 1.1 + 0.5)
+local urgentBaseWait = math.ceil(math.max(30, math.ceil(50 / 12)) * 0.65)
 report("urgent_order_badge_coefficient_and_shorter_timers",
   urgentOffer ~= nil and urgentOffer.urgent and urgentStart ~= nil and urgentStart.urgent
     and urgentStart.fare == urgentExpectedFare
-    and urgentStart.wait_limit <= math.ceil(math.max(30, 50) * 0.65)
+    and urgentStart.wait_limit == urgentBaseWait + 30
     and urgentStart.trip_limit <= math.ceil(100 * 0.7),
   urgentStart and ("fare=" .. tostring(urgentStart.fare) .. " exp=" .. tostring(urgentExpectedFare)
-    .. " wait=" .. tostring(urgentStart.wait_limit) .. " trip=" .. tostring(urgentStart.trip_limit)))
+    .. " wait=" .. tostring(urgentStart.wait_limit) .. " exp_wait=" .. tostring(urgentBaseWait + 30)
+    .. " trip=" .. tostring(urgentStart.trip_limit)))
 
 -- Pickup loading sends loaded directly (dropoff was already in the offer) and
 -- starts the trip timer; the wait timer stops on arrival.
@@ -456,7 +471,8 @@ local tripM = state_ref().missions[0]
 report("pickup_loading_sends_loaded_and_starts_trip_timer",
   promptLoad ~= nil and waitCleared and loadedEv ~= nil
     and loadedParts[2] == string.format("%.1f", loadStart.dx)
-    and tripM ~= nil and tripM.stage == "to_dropoff" and tripM.trip_deadline ~= nil,
+    and tripM ~= nil and tripM.stage == "to_dropoff" and tripM.trip_deadline ~= nil
+    and tripM.load_deadline == nil,
   tostring(loadedEv and loadedEv.data))
 set_vehicle(0, loadStart.dx, loadStart.dy, loadStart.dz)
 ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", loadStart.dx, loadStart.dy, loadStart.dz))
@@ -473,7 +489,8 @@ local fastEnd = drive_accepted_to_end(0, fastStart)
 local fastParts = split_payload(fastEnd)
 report("fast_taxi_completes_with_positive_score",
   fastEnd ~= nil and fastParts[1] == "end" and tonumber(fastParts[2]) > 0
-    and tonumber(fastParts[3]) == 5 and fastParts[6] == "completed",
+    and tonumber(fastParts[3]) == 5 and fastParts[6] == "completed"
+    and fastParts[7] == "",
   tostring(fastEnd and fastEnd.data))
 
 -- Slow trip: lateness reduces score and satisfaction rating.
@@ -666,7 +683,7 @@ ke_onMissionStart(1, "taxi|150|modvan")
 local overrideTaxiRejected = #mission_events() == beforeOverrideTaxi
 
 write_mission_config("taxi_classes=passenger,pickup_van\ndelivery_classes=pickup_van\n"
-  .. "offer_timeout=10\nactive_timeout=60\nclass_override=modvan|pickup_van\n")
+  .. "offer_timeout=10\nactive_timeout=60\nloading_timeout=120\nclass_override=modvan|pickup_van\n")
 events = {}
 ke_onMissionStart(1, "taxi|150|modvan")
 local customTaxiOk = last_event_for(1, "request_route|") ~= nil
@@ -696,7 +713,7 @@ ke_onTick()
 local shortActiveEnd = last_event_for(0, "end|")
 local shortActiveOk = shortActiveEnd ~= nil
   and tostring(shortActiveEnd.data):find("^end|0|0|") ~= nil
-  and tostring(shortActiveEnd.data):find("|timeout$") ~= nil
+  and split_payload(shortActiveEnd)[6] == "timeout"
 report("mission_config_classes_overrides_and_timeouts",
   overrideDeliveryOk and overrideTaxiRejected and customTaxiOk and shortOfferTimeout and shortActiveOk,
   "delivery=" .. tostring(overrideDeliveryOk) .. " taxiReject=" .. tostring(overrideTaxiRejected)
@@ -705,6 +722,231 @@ report("mission_config_classes_overrides_and_timeouts",
 os.remove(configPath)
 events = {}
 reset_market()
+
+-- =====================================================================
+-- 3b. EXTENDED MISSION CONFIG: DEFAULTS, PARSING AND EFFECTS
+-- =====================================================================
+do
+  local KE = ke_module()
+  os.remove(configPath)
+  local d = KE.mission.defaultConfig()
+  report("mission_config_new_defaults",
+    d.tariff_scale == 1.0 and d.taxi_damage_limit == 50 and d.harsh_cooldown == 2
+      and d.loading_timeout == 45 and d.trip_extra_time == 0 and d.rating_window == 100
+      and d.pickup_grace == 30 and d.pickup_late_fee == 15
+      and d.waiting_free_seconds == 10 and d.waiting_pay_per_sec == 2
+      and d.events_enabled == 0 and d.no_show_chance == 10 and d.address_change_chance == 15
+      and d.multi_stop_enabled == 0 and d.multi_stop_chance == 25
+      and d.chaining_enabled == 0 and d.rating_bonus_max == 10
+      and d.cargo_weight_bonus_max == 10,
+    tostring(d.tariff_scale) .. "/" .. tostring(d.taxi_damage_limit) .. "/"
+      .. tostring(d.harsh_cooldown) .. "/" .. tostring(d.loading_timeout) .. "/"
+      .. tostring(d.trip_extra_time) .. "/" .. tostring(d.rating_window) .. "/"
+      .. tostring(d.pickup_grace) .. "/" .. tostring(d.pickup_late_fee) .. "/"
+      .. tostring(d.waiting_free_seconds) .. "/" .. tostring(d.waiting_pay_per_sec) .. "/"
+      .. tostring(d.events_enabled) .. "/" .. tostring(d.no_show_chance) .. "/"
+      .. tostring(d.address_change_chance) .. "/" .. tostring(d.multi_stop_enabled) .. "/"
+      .. tostring(d.multi_stop_chance) .. "/" .. tostring(d.chaining_enabled) .. "/"
+      .. tostring(d.rating_bonus_max) .. "/" .. tostring(d.cargo_weight_bonus_max))
+
+  write_mission_config("tariff_scale=1.337\ntaxi_damage_limit=1000\nharsh_cooldown=0\n"
+    .. "loading_timeout=abc\ntrip_extra_time=-5\nrating_window=true\n"
+    .. "pickup_grace=999\npickup_late_fee=-3\nwaiting_free_seconds=abc\n"
+    .. "waiting_pay_per_sec=77\nevents_enabled=5\nno_show_chance=-1\n"
+    .. "address_change_chance=80\nmulti_stop_enabled=2\nmulti_stop_chance=999\n"
+    .. "chaining_enabled=-4\nrating_bonus_max=100\ncargo_weight_bonus_max=99\n")
+  local c1 = KE.mission.loadConfig()
+  write_mission_config("tariff_scale=0.1\ntaxi_damage_limit=5\nharsh_cooldown=99\n"
+    .. "loading_timeout=1000\ntrip_extra_time=999\nrating_window=1\n"
+    .. "pickup_grace=-10\npickup_late_fee=80\nwaiting_free_seconds=-5\n"
+    .. "waiting_pay_per_sec=-1\nevents_enabled=-2\nno_show_chance=55\n"
+    .. "address_change_chance=-1\nmulti_stop_enabled=-3\nmulti_stop_chance=60\n"
+    .. "chaining_enabled=9\nrating_bonus_max=-2\ncargo_weight_bonus_max=30\n")
+  local c2 = KE.mission.loadConfig()
+  report("mission_config_parses_and_clamps_new_keys",
+    c1.tariff_scale == 1.34 and c1.taxi_damage_limit == 90 and c1.harsh_cooldown == 1
+      and c1.loading_timeout == 45 and c1.trip_extra_time == 0 and c1.rating_window == 100
+      and c1.pickup_grace == 120 and c1.pickup_late_fee == 0
+      and c1.waiting_free_seconds == 10 and c1.waiting_pay_per_sec == 10
+      and c1.events_enabled == 1 and c1.no_show_chance == 0
+      and c1.address_change_chance == 50 and c1.multi_stop_enabled == 1
+      and c1.multi_stop_chance == 50 and c1.chaining_enabled == 0
+      and c1.rating_bonus_max == 25 and c1.cargo_weight_bonus_max == 25
+      and c2.tariff_scale == 0.5 and c2.taxi_damage_limit == 20 and c2.harsh_cooldown == 10
+      and c2.loading_timeout == 120 and c2.trip_extra_time == 300 and c2.rating_window == 20
+      and c2.pickup_grace == 0 and c2.pickup_late_fee == 50
+      and c2.waiting_free_seconds == 0 and c2.waiting_pay_per_sec == 0
+      and c2.events_enabled == 0 and c2.no_show_chance == 50
+      and c2.address_change_chance == 0 and c2.multi_stop_enabled == 0
+      and c2.multi_stop_chance == 50 and c2.chaining_enabled == 1
+      and c2.rating_bonus_max == 0 and c2.cargo_weight_bonus_max == 25,
+    "c1=" .. tostring(c1.tariff_scale) .. "/" .. tostring(c1.taxi_damage_limit) .. "/"
+      .. tostring(c1.harsh_cooldown) .. "/" .. tostring(c1.loading_timeout) .. "/"
+      .. tostring(c1.trip_extra_time) .. "/" .. tostring(c1.rating_window) .. "/"
+      .. tostring(c1.pickup_grace) .. "/" .. tostring(c1.pickup_late_fee) .. "/"
+      .. tostring(c1.waiting_free_seconds) .. "/" .. tostring(c1.waiting_pay_per_sec) .. "/"
+      .. tostring(c1.events_enabled) .. "/" .. tostring(c1.no_show_chance) .. "/"
+      .. tostring(c1.address_change_chance) .. "/" .. tostring(c1.multi_stop_enabled) .. "/"
+      .. tostring(c1.multi_stop_chance) .. "/" .. tostring(c1.chaining_enabled) .. "/"
+      .. tostring(c1.rating_bonus_max) .. "/" .. tostring(c1.cargo_weight_bonus_max)
+      .. " c2=" .. tostring(c2.tariff_scale) .. "/" .. tostring(c2.taxi_damage_limit) .. "/"
+      .. tostring(c2.harsh_cooldown) .. "/" .. tostring(c2.loading_timeout) .. "/"
+      .. tostring(c2.trip_extra_time) .. "/" .. tostring(c2.rating_window) .. "/"
+      .. tostring(c2.pickup_grace) .. "/" .. tostring(c2.pickup_late_fee) .. "/"
+      .. tostring(c2.waiting_free_seconds) .. "/" .. tostring(c2.waiting_pay_per_sec) .. "/"
+      .. tostring(c2.events_enabled) .. "/" .. tostring(c2.no_show_chance) .. "/"
+      .. tostring(c2.address_change_chance) .. "/" .. tostring(c2.multi_stop_enabled) .. "/"
+      .. tostring(c2.multi_stop_chance) .. "/" .. tostring(c2.chaining_enabled) .. "/"
+      .. tostring(c2.rating_bonus_max) .. "/" .. tostring(c2.cargo_weight_bonus_max))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("tariff_scale=1.5\n")
+  events = {}
+  local realRandomScale = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local scaledOffers = parse_offer_list(last_event_for(0, "offers|"))
+  local scaledStart = accept_first(0)
+  math.random = realRandomScale
+  local expectedScaledFare = math.floor((80 + 1.2 * 40) * 1.5 + 0.5)
+  report("tariff_scale_multiplies_fare",
+    scaledOffers.offers[1] ~= nil and scaledOffers.offers[1].fare == expectedScaledFare
+      and scaledStart ~= nil and scaledStart.fare == expectedScaledFare,
+    "offer=" .. tostring(scaledOffers.offers[1] and scaledOffers.offers[1].fare)
+      .. " start=" .. tostring(scaledStart and scaledStart.fare)
+      .. " exp=" .. tostring(expectedScaledFare))
+  ke_onMissionAbandon(0, "")
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  write_mission_config("taxi_damage_limit=30\nharsh_cooldown=5\n")
+  events = {}
+  local realRandomDmg = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local dmgCfgStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  math.random = realRandomDmg
+  local profBeforeDmg = make_profile_snapshot(0)
+  ke_onMissionDamage(0, "20"); advance(1)
+  ke_onMissionDamage(0, "15")
+  local sawPassengerLeft = false
+  for _, ev in ipairs(mission_events()) do
+    if ev == "abandoned|passenger_left" then sawPassengerLeft = true end
+  end
+  local dmgLimitEnd = last_event_for(0, "end|")
+  local profAfterDmg = make_profile_snapshot(0)
+  report("taxi_damage_limit_custom_threshold",
+    dmgCfgStart ~= nil and sawPassengerLeft and dmgLimitEnd ~= nil
+      and split_payload(dmgLimitEnd)[6] == "passenger_left"
+      and profAfterDmg.failures == profBeforeDmg.failures + 1,
+    "left=" .. tostring(sawPassengerLeft) .. " end=" .. tostring(dmgLimitEnd and dmgLimitEnd.data))
+
+  setup_world()
+  reset_market()
+  events = {}
+  local harshCfgStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  ke_onMissionDamage(0, "0.5|harsh") -- 5 -> 4 at t
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh") -- skipped (1s < 5)
+  advance(2)
+  ke_onMissionDamage(0, "0.5|harsh") -- skipped (3s < 5)
+  advance(3)
+  ke_onMissionDamage(0, "0.5|harsh") -- 4 -> 3 (6s >= 5)
+  local harshCfgEnd = drive_accepted_to_end(0, harshCfgStart)
+  local hcParts = split_payload(harshCfgEnd)
+  report("harsh_cooldown_custom_seconds",
+    hcParts[1] == "end" and tonumber(hcParts[3]) == 3,
+    tostring(harshCfgEnd and harshCfgEnd.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  write_mission_config("trip_extra_time=60\nloading_timeout=25\n")
+  events = {}
+  local realRandomExtra = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local extraStart = accept_first(0)
+  math.random = realRandomExtra
+  report("trip_extra_time_and_start_loading_field",
+    extraStart ~= nil and extraStart.trip_limit == 100 + 60
+      and extraStart.loading_timeout == 25 and extraStart.raw[18] == "25",
+    extraStart and ("trip=" .. tostring(extraStart.trip_limit)
+      .. " loading=" .. tostring(extraStart.loading_timeout)
+      .. " field18=" .. tostring(extraStart.raw[18])) or "no start")
+
+  local profBeforeLoad = make_profile_snapshot(0)
+  set_vehicle(0, extraStart.px, extraStart.py, extraStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", extraStart.px, extraStart.py, extraStart.pz))
+  local loadingM = state_ref().missions[0]
+  local deadlineOk = loadingM ~= nil and loadingM.stage == "loading"
+    and loadingM.load_deadline == os.time() + 25
+  advance(11)
+  ke_onTick()
+  local stillLoading = state_ref().missions[0] ~= nil
+  advance(15)
+  ke_onTick()
+  local sawLoadAbandoned = false
+  for _, ev in ipairs(mission_events()) do
+    if ev == "abandoned|load_timeout" then sawLoadAbandoned = true end
+  end
+  local loadEnd = last_event_for(0, "end|")
+  local profAfterLoad = make_profile_snapshot(0)
+  report("loading_timeout_abandons_after_deadline",
+    deadlineOk and stillLoading and sawLoadAbandoned and loadEnd ~= nil
+      and split_payload(loadEnd)[6] == "load_timeout"
+      and profAfterLoad.total == profBeforeLoad.total + 1
+      and profAfterLoad.failures == profBeforeLoad.failures + 1
+      and state_ref().missions[0] == nil,
+    "deadline=" .. tostring(deadlineOk) .. " still=" .. tostring(stillLoading)
+      .. " abandoned=" .. tostring(sawLoadAbandoned)
+      .. " end=" .. tostring(loadEnd and loadEnd.data))
+
+  setup_world()
+  reset_market()
+  events = {}
+  local unloadStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, unloadStart.px, unloadStart.py, unloadStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", unloadStart.px, unloadStart.py, unloadStart.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local afterLoadM = state_ref().missions[0]
+  local clearedOnLoaded = afterLoadM ~= nil and afterLoadM.stage == "to_dropoff"
+    and afterLoadM.load_deadline == nil
+  set_vehicle(0, unloadStart.dx, unloadStart.dy, unloadStart.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", unloadStart.dx, unloadStart.dy, unloadStart.dz))
+  local unloadM = state_ref().missions[0]
+  local unloadDeadlineOk = unloadM ~= nil and unloadM.stage == "unloading"
+    and unloadM.load_deadline == os.time() + 25
+  advance(26)
+  ke_onTick()
+  local unloadEnd = last_event_for(0, "end|")
+  report("loading_deadline_reset_and_unloading_timeout",
+    clearedOnLoaded and unloadDeadlineOk and unloadEnd ~= nil
+      and split_payload(unloadEnd)[6] == "load_timeout",
+    "cleared=" .. tostring(clearedOnLoaded) .. " deadline=" .. tostring(unloadDeadlineOk)
+      .. " end=" .. tostring(unloadEnd and unloadEnd.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
 
 -- Cancel before accept is quiet (no stats), cancel active counts once.
 setup_world()
@@ -735,7 +977,7 @@ ke_onMissionAbandon(0, "")
 local profAfterAbandon = make_profile_snapshot(0)
 local cancelEnd = last_event_for(0, "end|")
 report("active_cancel_counts_once_and_double_abandon_ignored",
-  cancelEnd ~= nil and tostring(cancelEnd.data):find("|abandoned$") ~= nil
+  cancelEnd ~= nil and split_payload(cancelEnd)[6] == "abandoned"
     and profAfterAbandon.total == profBeforeAbandon.total + 1
     and profAfterAbandon.failures == profBeforeAbandon.failures + 1,
   "end=" .. tostring(cancelEnd and cancelEnd.data)
@@ -801,6 +1043,241 @@ ke_onMissionAbandon(0, "")
 report("disconnect_clears_active_mission_keeps_stats",
   profAfterDisc[2] == "7" and restartOk,
   "total=" .. tostring(profAfterDisc[2]) .. " restart=" .. tostring(restartOk))
+
+-- =====================================================================
+-- 3c. SLIDING RATING WINDOW, PROFILE HISTORY AND PENALTY DETAILS
+-- =====================================================================
+local function history_entries(text)
+  local out = {}
+  for tok in tostring(text or ""):gmatch("[^;]+") do
+    local reason, stars, score, ts = tok:match("^(%a+),(%d+),(%d+),(%d+)$")
+    out[#out + 1] = {
+      reason = reason, stars = tonumber(stars),
+      score = tonumber(score), ts = tonumber(ts),
+    }
+  end
+  return out
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}
+  KE.mission.loadConfig()
+  -- rating_window is clamped to 20..500 in the config file, so the harness
+  -- sets the live config directly to exercise a short sliding window.
+  KE.mission.config.rating_window = 3
+  local function finish_with_stars(want)
+    local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+    -- mission start reloads the config from disk; force the short window
+    -- right before completion because the config file clamps it to >= 20.
+    KE.mission.config.rating_window = 3
+    for _ = 1, 5 - want do
+      advance(1)
+      ke_onMissionDamage(0, "4")
+    end
+    return split_payload(drive_accepted_to_end(0, sp))
+  end
+  finish_with_stars(5)
+  finish_with_stars(4)
+  finish_with_stars(3)
+  local prof3 = profile_parts(0)
+  local h3 = history_entries(prof3[9])
+  local statsAfter3 = read_file(statsFile)
+  finish_with_stars(2)
+  local prof4 = profile_parts(0)
+  local h4 = history_entries(prof4[9])
+  local stWin = state_ref().mission_stats[KE.mission.playerKey(0)]
+  local recent = (stWin and stWin.recent) or {}
+  local recentFile = read_file(statsFile)
+  report("rating_window_sliding_average",
+    #prof3 == 12 and prof3[4] == "4.0" and prof3[8] == "3"
+      and tonumber(prof3[10]) ~= nil and tonumber(prof3[11]) ~= nil
+      and tonumber(prof3[12]) ~= nil
+      and #h3 == 3 and h3[1].stars == 3 and h3[2].stars == 4 and h3[3].stars == 5
+      and h3[1].reason == "completed" and (h3[1].ts or 0) > 0
+      and prof4[4] == "3.0" and prof4[8] == "3"
+      and #recent == 3 and recent[1].stars == 4 and recent[2].stars == 3
+      and recent[3].stars == 2 and recent[3].ts == os.time()
+      and #h4 == 3 and h4[1].stars == 2 and h4[2].stars == 3 and h4[3].stars == 4
+      and statsAfter3:find('"recent":"', 1, true) ~= nil
+      and recentFile:find('"recent":"completed,4,', 1, true) ~= nil
+      and recentFile:find(';completed,3,', 1, true) ~= nil
+      and recentFile:find(';completed,2,', 1, true) ~= nil
+      and recentFile:find("|", 1, true) == nil,
+    "avg3=" .. tostring(prof3[4]) .. " avg4=" .. tostring(prof4[4])
+      .. " win=" .. tostring(prof4[8]) .. " rec=" .. tostring(#recent)
+      .. " hist=" .. tostring(prof4[9]))
+end
+
+do
+  local KE = ke_module()
+  -- Reload the saved recent list through ke_onInit and check profile fields.
+  ke_onInit()
+  KE.mission.config.rating_window = 3
+  local profLoad = profile_parts(0)
+  local hLoad = history_entries(profLoad[9])
+  local stLoad = state_ref().mission_stats and state_ref().mission_stats["Driver0"]
+  local loadRecent = (stLoad and stLoad.recent) or {}
+  report("rating_recent_persist_and_profile_fields",
+    #profLoad == 12 and profLoad[2] == "4" and profLoad[8] == "3"
+      and tonumber(profLoad[10]) ~= nil and tonumber(profLoad[11]) ~= nil
+      and tonumber(profLoad[12]) ~= nil
+      and profLoad[4] == "3.0"
+      and #hLoad == 3 and hLoad[1].stars == 2 and hLoad[2].stars == 3
+      and hLoad[3].stars == 4
+      and #loadRecent == 3 and loadRecent[1].stars == 4
+      and loadRecent[3].stars == 2 and loadRecent[3].reason == "completed"
+      and (loadRecent[3].score or -1) >= 0
+      and loadRecent[3].ts == hLoad[1].ts,
+    "fields=" .. tostring(#profLoad) .. " avg=" .. tostring(profLoad[4])
+      .. " win=" .. tostring(profLoad[8]) .. " hist=" .. tostring(profLoad[9])
+      .. " recent=" .. tostring(#loadRecent))
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  KE.mission.loadConfig()
+  local craftedOld = '{"records":[\n'
+    .. '{"name":"Driver0","total":7,"score":777,"stars_sum":28,"best_streak":3,"streak":1,"failures":2,"tariff":"business"}\n'
+    .. ']}\n'
+  local f = io.open(statsFile, "w")
+  if f then f:write(craftedOld); f:close() end
+  ke_onInit()
+  KE.mission.loadConfig()
+  local profOld = profile_parts(0)
+  local stOld = state_ref().mission_stats["Driver0"]
+  local fallbackOk = profOld[2] == "7" and profOld[3] == "777"
+    and profOld[4] == "4.0" and profOld[8] == "100" and profOld[9] == ""
+    and type(stOld and stOld.recent) == "table" and #stOld.recent == 0
+  local seedStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  drive_accepted_to_end(0, seedStart)
+  local profSeed = profile_parts(0)
+  local hSeed = history_entries(profSeed[9])
+  local legacyCount = 0
+  for _, e in ipairs(hSeed) do
+    if e.reason == "legacy" and e.stars == 4 and e.score == 0 and e.ts == 0 then
+      legacyCount = legacyCount + 1
+    end
+  end
+  local stSeed = state_ref().mission_stats["Driver0"]
+  report("rating_old_stats_fallback_and_seed",
+    fallbackOk and profSeed[2] == "8" and profSeed[4] == "4.1"
+      and #hSeed == 8 and legacyCount == 7
+      and hSeed[1] ~= nil and hSeed[1].reason == "completed"
+      and hSeed[1].stars == 5
+      and stSeed ~= nil and #stSeed.recent == 8,
+    "fallback=" .. tostring(fallbackOk) .. " avg=" .. tostring(profSeed[4])
+      .. " hist=" .. tostring(#hSeed) .. " legacy=" .. tostring(legacyCount)
+      .. " recent=" .. tostring(stSeed and #stSeed.recent))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  KE.mission.loadConfig()
+  local injRecent = {}
+  for i = 1, 12 do
+    injRecent[i] = {
+      reason = "completed", stars = ((i - 1) % 5) + 1,
+      score = i * 100, ts = 1000 + i,
+    }
+  end
+  state_ref().mission_stats["Driver1"] = {
+    total = 12, score = 7800, stars_sum = 0, best_streak = 2,
+    streak = 0, failures = 0, tariff = "econom", recent = injRecent,
+  }
+  local profCap = profile_parts(1)
+  local hCap = history_entries(profCap[9])
+  report("profile_history_cap_and_newest_first",
+    #profCap == 12 and profCap[4] == "2.8" and profCap[8] == "100"
+      and profCap[10] == "50" and profCap[11] == "50" and profCap[12] == "50"
+      and #hCap == 10 and hCap[1].stars == 2 and hCap[1].ts == 1012
+      and hCap[10].stars == 3 and hCap[10].ts == 1003,
+    "fields=" .. tostring(#profCap) .. " avg=" .. tostring(profCap[4])
+      .. " hist=" .. tostring(#hCap) .. " first=" .. tostring(hCap[1] and hCap[1].ts))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local realLog = KE.io.logEvent
+  local completedJson = {}
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then
+      completedJson[#completedJson + 1] = tostring(dataJson or "")
+    end
+    return realLog(eventType, dataJson)
+  end
+  local penStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  ke_onMissionDamage(0, "5")
+  local stEv1 = split_payload(last_event_for(0, "state|"))
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local stEv2 = split_payload(last_event_for(0, "state|"))
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh") -- cooldown: adds damage only, no harsh
+  local stEv3 = split_payload(last_event_for(0, "state|"))
+  local activePenalties = {}
+  local penM = state_ref().missions[0]
+  if penM and type(penM.penalties) == "table" then
+    for i = 1, #penM.penalties do activePenalties[i] = penM.penalties[i] end
+  end
+  local penEnd = drive_accepted_to_end(0, penStart)
+  local penParts = split_payload(penEnd)
+  KE.io.logEvent = realLog
+  local expectedPen = "damage:5;damage:0.5;harsh;damage:0.5"
+  local jsonOk = false
+  for _, js in ipairs(completedJson) do
+    if js:find('"penalties":"' .. expectedPen .. '"', 1, true) ~= nil then jsonOk = true end
+  end
+  report("penalties_state_end_and_mission_complete",
+    penStart ~= nil and stEv1[5] == "damage:5"
+      and stEv2[5] == "damage:5;damage:0.5;harsh"
+      and stEv3[5] == expectedPen and #activePenalties == 4
+      and penParts[1] == "end" and penParts[6] == "completed"
+      and penParts[7] == expectedPen and jsonOk,
+    "s1=" .. tostring(stEv1[5]) .. " s2=" .. tostring(stEv2[5])
+      .. " s3=" .. tostring(stEv3[5]) .. " end=" .. tostring(penParts[7])
+      .. " json=" .. tostring(jsonOk))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local capStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  for _ = 1, 8 do
+    advance(1)
+    ke_onMissionDamage(0, "5")
+  end
+  local capM = state_ref().missions[0]
+  local capCount = (capM and type(capM.penalties) == "table") and #capM.penalties or 0
+  local capState = split_payload(last_event_for(0, "state|"))
+  local capEnd = drive_accepted_to_end(0, capStart)
+  local capParts = split_payload(capEnd)
+  local expectedCap = "damage:5;damage:5;damage:5;damage:5;damage:5;damage:5"
+  report("penalties_capped_at_six",
+    capStart ~= nil and capCount == 6 and capState[5] == expectedCap
+      and capParts[7] == expectedCap,
+    "count=" .. tostring(capCount) .. " state=" .. tostring(capState[5])
+      .. " end=" .. tostring(capParts[7]))
+end
 
 -- =====================================================================
 -- 4. AUDIT: map-bound routes and clamping, stale accept, state event,
@@ -886,9 +1363,9 @@ do
   local stM = state_ref().missions[0]
   report("damage_sends_state_event",
     stateStart ~= nil and stateEv ~= nil and stParts[1] == "state"
-      and stParts[2] == "4" and tonumber(stParts[3]) > 0
+      and #stParts == 6 and stParts[2] == "4" and tonumber(stParts[3]) > 0
       and stM ~= nil and stM.score == tonumber(stParts[3])
-      and stParts[4] == "5",
+      and stParts[4] == "5" and stParts[6] == tostring(stateStart.fare),
     tostring(stateEv and stateEv.data) .. " live=" .. tostring(stM and stM.score))
   ke_onMissionAbandon(0, "")
 end
@@ -1127,6 +1604,1022 @@ do
   stReady.car_by_pid = {}
   stReady.countdown_selection = nil
   ke_onMissionAbandon(0, "")
+end
+
+-- =====================================================================
+-- 5. FINAL ROADMAP STEP: GRACE, PAID WAITING, BONUSES, RATES, EVENTS,
+--    MULTI-STOP AND CHAINING
+-- =====================================================================
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("pickup_grace=30\npickup_late_fee=15\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  math.random = realR
+  local m = state_ref().missions[0]
+  local baseWait = m and m.wait_limit or 0
+  local softOk = m ~= nil and baseWait >= 30
+    and m.wait_soft_deadline == os.time() + baseWait
+    and m.wait_deadline == m.wait_soft_deadline + 30
+    and sp ~= nil and sp.wait_limit == baseWait + 30
+  local originalFare = sp and sp.fare or 0
+  advance(31)
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  m = state_ref().missions[0]
+  local expectedFare = math.max(1, math.floor(originalFare * (100 - 15) / 100 + 0.5))
+  local stateEv = last_event_for(0, "state|")
+  local stateParts = split_payload(stateEv)
+  local penaltyOk = m ~= nil and type(m.penalties) == "table" and m.penalties[1] == "late_pickup:15%"
+  report("pickup_grace_soft_deadline_and_late_fee",
+    softOk and m ~= nil and m.stage == "loading" and m.fare_base == expectedFare
+      and penaltyOk and stateEv ~= nil and stateParts[5] == "late_pickup:15%"
+      and stateParts[6] == tostring(expectedFare)
+      and last_event_for(0, "abandoned|wait_timeout") == nil,
+    "soft=" .. tostring(softOk) .. " stage=" .. tostring(m and m.stage)
+      .. " fare=" .. tostring(m and m.fare_base) .. " exp=" .. tostring(expectedFare)
+      .. " state=" .. tostring(stateEv and stateEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("pickup_grace=30\npickup_late_fee=15\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  math.random = realR
+  local m = state_ref().missions[0]
+  local waitSoft = m and m.wait_soft_deadline or 0
+  local waitDead = m and m.wait_deadline or 0
+  advance(31)
+  ke_onTick()
+  local beforeDeadline = state_ref().missions[0] ~= nil
+    and last_event_for(0, "abandoned|wait_timeout") == nil
+  advance(waitDead - os.time() + 1)
+  ke_onTick()
+  local sawAbandon = last_event_for(0, "abandoned|wait_timeout") ~= nil
+  local endEv = last_event_for(0, "end|")
+  local parts = split_payload(endEv)
+  report("pickup_grace_wait_timeout_after_deadline",
+    sp ~= nil and waitDead == waitSoft + 30 and beforeDeadline and sawAbandon
+      and endEv ~= nil and parts[6] == "wait_timeout" and state_ref().missions[0] == nil,
+    "deadline=" .. tostring(waitDead - waitSoft) .. " before=" .. tostring(beforeDeadline)
+      .. " abandoned=" .. tostring(sawAbandon) .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("waiting_free_seconds=10\nwaiting_pay_per_sec=2\nloading_timeout=45\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local m = state_ref().missions[0]
+  local arrivedOk = m ~= nil and m.arrived_at == os.time()
+  advance(20)
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  m = state_ref().missions[0]
+  local waitBonus = m and (tonumber(m.wait_bonus) or 0) or 0
+  local loadOk = m ~= nil and m.stage == "to_dropoff" and waitBonus == 22
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  local now = os.time()
+  local mNo = {}
+  for k, v in pairs(m) do mNo[k] = v end
+  mNo.wait_bonus = nil
+  local baseScore, baseStars = KE.mission.calcScore(mNo, now)
+  local expectedScore, withStars = KE.mission.calcScore(m, now)
+  expectedScore = math.min(5000, expectedScore)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local finalScore = tonumber(ep[2]) or -1
+  report("paid_waiting_bonus_adds_to_score",
+    arrivedOk and loadOk and endEv ~= nil and ep[1] == "end"
+      and finalScore == expectedScore and finalScore > baseScore
+      and tonumber(ep[3]) == baseStars and withStars == baseStars,
+    "arrived=" .. tostring(arrivedOk) .. " bonus=" .. tostring(waitBonus)
+      .. " score=" .. tostring(finalScore) .. " base=" .. tostring(baseScore)
+      .. " exp=" .. tostring(expectedScore) .. " stars=" .. tostring(ep[3]))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  local order = { format = "taxi", distance = 1200, urgent = false }
+  local noHist = KE.mission.fareBaseFor("comfort", order, 0)
+  local noPid = KE.mission.fareBaseFor("comfort", order)
+  local baseFare = 80 + 1.2 * 40
+  state_ref().mission_stats["Driver0"] = {
+    total = 3, score = 0, stars_sum = 15, best_streak = 0, streak = 0, failures = 0,
+    tariff = "comfort",
+    recent = {
+      { reason = "completed", stars = 5, score = 0, ts = 1 },
+      { reason = "completed", stars = 5, score = 0, ts = 2 },
+      { reason = "completed", stars = 5, score = 0, ts = 3 },
+    },
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  local withHist = KE.mission.fareBaseFor("comfort", order, 0)
+  local expectedWith = math.floor(baseFare * (1 + (5 / 5) * 10 / 100) + 0.5)
+  state_ref().mission_stats["Driver1"] = {
+    total = 2, score = 0, stars_sum = 6, best_streak = 0, streak = 0, failures = 0,
+    tariff = "taxi", recent = {},
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  local fallbackFare = KE.mission.fareBaseFor("comfort", order, 1)
+  local expectedFallback = math.floor(baseFare * (1 + (3 / 5) * 10 / 100) + 0.5)
+  setup_world()
+  reset_market()
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 100, "P", "D")
+  local offer = parse_offer_list(last_event_for(0, "offers|")).offers[1]
+  local start = accept_first(0)
+  math.random = realR
+  report("rating_bonus_fare_for_driver_history",
+    noHist == math.floor(baseFare + 0.5) and noPid == noHist
+      and withHist == expectedWith and fallbackFare == expectedFallback
+      and offer ~= nil and offer.fare == expectedWith
+      and start ~= nil and start.fare == expectedWith,
+    "noHist=" .. tostring(noHist) .. " noPid=" .. tostring(noPid)
+      .. " withHist=" .. tostring(withHist) .. " exp=" .. tostring(expectedWith)
+      .. " fallback=" .. tostring(fallbackFare) .. " expFb=" .. tostring(expectedFallback)
+      .. " offer=" .. tostring(offer and offer.fare) .. " start=" .. tostring(start and start.fare))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  local order250 = { format = "delivery", distance = 1000, urgent = false, weight_kg = 250 }
+  local order20 = { format = "delivery", distance = 1000, urgent = false, weight_kg = 20 }
+  local baseCargo = 80 + 1.0 * 40
+  local noPid = KE.mission.fareBaseFor("cargo", order250)
+  local fare250 = KE.mission.fareBaseFor("cargo", order250, 0)
+  local fare20 = KE.mission.fareBaseFor("cargo", order20, 0)
+  local exp250 = math.floor(baseCargo * (1 + (250 / 250) * 10 / 100) + 0.5)
+  local exp20 = math.floor(baseCargo * (1 + (20 / 250) * 10 / 100) + 0.5)
+  local mapKey = KE.mission.currentMapKey()
+  local route = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local genMin = KE.mission.makeOrder(route, "delivery", mapKey)
+  local minOk = genMin ~= nil and genMin.weight_kg == 20
+  math.random = function(a, b) if a then return b end return 0.5 end
+  local genMax = KE.mission.makeOrder(route, "delivery", mapKey)
+  local maxOk = genMax ~= nil and genMax.weight_kg == 250
+  math.random = function() return 0 end
+  local genZero = KE.mission.makeOrder(route, "delivery", mapKey)
+  math.random = realR
+  local zeroOk = genZero ~= nil and genZero.weight_kg == 20
+  report("cargo_weight_bonus_fare",
+    noPid == baseCargo and fare250 == exp250 and fare20 == exp20
+      and minOk and maxOk and zeroOk,
+    "noPid=" .. tostring(noPid) .. " f250=" .. tostring(fare250) .. " exp=" .. tostring(exp250)
+      .. " f20=" .. tostring(fare20) .. " exp20=" .. tostring(exp20)
+      .. " min=" .. tostring(genMin and genMin.weight_kg)
+      .. " max=" .. tostring(genMax and genMax.weight_kg)
+      .. " zero=" .. tostring(genZero and genZero.weight_kg))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  local fresh = profile_parts(0)
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 100, "P", "D")
+  math.random = realR
+  local st = state_ref().mission_stats["Driver0"]
+  local shown1 = st ~= nil and st.offers_shown == 1 and st.offers_accepted == 0
+  advance(2)
+  ke_onTick()
+  st = state_ref().mission_stats["Driver0"]
+  local noDouble = st ~= nil and st.offers_shown == 1
+  local offer = parse_offer_list(last_event_for(0, "offers|")).offers[1]
+  ke_onMissionAccept(0, tostring(offer and offer.id or ""))
+  st = state_ref().mission_stats["Driver0"]
+  local accepted1 = st ~= nil and st.offers_accepted == 1
+  ke_onMissionAbandon(0, "")
+  st = state_ref().mission_stats["Driver0"]
+  local cancel1 = st ~= nil and st.cancel_driver == 1
+  local prof = profile_parts(0)
+  local fieldsOk = #prof == 12 and prof[10] == "100" and prof[11] == "100" and prof[12] == "50"
+  local fileText = read_file(statsFile)
+  local persisted = fileText:find('"offers_shown":1', 1, true) ~= nil
+    and fileText:find('"offers_accepted":1', 1, true) ~= nil
+    and fileText:find('"cancel_driver":1', 1, true) ~= nil
+    and fileText:find('"cancel_client":0', 1, true) ~= nil
+  ke_onInit()
+  local profReload = profile_parts(0)
+  local reloadOk = #profReload == 12 and profReload[10] == "100"
+    and profReload[11] == "100" and profReload[12] == "50"
+  report("mission_rates_profile_fields_and_persistence",
+    #fresh == 12 and fresh[10] == "50" and fresh[11] == "50" and fresh[12] == "50"
+      and shown1 and noDouble and accepted1 and cancel1 and fieldsOk and persisted and reloadOk,
+    "fresh=" .. tostring(#fresh) .. "/" .. tostring(fresh[10]) .. "/"
+      .. tostring(fresh[11]) .. "/" .. tostring(fresh[12])
+      .. " shown=" .. tostring(st and st.offers_shown)
+      .. " accepted=" .. tostring(st and st.offers_accepted)
+      .. " cancel=" .. tostring(st and st.cancel_driver)
+      .. " prof=" .. tostring(prof[10]) .. "/" .. tostring(prof[11]) .. "/" .. tostring(prof[12]))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  local function measure(shown, accepted, cancelDriver)
+    setup_world()
+    reset_market()
+    state_ref().mission_stats = {}
+    state_ref().mission_stats["Driver0"] = {
+      total = 0, score = 0, stars_sum = 0, best_streak = 0, streak = 0, failures = 0,
+      tariff = "taxi", recent = {}, offers_shown = shown, offers_accepted = accepted,
+      cancel_driver = cancelDriver, cancel_client = 0,
+    }
+    local realR = math.random
+    math.random = function(a) if a then return a end return 0.5 end
+    local before = os.time()
+    ke_onMissionStart(0, "taxi|150|covet")
+    contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 100, "P", "D")
+    math.random = realR
+    local m = state_ref().missions[0]
+    local _, _, prio = KE.mission.playerRates(KE.mission.playerKey(0))
+    return m and m.next_offer_at and (m.next_offer_at - before) or -1, prio
+  end
+  local spacing100, p100 = measure(1000, 1000, 0)
+  local spacing50, p50 = measure(1000, 1, 0)
+  local spacing0, p0 = measure(1000, 1, 1)
+  report("priority_affects_offer_spacing",
+    p100 == 100 and math.abs(spacing100 - 4.5) < 0.001
+      and p50 == 50 and math.abs(spacing50 - 6) < 0.001
+      and p0 == 0 and math.abs(spacing0 - 7.5) < 0.001,
+    "p100=" .. tostring(p100) .. " s=" .. tostring(spacing100)
+      .. " p50=" .. tostring(p50) .. " s=" .. tostring(spacing50)
+      .. " p0=" .. tostring(p0) .. " s=" .. tostring(spacing0))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local m = state_ref().missions[0]
+  state_ref().mission_orders[9999] = {
+    id = 9999, reserved_by = 0, format = "taxi",
+    map_key = KE.mission.currentMapKey(), expires_at = os.time() + 300,
+  }
+  if m then m.chained_order_id = 9999 end
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  math.random = realR
+  local abandonedNoShow = last_event_for(0, "abandoned|no_show") ~= nil
+  local noEnd = last_event_for(0, "end|") == nil
+  local cleared = state_ref().missions[0] == nil
+  local releaseOk = state_ref().mission_orders[9999] ~= nil
+    and state_ref().mission_orders[9999].reserved_by == nil
+  local st = state_ref().mission_stats["Driver0"]
+  local statsOk = st ~= nil and st.cancel_client == 1
+    and (st.total or 0) == 0 and (st.failures or 0) == 0
+  local prof = profile_parts(0)
+  local profOk = prof[2] == "0" and prof[6] == "0"
+  report("no_show_abandons_without_failure",
+    sp ~= nil and abandonedNoShow and noEnd and cleared and releaseOk and statsOk and profOk,
+    "abandoned=" .. tostring(abandonedNoShow) .. " end=" .. tostring(not noEnd)
+      .. " cleared=" .. tostring(cleared) .. " released=" .. tostring(releaseOk)
+      .. " cancel_client=" .. tostring(st and st.cancel_client)
+      .. " total=" .. tostring(st and st.total) .. " failures=" .. tostring(st and st.failures))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("events_enabled=1\nno_show_chance=0\naddress_change_chance=15\nmulti_stop_enabled=0\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  KE.mission.addRoute({
+    pickup = { x = 100, y = 250, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 900, y = 300, z = 5 }, destination = "D2",
+    distance = 1500, eta = 120, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  math.random = realR
+  local retarget = last_event_for(0, "retarget|")
+  local rp = split_payload(retarget)
+  local loaded = last_event_for(0, "loaded|")
+  local lp = split_payload(loaded)
+  local m = state_ref().missions[0]
+  local oldFare = sp and sp.fare or 0
+  local newFare = math.floor(oldFare * 1.1 + 0.5)
+  local straight = math.sqrt((900 - 100) * (900 - 100) + (300 - 200) * (300 - 200))
+  local expDist = KE.mission.clampRouteDistance(straight * 1.3, straight)
+  local expEta = math.max(10, math.min(1800, math.floor(expDist / 12 + 0.5)))
+  local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.7 or 1)))
+  report("address_change_retargets_destination_and_fare",
+    sp ~= nil and retarget ~= nil and rp[1] == "retarget"
+      and rp[2] == "900.0" and rp[3] == "300.0" and rp[4] == "5.0"
+      and rp[5] == "D2" and tonumber(rp[6]) == newFare
+      and tonumber(rp[7]) == expTrip
+      and loaded ~= nil and lp[2] == "900.0" and lp[3] == "300.0"
+      and lp[4] == "5.0" and lp[5] == "D2"
+      and m ~= nil and m.stage == "to_dropoff" and m.dropoff.x == 900
+      and m.dropoff.y == 300 and m.destination == "D2" and m.fare_base == newFare
+      and m.eta == expEta and m.trip_limit == expTrip
+      and math.abs((tonumber(m.distance) or 0) - expDist) < 0.01,
+    "retarget=" .. tostring(retarget and retarget.data)
+      .. " loaded=" .. tostring(loaded and loaded.data)
+      .. " fare=" .. tostring(m and m.fare_base) .. " exp=" .. tostring(newFare)
+      .. " trip=" .. tostring(m and m.trip_limit) .. " expTrip=" .. tostring(expTrip))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  KE.mission.addRoute({
+    pickup = { x = 500, y = 200, z = 5 }, pickup_label = "ViaP",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 200, eta = 60, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  math.random = realR
+  local loaded = last_event_for(0, "loaded|")
+  local lp = split_payload(loaded)
+  local m = state_ref().missions[0]
+  local viaOk = loaded ~= nil and lp[2] == "500.0" and lp[3] == "200.0"
+    and lp[4] == "5.0" and lp[5] == "ViaP"
+    and m ~= nil and m.stage == "to_dropoff" and type(m.legs) == "table"
+    and #m.legs == 2 and m.leg_index == 1
+    and m.legs[1].label == "ViaP" and m.legs[2].label == "D1"
+  local tripDeadlineBefore = m and m.trip_deadline
+  local tripLimitBefore = m and m.trip_limit
+  set_vehicle(0, 500, 200, 5)
+  ke_onMissionArrive(0, "500.0|200.0|5.0")
+  m = state_ref().missions[0]
+  local viaArriveOk = m ~= nil and m.stage == "unloading"
+    and m.arrived_at == os.time() and m.load_deadline ~= nil
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  m = state_ref().missions[0]
+  local legEv = last_event_for(0, "leg|")
+  local legP = split_payload(legEv)
+  -- Intermediate multi-stop legs keep the original trip timer and limit:
+  -- the timer is intentionally not restarted or recalculated per leg.
+  local midOk = m ~= nil and m.stage == "to_dropoff" and m.leg_index == 2
+    and last_event_for(0, "end|") == nil
+    and legEv ~= nil and legP[2] == "700.0" and legP[3] == "200.0"
+    and legP[4] == "5.0" and legP[5] == "D1"
+    and m.trip_deadline == tripDeadlineBefore
+    and m.trip_limit == tripLimitBefore
+  set_vehicle(0, 700, 200, 5)
+  ke_onMissionArrive(0, "700.0|200.0|5.0")
+  m = state_ref().missions[0]
+  local finalArriveOk = m ~= nil and m.stage == "unloading"
+    and m.arrived_at == os.time()
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local finishOk = endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
+    and state_ref().missions[0] == nil
+  report("multi_stop_route_intermediate_leg_and_final_finish",
+    sp ~= nil and viaOk and viaArriveOk and midOk and finalArriveOk and finishOk,
+    "loaded=" .. tostring(loaded and loaded.data) .. " leg=" .. tostring(legEv and legEv.data)
+      .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("chaining_enabled=1\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 3900, y = 200, z = 5 }, destination = "D1",
+    distance = 3800, eta = 100, map_key = mapKey,
+  })
+  local r2 = KE.mission.addRoute({
+    pickup = { x = 3950, y = 200, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 4300, y = 200, z = 5 }, destination = "D2",
+    distance = 450, eta = 80, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  local o2 = KE.mission.makeOrder(r2, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  math.random = realR
+  local m = state_ref().missions[0]
+  local reserved = m ~= nil and m.stage == "unloading"
+    and m.chained_order_id == o2.id
+    and m.seen_orders ~= nil and m.seen_orders[o2.id] == true
+    and state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == 0
+  set_vehicle(1, 3950, 200, 5)
+  local otherPick = KE.mission.findOrder(1, { format = "taxi", seen_orders = {} })
+  local hiddenFromOther = otherPick == nil
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local evList = mission_events()
+  local lastEv = evList[#evList] or ""
+  local prevEv = evList[#evList - 1] or ""
+  local endEv = last_event_for(0, "end|")
+  local newStartEv = last_event_for(0, "start|")
+  local nsp = parse_start(newStartEv)
+  local newM = state_ref().missions[0]
+  local marketGone = state_ref().mission_orders[o2.id] == nil
+  local st = state_ref().mission_stats["Driver0"]
+  local acceptedCount = st and tonumber(st.offers_accepted) or -1
+  local chainOk = newM ~= nil and newM.stage == "to_pickup"
+    and newM.pickup.x == 3950 and newM.dropoff.x == 4300
+    and newM.destination == "D2" and newM.fare_base == nsp.fare
+    and newM.wait_limit >= 30 and nsp.wait_limit == newM.wait_limit + 30
+    and newM.wait_soft_deadline == os.time() + newM.wait_limit
+    and newM.wait_deadline == newM.wait_soft_deadline + 30
+    and type(newM.penalties) == "table" and #newM.penalties == 0
+    and newM.active_timeout ~= nil and newM.loading_timeout ~= nil
+  report("chaining_reserves_and_auto_starts_next_order",
+    sp ~= nil and reserved and hiddenFromOther and marketGone
+      and prevEv:find("^end|") ~= nil and lastEv:find("^start|") ~= nil
+      and endEv ~= nil and newStartEv ~= nil and chainOk and acceptedCount == 1,
+    "reserved=" .. tostring(reserved) .. " hidden=" .. tostring(hiddenFromOther)
+      .. " gone=" .. tostring(marketGone) .. " prev=" .. prevEv
+      .. " last=" .. lastEv:sub(1, 60) .. " accepted=" .. tostring(acceptedCount)
+      .. " newM=" .. tostring(newM ~= nil))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("chaining_enabled=1\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 3900, y = 200, z = 5 }, destination = "D1",
+    distance = 3800, eta = 100, map_key = mapKey,
+  })
+  local r2 = KE.mission.addRoute({
+    pickup = { x = 3950, y = 200, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 4300, y = 200, z = 5 }, destination = "D2",
+    distance = 450, eta = 80, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  local o2 = KE.mission.makeOrder(r2, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  math.random = realR
+  local reservedBefore = state_ref().missions[0] ~= nil
+    and state_ref().missions[0].chained_order_id == o2.id
+    and state_ref().mission_orders[o2.id].reserved_by == 0
+  local function count_starts()
+    local n = 0
+    for _, ev in ipairs(mission_events()) do
+      if ev:find("^start|") then n = n + 1 end
+    end
+    return n
+  end
+  local startsBefore = count_starts()
+  ke_onMissionAbandon(0, "")
+  local abandonEnd = last_event_for(0, "end|")
+  local ap = split_payload(abandonEnd)
+  local released = state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == nil
+  local noStartForFail = count_starts() == startsBefore
+  local cleared = state_ref().missions[0] == nil
+  set_vehicle(1, 3950, 200, 5)
+  local otherCanTakeReleased = KE.mission.findOrder(1, { format = "taxi", seen_orders = {} })
+  local releasedToMarket = otherCanTakeReleased ~= nil
+    and otherCanTakeReleased.id == o2.id
+  local discReserved = false
+  local discChecked = false
+  state_ref().mission_orders[o2.id].reserved_by = 0
+  state_ref().missions[0] = {
+    format = "taxi", tariff = "comfort", stage = "unloading",
+    chained_order_id = o2.id, started_at = os.time(), accepted_at = os.time(),
+    stars = 5, damage_pct = 0, penalties = {},
+  }
+  ke_onPlayerDisconnect(0)
+  discChecked = true
+  discReserved = state_ref().missions[0] == nil
+    and state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == nil
+  report("chaining_releases_reservation_on_failure",
+    reservedBefore and abandonEnd ~= nil and ap[6] == "abandoned"
+      and released and releasedToMarket and noStartForFail and cleared
+      and discChecked and discReserved,
+    "reserved=" .. tostring(reservedBefore) .. " end=" .. tostring(abandonEnd and abandonEnd.data)
+      .. " released=" .. tostring(released) .. " market=" .. tostring(releasedToMarket)
+      .. " noStart=" .. tostring(noStartForFail)
+      .. " cleared=" .. tostring(cleared) .. " disconnect=" .. tostring(discReserved))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+-- =====================================================================
+-- 6. AUDIT FIXES: RESERVATION ACCESS, RELEASE ON RACE/TIMEOUTS, ZERO FEE,
+--    FAR RETARGET, WAIT BONUS WITH TOTAL DAMAGE, BATCHED STATS WRITES
+-- =====================================================================
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("pickup_grace=30\npickup_late_fee=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  math.random = realR
+  advance(31)
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  events = {}
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local m = state_ref().missions[0]
+  local stateEv = last_event_for(0, "state|")
+  local penaltiesEmpty = m ~= nil and type(m.penalties) == "table" and #m.penalties == 0
+  report("late_pickup_zero_fee_no_penalty_or_state",
+    sp ~= nil and m ~= nil and m.stage == "loading"
+      and m.fare_base == sp.fare and penaltiesEmpty and stateEv == nil,
+    "fare=" .. tostring(m and m.fare_base) .. " orig=" .. tostring(sp and sp.fare)
+      .. " state=" .. tostring(stateEv and stateEv.data)
+      .. " penalties=" .. tostring(m and type(m.penalties) == "table" and #m.penalties))
+  os.remove(configPath)
+  ke_module().mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("waiting_free_seconds=10\nwaiting_pay_per_sec=2\nloading_timeout=45\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "delivery", 400, "pickup",
+    { px = 300, py = 400, dx = 700, dy = 400, dist = 600, eta = 120 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  advance(20)
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local m = state_ref().missions[0]
+  local waitBonus = m and (tonumber(m.wait_bonus) or 0) or 0
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "15"); advance(1)
+  m = state_ref().missions[0]
+  local dmg100 = m ~= nil and tonumber(m.damage_pct) == 100
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("delivery_full_damage_negates_wait_bonus",
+    sp ~= nil and waitBonus > 0 and dmg100 and endEv ~= nil
+      and ep[1] == "end" and ep[6] == "completed"
+      and tonumber(ep[2]) == 0,
+    "bonus=" .. tostring(waitBonus) .. " dmg100=" .. tostring(dmg100)
+      .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  ke_module().mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("events_enabled=1\nno_show_chance=0\naddress_change_chance=15\n"
+    .. "multi_stop_enabled=1\nmulti_stop_chance=50\n")
+  events = {}
+  local KE = ke_module()
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 80, map_key = mapKey,
+  })
+  KE.mission.addRoute({
+    pickup = { x = 100, y = 250, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 2500, y = 200, z = 5 }, destination = "FarD",
+    distance = 3000, eta = 400, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  math.random = function(a, b) if a then return a end return 0 end
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  math.random = realR
+  local retarget = last_event_for(0, "retarget|")
+  local rp = split_payload(retarget)
+  local loaded = last_event_for(0, "loaded|")
+  local lp = split_payload(loaded)
+  local m = state_ref().missions[0]
+  local straight = math.sqrt((2500 - 100) * (2500 - 100))
+  local expDist = KE.mission.clampRouteDistance(straight * 1.3, straight)
+  local expEta = math.max(10, math.min(1800, math.floor(expDist / 12 + 0.5)))
+  local expTrip = math.max(20, math.ceil(expEta))
+  local noLegEv = last_event_for(0, "leg|") == nil
+  report("address_change_long_retarget_updates_eta_trip_and_cancels_multistop",
+    sp ~= nil and retarget ~= nil and rp[1] == "retarget"
+      and rp[5] == "FarD" and tonumber(rp[7]) == expTrip
+      and loaded ~= nil and lp[2] == "2500.0" and lp[5] == "FarD"
+      and m ~= nil and m.stage == "to_dropoff" and m.legs == nil
+      and noLegEv and m.trip_limit == expTrip
+      and m.trip_limit > (sp.trip_limit or 0)
+      and m.eta == expEta and math.abs((tonumber(m.distance) or 0) - expDist) < 0.01
+      and m.trip_deadline == os.time() + expTrip,
+    "retarget=" .. tostring(retarget and retarget.data)
+      .. " loaded=" .. tostring(loaded and loaded.data)
+      .. " trip=" .. tostring(m and m.trip_limit) .. " exp=" .. tostring(expTrip)
+      .. " old=" .. tostring(sp and sp.trip_limit) .. " eta=" .. tostring(m and m.eta))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config("chaining_enabled=1\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 3900, y = 200, z = 5 }, destination = "D1",
+    distance = 3800, eta = 100, map_key = mapKey,
+  })
+  local r2 = KE.mission.addRoute({
+    pickup = { x = 3950, y = 200, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 4300, y = 200, z = 5 }, destination = "D2",
+    distance = 450, eta = 80, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  local o2 = KE.mission.makeOrder(r2, "taxi", mapKey)
+  set_vehicle(0, 100, 200, 5)
+  set_vehicle(1, 3950, 200, 5)
+  ke_onMissionStart(0, "taxi|150|covet")
+  ke_onMissionStart(1, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  KE.mission.refreshOffers(1, state_ref().missions[1])
+  local m1 = state_ref().missions[1]
+  local bHasO2 = false
+  for _, oid in ipairs(m1.offers or {}) do if oid == o2.id then bHasO2 = true end end
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local m0 = state_ref().missions[0]
+  local reserved = m0 ~= nil and m0.chained_order_id == o2.id
+    and state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == 0
+  events = {}
+  local prunedChanged = KE.mission.refreshOffers(1, m1)
+  local bOffersAfter = parse_offer_list(last_event_for(1, "offers|"))
+  local prunedForB = prunedChanged and #m1.offers == 0 and #bOffersAfter.offers == 0
+  -- Put the reserved order back into B's cached offer list to exercise the
+  -- explicit accept guard, not just the refresh filter.
+  m1.offers = { o2.id }
+  events = {}
+  ke_onMissionAccept(1, tostring(o2.id))
+  local bStart = last_event_for(1, "start|")
+  local bStillBrowsing = m1.stage == "browsing" and bStart == nil
+    and #m1.offers == 0
+    and state_ref().mission_orders[o2.id].reserved_by == 0
+  events = {}
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local newM = state_ref().missions[0]
+  local autoStarted = newM ~= nil and newM.stage == "to_pickup"
+    and newM.pickup.x == 3950 and newM.dropoff.x == 4300
+    and newM.destination == "D2"
+    and state_ref().mission_orders[o2.id] == nil
+    and last_event_for(0, "end|") ~= nil
+    and last_event_for(0, "start|") ~= nil
+  report("chaining_reservation_blocks_other_player",
+    bHasO2 and reserved and prunedForB and bStillBrowsing and autoStarted,
+    "bHasO2=" .. tostring(bHasO2) .. " reserved=" .. tostring(reserved)
+      .. " pruned=" .. tostring(prunedForB) .. " bBlocked=" .. tostring(bStillBrowsing)
+      .. " auto=" .. tostring(autoStarted))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+local function chain_scene_to_unloading(cfgText)
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}
+  write_mission_config(cfgText or "chaining_enabled=1\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 3900, y = 200, z = 5 }, destination = "D1",
+    distance = 3800, eta = 100, map_key = mapKey,
+  })
+  local r2 = KE.mission.addRoute({
+    pickup = { x = 3950, y = 200, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 4300, y = 200, z = 5 }, destination = "D2",
+    distance = 450, eta = 80, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  local o2 = KE.mission.makeOrder(r2, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  math.random = realR
+  local m0 = state_ref().missions[0]
+  local reserved = m0 ~= nil and m0.chained_order_id == o2.id
+    and state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == 0
+  return m0, o2, reserved, KE
+end
+
+do
+  local m0, o2, reserved, KE = chain_scene_to_unloading("chaining_enabled=1\n")
+  local stRace = state_ref()
+  local oldPhase, oldRaceStartTime, oldParticipants = stRace.phase, stRace.race_start_time, stRace.participants
+  stRace.phase = "racing"
+  stRace.race_start_time = os.time()
+  stRace.participants = { [0] = { name = "Driver0" } }
+  events = {}
+  ke_onTick()
+  local released = state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == nil
+  local cleared = state_ref().missions[0] == nil
+  local abandoned = last_event_for(0, "abandoned|abandoned") ~= nil
+  stRace.phase = oldPhase
+  stRace.race_start_time = oldRaceStartTime
+  stRace.participants = oldParticipants or {}
+  report("chaining_reservation_released_on_race_cancel",
+    m0 ~= nil and reserved and released and cleared and abandoned,
+    "reserved=" .. tostring(reserved) .. " released=" .. tostring(released)
+      .. " cleared=" .. tostring(cleared) .. " abandoned=" .. tostring(abandoned))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local m0, o2, reserved, KE = chain_scene_to_unloading("chaining_enabled=1\n")
+  advance(46)
+  events = {}
+  ke_onTick()
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local loadEnded = endEv ~= nil and ep[6] == "load_timeout"
+  local loadReleased = state_ref().mission_orders[o2.id] ~= nil
+    and state_ref().mission_orders[o2.id].reserved_by == nil
+  local loadCleared = state_ref().missions[0] == nil
+  os.remove(configPath)
+  KE.mission.loadConfig()
+
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("chaining_enabled=1\nactive_timeout=60\nloading_timeout=120\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 3900, y = 200, z = 5 }, destination = "D1",
+    distance = 3800, eta = 100, map_key = mapKey,
+  })
+  local r2 = KE.mission.addRoute({
+    pickup = { x = 3950, y = 200, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 4300, y = 200, z = 5 }, destination = "D2",
+    distance = 450, eta = 80, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local o1b = KE.mission.makeOrder(r1, "taxi", mapKey)
+  local o2b = KE.mission.makeOrder(r2, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1b.id))
+  local sp2 = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp2.px, sp2.py, sp2.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp2.px, sp2.py, sp2.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp2.dx, sp2.dy, sp2.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp2.dx, sp2.dy, sp2.dz))
+  math.random = realR
+  local m0b = state_ref().missions[0]
+  local reservedB = m0b ~= nil and m0b.chained_order_id == o2b.id
+    and state_ref().mission_orders[o2b.id].reserved_by == 0
+  advance(61)
+  events = {}
+  ke_onTick()
+  local endEv2 = last_event_for(0, "end|")
+  local ep2 = split_payload(endEv2)
+  local activeEnded = endEv2 ~= nil and ep2[6] == "timeout"
+  local activeReleased = state_ref().mission_orders[o2b.id] ~= nil
+    and state_ref().mission_orders[o2b.id].reserved_by == nil
+  local activeCleared = state_ref().missions[0] == nil
+  report("chaining_reservation_released_on_load_and_active_timeout",
+    m0 ~= nil and reserved and loadEnded and loadReleased and loadCleared
+      and reservedB and activeEnded and activeReleased and activeCleared,
+    "resInstall=" .. tostring(reserved) .. " loadEnd=" .. tostring(endEv and endEv.data)
+      .. " loadRel=" .. tostring(loadReleased) .. " reservedB=" .. tostring(reservedB)
+      .. " activeEnd=" .. tostring(endEv2 and endEv2.data)
+      .. " activeRel=" .. tostring(activeReleased))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  local st = state_ref()
+  st.phase = "idle"
+  st.participants = {}
+  st.mission_stats = {}
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  events = {}
+  os.remove(statsFile)
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 100, "P", "D")
+  math.random = realR
+  local stOffer = state_ref().mission_stats["Driver0"]
+  local dirtyAfterOffer = state_ref().mission_stats_dirty == true
+    and stOffer ~= nil and stOffer.offers_shown == 1
+  local fileAfterOffer = read_file(statsFile)
+  local noImmediateWrite = fileAfterOffer == ""
+  ke_onMissionAbandon(0, "")
+  advance(5)
+  ke_onTick()
+  local noEarlyFlush = read_file(statsFile) == ""
+  advance(5)
+  ke_onTick()
+  local afterFlush = read_file(statsFile)
+  local flushed = afterFlush:find('"name":"Driver0"', 1, true) ~= nil
+    and afterFlush:find('"offers_shown":1', 1, true) ~= nil
+    and state_ref().mission_stats_dirty == false
+  report("offers_shown_stats_flush_batched",
+    dirtyAfterOffer and noImmediateWrite and noEarlyFlush and flushed,
+    "dirty=" .. tostring(dirtyAfterOffer) .. " fileAfterOffer=" .. tostring(fileAfterOffer)
+      .. " early=" .. tostring(noEarlyFlush) .. " flushed=" .. tostring(flushed)
+      .. " file=" .. tostring(afterFlush))
 end
 
 -- Module flag gates every handler and tick.
