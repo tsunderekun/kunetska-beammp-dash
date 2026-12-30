@@ -895,8 +895,14 @@
   display: grid;
   grid-template-columns: 1fr;
   gap: 8px;
+  max-height: min(420px, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  -webkit-overflow-scrolling: touch;
 }
 .race-preset-card {
+  scroll-margin: 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:

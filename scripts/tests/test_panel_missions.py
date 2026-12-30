@@ -3365,6 +3365,20 @@ run().catch(function (err) {
         self.assertEqual('Delete config “{name}”?',
                          dictionaries['en']['Удалить конфиг «{name}»?'])
 
+    def test_shared_preset_cards_scroll_container(self):
+        self.assertIn('id="race-preset-cards" class="race-preset-cards"',
+                      self.html)
+        self.assertIn('id="mission-preset-cards" class="race-preset-cards"',
+              self.settings_pane)
+        start = self.css.index('.race-preset-cards {')
+        block = self.css[start:self.css.index('}', start)]
+        self.assertIn('overflow-y: auto', block)
+        self.assertIn('max-height:', block)
+        self.assertIn('display: grid', block)
+        card_start = self.css.index('.race-preset-card {')
+        card_block = self.css[card_start:self.css.index('}', card_start)]
+        self.assertIn('scroll-margin: 8px', card_block)
+
     def test_mission_presets_script_markers(self):
         for marker in (
             'missionPresets: []',
