@@ -97,30 +97,32 @@ class HudAccessibilityTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.vue)
 
-    def test_radio_volume_controls_have_accessible_names(self):
+    def test_music_volume_controls_have_accessible_names(self):
         start = self.template.index('class="km-radio"')
         end = self.template.index('<p v-if="missionActionError"', start)
-        block = self.template[start:end]
+        radio = self.template[start:end]
+        for forbidden in ('musicVolume', 'onMusicVolume', 'km-radio-range',
+                          'km-radio-mute'):
+            with self.subTest(radio=forbidden):
+                self.assertNotIn(forbidden, radio)
+        panel_start = self.template.index('class="kst-panel"')
+        panel = self.template[panel_start:self.template.index('</Teleport>', panel_start)]
         for marker in (
-            'class="km-radio-volume"',
-            ":class=\"{ 'km-radio-muted': musicMuted }\"",
-            ':title="t(\'Громкость радио\', \'Radio volume\')"',
-            ':aria-label="t(\'Громкость радио\', \'Radio volume\')"',
-            ':aria-valuetext="`${musicVolume}%`"',
+            "t('Громкость музыки', 'Music volume')",
             ':aria-label="t(\'Выключить музыку\', \'Mute music\')"',
             ":title=\"musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')\"",
             ':aria-pressed="musicMuted"',
+            ':aria-valuetext="`${musicVolume}%`"',
         ):
             with self.subTest(marker=marker):
-                self.assertIn(marker, block)
-        self.assertNotIn(':aria-label="musicMuted', block)
+                self.assertIn(marker, panel)
+        self.assertNotIn(':aria-label="musicMuted', panel)
 
     def test_coarse_pointer_targets_are_at_least_44px(self):
         self.assertIn('@media (pointer: coarse)', self.style)
         start = self.style.index('@media (pointer: coarse)')
         block = self.style[start:]
-        for selector in ('.km-radio-mute', '.kst-music-mute', '.km-radio-range',
-                         '.kst-range', '.kst-music-hint'):
+        for selector in ('.kst-music-mute', '.kst-range', '.kst-music-hint'):
             with self.subTest(selector=selector):
                 self.assertIn(selector, block)
         for marker in ('width: 44px;', 'height: 44px;', 'min-height: 44px;',
@@ -136,8 +138,6 @@ class HudAccessibilityTests(unittest.TestCase):
             '.kl-work-tile:focus-visible',
             '.kl-recover:focus-visible',
             '.kl-propose:focus-visible',
-            '.km-radio-mute:focus-visible',
-            '.km-radio-range:focus-visible',
             '.kst-range:focus-visible',
             '.kst-music-mute:focus-visible',
             '.kst-music-hint:focus-visible',

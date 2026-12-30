@@ -153,7 +153,10 @@ class HudSettingsTests(unittest.TestCase):
         for marker in ('musicVolume', 'onMusicVolume', 'toggleMusicMute',
                        'km-radio-mute', 'km-radio-range'):
             with self.subTest(radio=marker):
-                self.assertIn(marker, radio)
+                self.assertNotIn(marker, radio)
+        for marker in ('musicVolume', 'onMusicVolume', 'toggleMusicMute'):
+            with self.subTest(panel_marker=marker):
+                self.assertIn(marker, panel)
 
     def test_settings_panel_has_the_position_choice(self):
         for marker in (

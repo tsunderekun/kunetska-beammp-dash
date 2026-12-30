@@ -123,12 +123,10 @@
     <!-- Screen: Work (solo taxi/delivery missions). -->
     <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
       <div v-if="modulesMissions && radioAvailable && hudPrefs.showMusic" class="km-radio" role="group" :aria-label="t('Радио водителя', 'Driver radio')">
-        <div class="km-radio-row"><button type="button" class="km-radio-btn" :aria-label="t('Предыдущий трек', 'Previous track')" :title="t('Предыдущий трек', 'Previous track')" @click="radioStep(-1)">‹</button>
+        <button type="button" class="km-radio-btn" :aria-label="t('Предыдущий трек', 'Previous track')" :title="t('Предыдущий трек', 'Previous track')" @click="radioStep(-1)">‹</button>
         <button type="button" class="km-radio-btn" :aria-label="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" :title="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" @click="toggleRadio">{{ radioPlaying ? '⏸' : '▶' }}</button>
         <button type="button" class="km-radio-btn" :aria-label="t('Следующий трек', 'Next track')" :title="t('Следующий трек', 'Next track')" @click="radioStep(1)">›</button>
-        <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span></div>
-        <div class="km-radio-volume" :class="{ 'km-radio-muted': musicMuted }" :title="t('Громкость радио', 'Radio volume')"><button type="button" class="km-radio-mute" :class="{ 'km-radio-mute-off': musicMuted }" :title="musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')" :aria-label="t('Выключить музыку', 'Mute music')" :aria-pressed="musicMuted" @click="toggleMusicMute"
-        ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path v-if="!musicMuted" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path v-else d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button><input class="km-radio-range" type="range" min="0" max="100" step="1" :value="musicVolume" :aria-label="t('Громкость радио', 'Radio volume')" :aria-valuetext="`${musicVolume}%`" @input="onMusicVolume" /><span class="km-radio-val">{{ musicVolume }}%</span></div>
+        <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span>
       </div>
       <p v-if="missionActionError" class="km-action-error" role="status">{{ missionActionError }}</p>
       <div class="kl-work-content">

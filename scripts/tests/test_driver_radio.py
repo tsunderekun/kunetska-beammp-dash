@@ -251,20 +251,24 @@ assert.ok(commands.every(cmd => cmd === 'ke_radio_request()' || cmd === 'ke_uiHa
         block = app_vue[start:end]
         self.assertEqual(3, block.count('km-radio-btn'),
                          'driver radio keeps exactly prev/play-pause/next buttons')
+        for forbidden in ('km-radio-volume', 'km-radio-range', 'km-radio-mute',
+                          'musicVolume', 'onMusicVolume', 'toggleMusicMute'):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, block)
         for marker in (
-            'km-radio-volume', 'km-radio-mute', 'km-radio-range',
-            'type="range"', ':value="musicVolume"',
-            ":aria-label=\"t('Громкость радио', 'Radio volume')\"",
-            ':aria-valuetext="`${musicVolume}%`"',
-            '@input="onMusicVolume"', '{{ musicVolume }}%',
-            '@click="toggleMusicMute"', ':aria-pressed="musicMuted"',
-            ":class=\"{ 'km-radio-muted': musicMuted }\"",
-            ":class=\"{ 'km-radio-mute-off': musicMuted }\"",
-            ":aria-label=\"t('Выключить музыку', 'Mute music')\"",
-            ":title=\"musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')\"",
+            'km-radio-volume', 'km-radio-range', 'km-radio-mute',
         ):
             with self.subTest(marker=marker):
-                self.assertIn(marker, block)
+                self.assertNotIn(marker, app_vue)
+        for marker in (
+            'class="kst-range" type="range" min="0" max="100" step="1"',
+            'class="kst-music-mute"',
+            ':value="musicVolume"',
+            '@input="onMusicVolume"',
+            '@click="toggleMusicMute"',
+        ):
+            with self.subTest(settings_marker=marker):
+                self.assertIn(marker, app_vue)
         self.assertNotIn('shuffle', block.lower())
         self.assertNotIn('shuffle', app_vue.lower())
         self.assertNotIn('перемеш', block.lower())
