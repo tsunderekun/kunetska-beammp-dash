@@ -56,6 +56,14 @@ NEW_KEYS = (
     'Сервер не смог выполнить изменение маршрутов',
     'Удалено маршрутов: {count}.',
     'Операция выполнена, но список не обновился — нажмите «Обновить».',
+    'Карт:',
+    'Маршрутов:',
+    'Кольцевых:',
+    'Линейных:',
+    'маршрутов',
+    'карт',
+    '≈ оценка',
+    'Остановок:',
 )
 
 
@@ -924,18 +932,31 @@ class BusRoutesUiTests(unittest.TestCase):
         cls.pane = cls.html[start:settings_start]
 
     def test_markup_card_controls_and_columns(self):
-        self.assertIn('id="p0-bus-routes-card"', self.pane)
+        self.assertIn('<details class="card ev-tracks-card" id="p0-bus-routes-card" open>',
+                      self.pane)
+        self.assertIn('<summary class="ev-tracks-fold-head">', self.pane)
+        self.assertIn('id="p0-bus-routes-fold-meta"', self.pane)
+        self.assertIn('class="ev-tracks-fold-body"', self.pane)
+        self.assertIn('ev-tracks-tools-row', self.pane)
+        self.assertIn('ev-tracks-summary', self.pane)
+        self.assertIn('class="ev-tracks-list"', self.pane)
         self.assertIn('id="p0-bus-routes-refresh"', self.pane)
         self.assertIn('id="p0-bus-routes-clear"', self.pane)
         self.assertIn('data-p0-min-role="operator"', self.pane)
         self.assertIn('id="p0-bus-routes-body"', self.pane)
+        self.assertIn('id="p0-bus-routes-readonly"', self.pane)
         self.assertIn('id="p0-bus-routes-note"', self.pane)
-        for label in ('Маршруты автобуса', 'Очистить все', 'Остановки', 'Использований', 'Действия'):
+        for label in ('Маршруты автобуса', 'Очистить все', 'Карт:', 'Маршрутов:',
+                      'Кольцевых:', 'Линейных:'):
             with self.subTest(label=label):
                 self.assertIn(label, self.pane)
         self.assertIn('data-i18n="Маршруты автобуса"', self.pane)
         self.assertIn('data-i18n="Очистить все"', self.pane)
-        self.assertIn('.p0-bus-stops', self.css)
+        card_start = self.pane.index(
+            '<details class="card ev-tracks-card" id="p0-bus-routes-card"')
+        self.assertNotIn('<table', self.pane[card_start:])
+        self.assertIn('.p0-bus-route-stops', self.css)
+        self.assertIn('#pane-missions .ev-track-icon-btn', self.css)
 
     def test_new_keys_exist_in_all_locales(self):
         dictionaries = {}
@@ -987,6 +1008,11 @@ class BusRoutesUiTests(unittest.TestCase):
             "action === 'bus-routes-retry'",
             "p0DeleteBusRoute(el.getAttribute('data-id'), el)",
             "data-p0-action=\"bus-route-delete\"",
+            "bus-route-group-toggle",
+            'p0ToggleBusRouteGroup',
+            'ev-track-group',
+            'ev-track-row',
+            'ev-track-icon-btn',
             "p0-bus-routes-refresh",
             "p0-bus-routes-clear",
             "p0-bus-routes-body",
@@ -1022,6 +1048,7 @@ class BusRoutesUiTests(unittest.TestCase):
             '    _loadBusRoutes: p0LoadBusRoutes,\n'
             '    _deleteBusRoute: p0DeleteBusRoute,\n'
             '    _clearBusRoutes: p0ClearBusRoutes,\n'
+            '    _toggleBusRouteGroup: p0ToggleBusRouteGroup,\n'
             '    _busRoutesError: p0BusRoutesErrorMessage,\n'
             '    _busRouteBusy: p0BusRouteBusy,', 1)
         self.assertIn('_deleteBusRoute: p0DeleteBusRoute', source)
@@ -1155,23 +1182,49 @@ function reset(routes) {
   el('p0-bus-routes-refresh').disabled = false
 }
 ;(async function () {
-  // Render: escaping, ring mark, approx, and route_no + map in accessible delete name.
+  // Render: library-style groups/rows, escaping, ring badges, approx badge,
+  // summary/fold-meta and route_no + map in accessible delete name.
   reset()
   P0._renderBusRoutes()
   let html = el('p0-bus-routes-body').innerHTML
   assert.ok(html.indexOf('<img') === -1, html)
   assert.ok(html.indexOf('<script') === -1, html)
   assert.ok(html.indexOf('<b>') === -1, html)
-  assert.ok(html.indexOf('≈ 8К') !== -1, html)
-  assert.ok(html.indexOf('>12К<') !== -1, html)
+  assert.ok(html.indexOf('ev-track-group') !== -1, html)
+  assert.ok(html.indexOf('data-group-key="italy"') !== -1, html)
+  assert.ok(html.indexOf('data-group-key="west_coast_usa"') !== -1, html)
+  assert.ok(html.indexOf('aria-expanded="true"') !== -1, html)
+  assert.ok(html.indexOf('№ 8К') !== -1, html)
+  assert.ok(html.indexOf('№ 12К') !== -1, html)
+  assert.ok(html.indexOf('≈ оценка') !== -1, html)
   assert.ok(html.indexOf('Кольцевой') !== -1, html)
+  assert.ok(html.indexOf('ev-track-row') !== -1, html)
+  assert.ok(html.indexOf('ev-track-icon-btn ev-track-delete') !== -1, html)
   assert.ok(html.indexOf('Main &lt;script&gt;alert(2)&lt;/script&gt; → Park &amp; Ride') !== -1, html)
   assert.ok(html.indexOf('aria-label="Удалить маршрут 7 · west_coast_usa"') !== -1, html)
   assert.ok(html.indexOf('title="Удалить маршрут 8К · italy"') !== -1, html)
   assert.ok(html.indexOf('data-p0-action="bus-route-delete"') !== -1, html)
+  assert.strictEqual(el('p0-bus-routes-fold-meta').textContent, '3 маршрутов · 2 карт')
+  assert.strictEqual(el('p0-bus-routes-maps-count').textContent, '2')
+  assert.strictEqual(el('p0-bus-routes-count').textContent, '3')
+  assert.strictEqual(el('p0-bus-routes-ring-count').textContent, '2')
+  assert.strictEqual(el('p0-bus-routes-linear-count').textContent, '1')
   assert.strictEqual(el('p0-bus-routes-clear').disabled, false)
   assert.strictEqual(el('p0-bus-routes-refresh').disabled, false)
   assert.strictEqual(el('p0-bus-routes-readonly').hidden, true)
+
+  // Groups collapse/expand and keep their state across renders.
+  P0._toggleBusRouteGroup('italy')
+  P0._renderBusRoutes()
+  html = el('p0-bus-routes-body').innerHTML
+  assert.ok(html.indexOf('ev-track-group is-collapsed') !== -1, html)
+  assert.ok(html.indexOf('aria-expanded="false"') !== -1, html)
+  assert.ok(html.indexOf('▸') !== -1, html)
+  P0._toggleBusRouteGroup('italy')
+  P0._renderBusRoutes()
+  html = el('p0-bus-routes-body').innerHTML
+  assert.ok(html.indexOf('ev-track-group is-collapsed') === -1, html)
+  assert.ok(html.indexOf('aria-expanded="true"') !== -1, html)
 
   // Viewer controls.
   state.role = 'viewer'

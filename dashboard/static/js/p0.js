@@ -1584,7 +1584,6 @@
     'p0-season-body': ['Место:', 'Игрок:', 'Очки:'],
     'p0-missions-body': ['Дата:', 'Водитель:', 'Формат:', 'Тариф:', 'Звёзды:', 'Счёт:', 'Дистанция:', 'Время в пути:', 'Итог:', 'Штрафы:'],
     'p0-missions-top-body': ['Водитель:', 'Миссий:', 'Счёт:', 'Средний рейтинг:'],
-    'p0-bus-routes-body': ['№:', 'Тип:', 'Остановки:', 'Карта:', 'Дистанция:', 'Использований:', 'Создан:', ''],
     'modsTableBody': ['', '', '', 'Версия:', 'Размер:', 'Изменён:', 'Статус:', ''],
     'serverPluginsTableBody': ['', 'Описание:', 'Размер:', 'Статус:', '']
   };
@@ -4432,6 +4431,7 @@
   /* ----------------------------------------------------------- bus routes */
 
   var busRoutesRequestSeq = 0;
+  var busRoutesCollapsed = {};
 
   function p0BusStopLabels(route, side) {
     var list = side === 'b' ? route.stops_b : route.stops_a;
@@ -4478,6 +4478,82 @@
     p0BusRoutesNote(msg, 'error');
     if (toastIt) p0Toast(msg, 'error');
     return err;
+  }
+
+  function p0ToggleBusRouteGroup(key) {
+    if (!key) return;
+    var collapsed = !busRoutesCollapsed[key];
+    if (collapsed) busRoutesCollapsed[key] = true;
+    else delete busRoutesCollapsed[key];
+    if (typeof document.querySelectorAll === 'function') {
+      Array.prototype.slice.call(document.querySelectorAll(
+        '#p0-bus-routes-body section.ev-track-group[data-group-key]')).forEach(function (group) {
+        if (!group || group.getAttribute('data-group-key') !== key) return;
+        if (group.classList && typeof group.classList.toggle === 'function') {
+          group.classList.toggle('is-collapsed', collapsed);
+        }
+        var btn = typeof group.querySelector === 'function'
+          ? group.querySelector('.ev-track-group-head') : null;
+        var arrow = typeof group.querySelector === 'function'
+          ? group.querySelector('.ev-track-group-arrow') : null;
+        if (btn) {
+          btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+          btn.title = p0T(collapsed ? 'Развернуть группу' : 'Свернуть группу');
+        }
+        if (arrow) arrow.textContent = collapsed ? '▸' : '▾';
+      });
+    }
+  }
+
+  function p0BusRouteRowHtml(route, canOperate, busy) {
+    var id = route.id !== undefined && route.id !== null ? route.id : '';
+    var kind = route.kind === 'ring' ? p0T('Кольцевой') : p0T('Линейный');
+    var routeNo = route.route_no !== undefined && route.route_no !== null && route.route_no !== ''
+      ? String(route.route_no)
+      : String(route.line_no !== undefined && route.line_no !== null ? route.line_no : id);
+    if (route.kind === 'ring' && routeNo && routeNo.slice(-1) !== 'К') routeNo += 'К';
+    var approx = route.approx === true || route.approx === 1 || route.approx === '1';
+    var mapKey = route.map_key ? String(route.map_key) : '—';
+    var distance = route.distance_a !== undefined ? route.distance_a : route.distance;
+    var created = route.created_at ? p0Date(route.created_at) : '—';
+    var stopsA = p0BusStopsText(route, 'a');
+    var stopsB = p0BusStopsText(route, 'b');
+    var countA = route.stops_a_count !== undefined
+      ? p0Num(route.stops_a_count, 0) : p0BusStopLabels(route, 'a').length;
+    var countB = route.stops_b_count !== undefined
+      ? p0Num(route.stops_b_count, 0) : p0BusStopLabels(route, 'b').length;
+    var deleteAction = p0T('Удалить маршрут {name}').replace('{name}', routeNo + ' · ' + mapKey);
+    var badges = '<span class="ev-track-badge">' + p0Esc(kind) + '</span>' +
+      (approx ? '<span class="ev-track-badge">' + p0Esc(p0T('≈ оценка')) + '</span>' : '');
+    var stopsHtml = '';
+    if (stopsA !== '—' || stopsB !== '—') {
+      stopsHtml = '<div class="p0-bus-route-stops">' +
+        '<div class="p0-bus-route-stop-line" title="' + p0Esc(stopsA) + '">' +
+        '<span class="p0-bus-route-dir">A</span> ' +
+        '<span class="p0-bus-route-stop-text">' + p0Esc(stopsA) + '</span></div>' +
+        '<div class="p0-bus-route-stop-line" title="' + p0Esc(stopsB) + '">' +
+        '<span class="p0-bus-route-dir">B</span> ' +
+        '<span class="p0-bus-route-stop-text">' + p0Esc(stopsB) + '</span></div>' +
+        '</div>';
+    }
+    var metaHtml = '<div class="ev-track-meta">' +
+      '<span>' + p0Esc(p0T('Дистанция:')) + ' ' + p0Esc(p0MissionDistance(distance)) + '</span>' +
+      '<span>' + p0Esc(p0T('Использований:')) + ' ' + p0Esc(p0Num(route.uses, 0)) + '</span>' +
+      '<span>' + p0Esc(p0T('Создан:')) + ' ' + p0Esc(created) + '</span>' +
+      '<span>' + p0Esc(p0T('Остановок:')) + ' ' + p0Esc(String(countA)) + ' / ' +
+      p0Esc(String(countB)) + '</span>' +
+      '</div>';
+    var deleteBtn = '<button type="button" class="ev-track-icon-btn ev-track-delete" ' +
+      'data-p0-action="bus-route-delete" data-id="' + p0Esc(id) + '" ' +
+      'aria-label="' + p0Esc(deleteAction) + '" title="' + p0Esc(deleteAction) + '"' +
+      (canOperate && !busy ? '' : ' disabled') + '>' + P0_ICON_TRASH + '</button>';
+    return '<div class="ev-track-row p0-bus-route-row" data-bus-route-id="' + p0Esc(id) + '">' +
+      '<div class="ev-track-main">' +
+      '<div class="ev-track-title"><strong>' + p0Esc('№ ' + routeNo) + '</strong>' + badges + '</div>' +
+      stopsHtml + metaHtml +
+      '</div>' +
+      '<div class="ev-track-actions">' + deleteBtn + '</div>' +
+      '</div>';
   }
 
   function p0SyncBusRoutesControls() {
@@ -4534,7 +4610,7 @@
       return;
     }
     var heading = typeof document.querySelector === 'function'
-      ? document.querySelector('#p0-bus-routes-card .card-title span') : null;
+      ? document.querySelector('#p0-bus-routes-card > .ev-tracks-fold-head') : null;
     if (heading && typeof heading.focus === 'function') {
       if (typeof heading.setAttribute === 'function') heading.setAttribute('tabindex', '-1');
       heading.focus();
@@ -4545,49 +4621,65 @@
     var body = $('p0-bus-routes-body');
     var canOperate = state.roleKnown && p0Can('operator');
     var busy = p0BusRouteBusy();
+    var routes = Array.isArray(state.busRoutes) ? state.busRoutes : [];
+    var maps = {};
+    var ringCount = 0;
+    var linearCount = 0;
+    routes.forEach(function (route) {
+      var key = route && route.map_key ? String(route.map_key) : '—';
+      if (!maps[key]) maps[key] = [];
+      maps[key].push(route);
+      if (route && route.kind === 'ring') ringCount += 1;
+      else linearCount += 1;
+    });
+    var mapKeys = Object.keys(maps).sort();
+    var foldMeta = $('p0-bus-routes-fold-meta');
+    if (foldMeta) {
+      foldMeta.textContent = String(routes.length) + ' ' + p0T('маршрутов') +
+        ' · ' + String(mapKeys.length) + ' ' + p0T('карт');
+    }
+    var setText = function (id, value) {
+      var el = $(id);
+      if (el) el.textContent = String(value);
+    };
+    setText('p0-bus-routes-maps-count', mapKeys.length);
+    setText('p0-bus-routes-count', routes.length);
+    setText('p0-bus-routes-ring-count', ringCount);
+    setText('p0-bus-routes-linear-count', linearCount);
     if (body) {
       var retry = '<button type="button" class="btn btn-sm" data-p0-action="bus-routes-retry"' +
         (busy ? ' disabled' : '') + '>' + p0Esc(p0T('Повторить')) + '</button>';
       if (state.busRoutesError) {
-        body.innerHTML = '<tr class="p0-empty"><td colspan="8"><span>' +
-          p0Esc(p0T('Не удалось загрузить маршруты автобуса')) + '</span> ' + retry + '</td></tr>';
+        body.innerHTML = '<div class="ev-tracks-error" role="alert"><span>' +
+          p0Esc(p0T('Не удалось загрузить маршруты автобуса')) + '</span> ' + retry + '</div>';
       } else if (!state.busRoutesLoaded) {
-        body.innerHTML = p0EmptyRow(8, p0T('Загрузка…'));
-      } else if (!state.busRoutes.length) {
-        body.innerHTML = p0EmptyRow(8, p0T('Сгенерированных маршрутов пока нет'));
+        body.innerHTML = '<div class="ev-tracks-empty">' + p0Esc(p0T('Загрузка…')) + '</div>';
+      } else if (!routes.length) {
+        body.innerHTML = '<div class="ev-tracks-empty">' +
+          p0Esc(p0T('Сгенерированных маршрутов пока нет')) + '</div>';
       } else {
-        body.innerHTML = state.busRoutes.map(function (route) {
-          var id = route.id !== undefined && route.id !== null ? route.id : '';
-          var kind = route.kind === 'ring' ? p0T('Кольцевой') : p0T('Линейный');
-          var routeNo = route.route_no !== undefined && route.route_no !== null && route.route_no !== ''
-            ? String(route.route_no)
-            : String(route.line_no !== undefined && route.line_no !== null ? route.line_no : id);
-          if (route.kind === 'ring' && routeNo && routeNo.slice(-1) !== 'К') routeNo += 'К';
-          var approx = route.approx === true || route.approx === 1 || route.approx === '1';
-          var routeLabel = (approx ? '≈ ' : '') + routeNo;
-          var mapKey = route.map_key ? String(route.map_key) : '—';
-          var distance = route.distance_a !== undefined ? route.distance_a : route.distance;
-          var created = route.created_at ? p0Date(route.created_at) : '—';
-          var deleteLabel = p0T('Удалить');
-          var deleteAction = p0T('Удалить маршрут {name}').replace('{name}', routeNo + ' · ' + mapKey);
-          var deleteBtn = '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="bus-route-delete" data-id="' +
-            p0Esc(id) + '" aria-label="' + p0Esc(deleteAction) + '" title="' + p0Esc(deleteAction) + '"' +
-            (canOperate && !busy ? '' : ' disabled') + '>' + P0_ICON_TRASH +
-            '<span class="btn-label">' + p0Esc(deleteLabel) + '</span></button>';
-          var stopsHtml = '<div class="p0-bus-stops">' +
-            '<div><span class="p0-bus-dir-tag">A</span> ' + p0Esc(p0BusStopsText(route, 'a')) + '</div>' +
-            '<div><span class="p0-bus-dir-tag">B</span> ' + p0Esc(p0BusStopsText(route, 'b')) + '</div>' +
-            '</div>';
-          return '<tr data-bus-route-id="' + p0Esc(id) + '">' +
-            '<td class="p0-mono p0-nowrap">' + p0Esc(routeLabel) + '</td>' +
-            '<td>' + p0Esc(kind) + '</td>' +
-            '<td>' + stopsHtml + '</td>' +
-            '<td><span class="p0-truncate" title="' + p0Esc(mapKey) + '">' + p0Esc(mapKey) + '</span></td>' +
-            '<td class="p0-mono p0-nowrap">' + p0Esc(p0MissionDistance(distance)) + '</td>' +
-            '<td class="p0-mono">' + p0Esc(p0Num(route.uses, 0)) + '</td>' +
-            '<td class="p0-mono p0-nowrap">' + p0Esc(created) + '</td>' +
-            '<td class="p0-actions">' + deleteBtn + '</td>' +
-            '</tr>';
+        body.innerHTML = mapKeys.map(function (key) {
+          var groupRoutes = maps[key];
+          var collapsed = busRoutesCollapsed[key] === true;
+          var groupTitle = collapsed ? 'Развернуть группу' : 'Свернуть группу';
+          var countLabel = String(groupRoutes.length) + ' ' + p0T('маршрутов');
+          var rows = groupRoutes.map(function (route) {
+            return p0BusRouteRowHtml(route, canOperate, busy);
+          }).join('');
+          return '<section class="ev-track-group' + (collapsed ? ' is-collapsed' : '') +
+            '" data-group-key="' + p0Esc(key) + '">' +
+            '<button class="ev-track-group-head" type="button" ' +
+            'data-p0-action="bus-route-group-toggle" data-group-key="' + p0Esc(key) + '" ' +
+            'aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' +
+            p0Esc(p0T(groupTitle)) + '">' +
+            '<span class="ev-track-group-arrow" aria-hidden="true">' +
+            (collapsed ? '▸' : '▾') + '</span>' +
+            '<span class="ev-track-group-name">' + p0Esc(key) + '</span>' +
+            '<span class="ev-track-group-count">' + p0Esc(countLabel) + '</span>' +
+            '</button>' +
+            '<div class="ev-track-group-body"><div class="ev-track-group-rows">' +
+            rows + '</div></div>' +
+            '</section>';
         }).join('');
       }
     }
@@ -7423,6 +7515,8 @@
         p0LoadMissionsConfig();
       } else if (action === 'bus-routes-retry') {
         p0LoadBusRoutes();
+      } else if (action === 'bus-route-group-toggle') {
+        p0ToggleBusRouteGroup(el.getAttribute('data-group-key'));
       } else if (action === 'bus-route-delete') {
         p0DeleteBusRoute(el.getAttribute('data-id'), el);
       } else if (action === 'presets-retry') {

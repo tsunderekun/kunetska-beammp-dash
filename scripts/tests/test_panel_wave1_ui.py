@@ -298,7 +298,7 @@ class TableAndAccessibilityContractTests(unittest.TestCase):
         for tag in headers:
             self.assertIn('scope="col"', tag)
         tables = re.findall(r'<table\b[^>]*>', self.html)
-        self.assertEqual(26, len(tables))
+        self.assertEqual(25, len(tables))
         for tag in tables:
             self.assertTrue('aria-label=' in tag or 'aria-labelledby=' in tag, tag)
         containers = re.findall(r'<div class="table-container[^>]*>', self.html)

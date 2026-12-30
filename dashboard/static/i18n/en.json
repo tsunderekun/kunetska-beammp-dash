@@ -1740,5 +1740,13 @@
   "Будет удалено маршрутов: {count}. Номера линий сохранятся.": "Routes to delete: {count}. Line numbers will be preserved.",
   "Сервер не смог выполнить изменение маршрутов": "Server could not apply the route change",
   "Удалено маршрутов: {count}.": "Routes deleted: {count}.",
-  "Операция выполнена, но список не обновился — нажмите «Обновить».": "The operation completed, but the list was not refreshed — click Refresh."
+  "Операция выполнена, но список не обновился — нажмите «Обновить».": "The operation completed, but the list was not refreshed — click Refresh.",
+  "Карт:": "Maps:",
+  "Маршрутов:": "Routes:",
+  "Кольцевых:": "Ring:",
+  "Линейных:": "Line:",
+  "маршрутов": "routes",
+  "карт": "maps",
+  "≈ оценка": "≈ estimate",
+  "Остановок:": "Stops:"
 }

@@ -1740,5 +1740,13 @@
   "Будет удалено маршрутов: {count}. Номера линий сохранятся.": "Zu löschende Linien: {count}. Liniennummern bleiben erhalten.",
   "Сервер не смог выполнить изменение маршрутов": "Server konnte die Linienänderung nicht anwenden",
   "Удалено маршрутов: {count}.": "Gelöschte Linien: {count}.",
-  "Операция выполнена, но список не обновился — нажмите «Обновить».": "Der Vorgang wurde abgeschlossen, aber die Liste wurde nicht aktualisiert — klicken Sie auf Aktualisieren."
+  "Операция выполнена, но список не обновился — нажмите «Обновить».": "Der Vorgang wurde abgeschlossen, aber die Liste wurde nicht aktualisiert — klicken Sie auf Aktualisieren.",
+  "Карт:": "Karten:",
+  "Маршрутов:": "Linien:",
+  "Кольцевых:": "Ringlinien:",
+  "Линейных:": "Linien:",
+  "маршрутов": "Linien",
+  "карт": "Karten",
+  "≈ оценка": "≈ geschätzt",
+  "Остановок:": "Haltestellen:"
 }

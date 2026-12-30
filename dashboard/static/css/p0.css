@@ -1617,21 +1617,30 @@ main#main-content:focus { outline: none; }
 #pane-missions .p0-warn .btn {
   margin-left: auto;
 }
-.p0-bus-stops {
+.p0-bus-route-stops {
   display: grid;
-  gap: 2px;
-  min-width: 220px;
-  max-width: 520px;
+  gap: 1px;
+  margin-top: 3px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--rc-text-muted);
 }
-.p0-bus-stops > div {
-  overflow-wrap: anywhere;
+.p0-bus-route-stop-line {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
 }
-.p0-bus-dir-tag {
-  display: inline-block;
-  min-width: 16px;
+.p0-bus-route-dir {
+  flex: 0 0 auto;
   font-family: var(--rc-font-mono);
   font-weight: 700;
   color: var(--rc-text-muted);
+}
+.p0-bus-route-stop-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @media (max-width: 900px) {
   #pane-missions,
@@ -1642,14 +1651,21 @@ main#main-content:focus { outline: none; }
   #pane-mission-settings .card {
     min-width: 0;
   }
-  #pane-missions .p0-bus-stops {
-    min-width: 0;
-    max-width: 100%;
+  #pane-missions .ev-track-icon-btn {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
   }
   html[data-theme="material"] #pane-mission-settings .p0-missions-chip,
   html[data-theme="material"] #pane-mission-settings .p0-missions-mod-select,
   html[data-theme="material"] #pane-mission-settings .p0-missions-mod-open {
     min-height: 48px;
+  }
+}
+@media (max-width: 640px) {
+  #pane-missions .p0-bus-route-stop-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

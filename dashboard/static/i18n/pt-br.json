@@ -1740,5 +1740,13 @@
   "Будет удалено маршрутов: {count}. Номера линий сохранятся.": "Rotas a excluir: {count}. Os números de linha serão preservados.",
   "Сервер не смог выполнить изменение маршрутов": "O servidor não conseguiu aplicar a alteração da rota",
   "Удалено маршрутов: {count}.": "Rotas excluídas: {count}.",
-  "Операция выполнена, но список не обновился — нажмите «Обновить».": "A operação foi concluída, mas a lista não foi atualizada — clique em Atualizar."
+  "Операция выполнена, но список не обновился — нажмите «Обновить».": "A operação foi concluída, mas a lista não foi atualizada — clique em Atualizar.",
+  "Карт:": "Mapas:",
+  "Маршрутов:": "Rotas:",
+  "Кольцевых:": "Circulares:",
+  "Линейных:": "Lineares:",
+  "маршрутов": "rotas",
+  "карт": "mapas",
+  "≈ оценка": "≈ estimativa",
+  "Остановок:": "Paradas:"
 }
