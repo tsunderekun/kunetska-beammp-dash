@@ -72,6 +72,12 @@ EXPECTED = [
     'PASS abandoned_idle_clears_without_result',
     'PASS abandoned_abandoned_browsing_flag',
     'PASS radio_bridge_returns_same_playlist',
+    'PASS accept_sends_road_approach_distance',
+    'PASS hud_distance_to_target_uses_road_route',
+    'PASS short_route_endpoint_orientation_not_reversed',
+    'PASS accept_finds_exact_order_id_before_index',
+    'PASS accept_approach_distance_clamped_to_cap',
+    'PASS mission_distance_preserves_active_gps_route',
 ]
 
 

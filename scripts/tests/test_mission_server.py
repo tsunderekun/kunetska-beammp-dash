@@ -149,6 +149,9 @@ REQUIRED_PASSES = (
     'abandon_without_mission_ack',
     'start_rejections_emit_error_codes',
     'duplicate_start_active_emits_error',
+    'accept_approach_distance_extends_wait_timer',
+    'accept_approach_distance_clamps_to_cap',
+    'wait_deadline_capped_by_active_timeout',
 )
 
 

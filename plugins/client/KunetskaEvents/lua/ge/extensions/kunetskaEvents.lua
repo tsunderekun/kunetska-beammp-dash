@@ -9891,6 +9891,8 @@ M._resetMission = function(emit)
         waitLimit = 0, waitSoftLimit = 0, tripLimit = 0, loadLimit = 0,
         weightKg = 0, waitBonus = 0, timerKind = "", timeLeft = 0,
         stars = 5, score = 0, target = nil, distance_to_target = 0,
+        routeDistTarget = nil, routeDistAt = nil,
+        targetRouteX = nil, targetRouteY = nil, targetRouteZ = nil,
         doorOpenAt = nil, damage = 0, sharp = 0, penalties = "",
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
         prompt = nil, passengerDummy = nil, lastPos = nil,
@@ -10121,6 +10123,112 @@ M._missionRoutePickCandidate = function(candidates, mem, opts)
     return backup
 end
 
+-- Private route planner instance for mission distance estimates. The global
+-- core_groundMarkers.routePlanner belongs to the player's active GPS route:
+-- mission calculations must never reset its params or path.
+M._missionNewPlanner = function()
+    local function tryCtor(getter)
+        local ok, ctor = pcall(getter)
+        if not (ok and type(ctor) == "function") then return nil end
+        local made, planner = pcall(ctor, {})
+        if made and type(planner) == "table"
+            and type(planner.setupPathMulti) == "function" then
+            return planner
+        end
+        return nil
+    end
+    local planner = tryCtor(function()
+        if type(require) ~= "function" then return nil end
+        return require("gameplay_route_route")
+    end)
+    if planner then return planner end
+    planner = tryCtor(function()
+        if type(require) ~= "function" then return nil end
+        return require("gameplay/route/route")
+    end)
+    if planner then return planner end
+    planner = tryCtor(function()
+        return extensions and extensions.gameplay_route_route
+    end)
+    return planner
+end
+
+M._missionRoutePlanner = function()
+    local rp = M._missionRoutePlannerInstance
+    if type(rp) == "table" and type(rp.setupPathMulti) == "function" then return rp end
+    rp = M._missionNewPlanner()
+    if rp then M._missionRoutePlannerInstance = rp end
+    return rp
+end
+
+-- Road distance between two points through a private route planner instance.
+-- Returns dist, planned; falls back to 1.3x straight when the planner is
+-- unavailable or returns a bogus path. No 50..15000 clamp here; callers decide.
+M._missionRouteBetween = function(a, b, maxRatio)
+    if type(a) ~= "table" or type(b) ~= "table" then return 0, false end
+    local ax, ay, az = tonumber(a.x) or 0, tonumber(a.y) or 0, tonumber(a.z) or 0
+    local bx, by, bz = tonumber(b.x) or 0, tonumber(b.y) or 0, tonumber(b.z) or 0
+    local dx, dy, dz = bx - ax, by - ay, bz - az
+    local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if straight <= 0 then return 0, false end
+    local dist = straight * 1.3
+    local planned = false
+    local ratio = tonumber(maxRatio) or 3.5
+    pcall(function()
+        local rp = M._missionRoutePlanner()
+        if not (rp and rp.setupPathMulti) then return end
+        if rp.setRouteParams then rp:setRouteParams(nil, nil, nil, nil, nil, nil) end
+        rp:setupPathMulti({ vec3(ax, ay, az), vec3(bx, by, bz) })
+        local path = rp.path
+        if type(path) ~= "table" or #path < 2 then return end
+        local pts = {}
+        for _, entry in ipairs(path) do
+            local p = entry and (entry.pos or entry) or nil
+            if p and tonumber(p.x) and tonumber(p.y) and tonumber(p.z) then
+                pts[#pts + 1] = vec3(p.x, p.y, p.z)
+            end
+        end
+        if #pts < 2 then return end
+        local a3, b3 = vec3(ax, ay, az), vec3(bx, by, bz)
+        local directOk = pts[1]:distance(a3) <= 25 and pts[#pts]:distance(b3) <= 25
+        local revOk = pts[1]:distance(b3) <= 25 and pts[#pts]:distance(a3) <= 25
+        if not directOk then
+            if revOk then
+                local rev = {}
+                for k = #pts, 1, -1 do rev[#rev + 1] = pts[k] end
+                pts = rev
+            else
+                return
+            end
+        end
+        local total = 0
+        for k = 2, #pts do total = total + pts[k]:distance(pts[k - 1]) end
+        if total >= straight * 0.9 and total <= straight * ratio then
+            dist = total
+            planned = true
+        end
+    end)
+    return dist, planned
+end
+
+M._missionApproachDistance = function(offer)
+    if type(offer) ~= "table" then return nil end
+    local tx, ty, tz = tonumber(offer.x), tonumber(offer.y), tonumber(offer.z)
+    if not (tx and ty and tz) then return nil end
+    local pos = nil
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        local p = veh and veh.getPosition and veh:getPosition()
+        if p and tonumber(p.x) and tonumber(p.y) and tonumber(p.z) then
+            pos = { x = tonumber(p.x), y = tonumber(p.y), z = tonumber(p.z) }
+        end
+    end)
+    if not pos then return nil end
+    local dist = M._missionRouteBetween(pos, { x = tx, y = ty, z = tz }, 4.0)
+    if type(dist) ~= "number" or dist ~= dist or dist < 0 then return nil end
+    return math.min(15000, math.floor(dist + 0.5))
+end
+
 M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
     local x0 = tonumber(ox) or 0
     local y0 = tonumber(oy) or 0
@@ -10161,37 +10269,7 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
         return out
     end
     local function estimateRoute(a, b)
-        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
-        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
-        local dist = straight * 1.3
-        pcall(function()
-            local rp = core_groundMarkers and core_groundMarkers.routePlanner
-            if not (rp and rp.setupPathMulti) then return end
-            if rp.setRouteParams then rp:setRouteParams(nil, nil, nil, nil, nil, nil) end
-            rp:setupPathMulti({ vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z) })
-            local path = rp.path
-            if type(path) ~= "table" or #path < 2 then return end
-            local pts = {}
-            for _, entry in ipairs(path) do
-                local p = entry and (entry.pos or entry) or nil
-                if p and tonumber(p.x) and tonumber(p.y) and tonumber(p.z) then
-                    pts[#pts + 1] = vec3(p.x, p.y, p.z)
-                end
-            end
-            if #pts < 2 then return end
-            local a3, b3 = vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z)
-            if pts[1]:distance(b3) < pts[1]:distance(a3) then
-                local rev = {}
-                for k = #pts, 1, -1 do rev[#rev + 1] = pts[k] end
-                pts = rev
-            end
-            if pts[1]:distance(a3) > 25 or pts[#pts]:distance(b3) > 25 then return end
-            local total = 0
-            for k = 2, #pts do total = total + pts[k]:distance(pts[k - 1]) end
-            if total >= straight * 0.9 and total <= straight * 3.5 then
-                dist = total
-            end
-        end)
+        local dist = M._missionRouteBetween(a, b, 3.5)
         dist = math.max(50, math.min(15000, dist))
         local eta = math.max(10, math.min(1800, math.floor(dist / 12 + 0.5)))
         return dist, eta
@@ -10759,10 +10837,31 @@ M._missionTick = function(dt)
     local pos = veh:getPosition()
     local vel = veh:getVelocity()
 
-    -- 2D distance to the current target for the HUD readout.
+    -- Road distance to the current target for the HUD readout. Recomputed
+    -- immediately when the target moves, otherwise throttled to every 2 s;
+    -- fallback is the 2D straight line times 1.3 when the planner is absent.
     if pos and m.target then
-        local ddx, ddy = pos.x - m.target.x, pos.y - m.target.y
-        m.distance_to_target = math.sqrt(ddx * ddx + ddy * ddy)
+        local tx, ty, tz = m.target.x, m.target.y, m.target.z or 0
+        local targetChanged = m.routeDistTarget == nil
+            or m.targetRouteX ~= tx or m.targetRouteY ~= ty or m.targetRouteZ ~= tz
+        if targetChanged or (now - (m.routeDistAt or 0)) >= 2.0 then
+            local ddx, ddy = pos.x - tx, pos.y - ty
+            local straight2d = math.sqrt(ddx * ddx + ddy * ddy)
+            local dist, planned = 0, false
+            if M._missionRouteBetween then
+                dist, planned = M._missionRouteBetween(
+                    { x = pos.x, y = pos.y, z = pos.z or 0 },
+                    { x = tx, y = ty, z = tz }, 4.0)
+            end
+            if type(dist) ~= "number" or dist ~= dist then dist = 0 end
+            if not planned then dist = straight2d * 1.3 end
+            m.distance_to_target = dist
+            m.routeDistTarget = dist
+            m.routeDistAt = now
+            m.targetRouteX, m.targetRouteY, m.targetRouteZ = tx, ty, tz
+        else
+            m.distance_to_target = m.routeDistTarget or m.distance_to_target or 0
+        end
     end
     -- Push the updated distance to the HUD twice a second; the HUD only
     -- receives KunetskaMission on state changes, so without this the
@@ -10960,7 +11059,46 @@ M.ke_mission_profile = ke_mission_profile
 function ke_mission_accept(index)
     if M.modulesMissions == false then return false end
     if TriggerServerEvent then
-        pcall(TriggerServerEvent, "ke_mission_accept", tostring(index))
+        local payload = tostring(index)
+        local m = M._mission
+        local offers = m and m.offers
+        local offer = nil
+        if type(offers) == "table" then
+            local key = tostring(index)
+            -- Exact order_id match wins across the whole list, so a later
+            -- card can never be shadowed by an earlier card's position.
+            for _, item in ipairs(offers) do
+                if type(item) == "table" and item.order_id ~= nil
+                    and tostring(item.order_id) ~= ""
+                    and tostring(item.order_id) == key then
+                    offer = item
+                    break
+                end
+            end
+            if not offer then
+                for i, item in ipairs(offers) do
+                    if type(item) == "table" then
+                        local hasId = item.order_id ~= nil and tostring(item.order_id) ~= ""
+                        if hasId then
+                            if item.index ~= nil and tostring(item.index) == key then
+                                offer = item
+                                break
+                            end
+                        elseif tostring(item.index or i) == key then
+                            offer = item
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if offer and M._missionApproachDistance then
+            local approach = M._missionApproachDistance(offer)
+            if type(approach) == "number" and approach == approach and approach > 0 then
+                payload = payload .. "|" .. tostring(math.floor(approach + 0.5))
+            end
+        end
+        pcall(TriggerServerEvent, "ke_mission_accept", payload)
         return true
     end
     return false

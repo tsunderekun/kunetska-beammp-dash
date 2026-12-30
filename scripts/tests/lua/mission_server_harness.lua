@@ -4722,6 +4722,184 @@ do
   st.race_logged_active = false
 end
 
+-- =====================================================================
+-- 6. ROAD APPROACH DISTANCE EXTENDS PICKUP WAIT TIMER
+-- =====================================================================
+do
+  local KE = ke_module()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  local function makeOffer(urgent)
+    setup_world()
+    reset_market()
+    events = {}
+    sent = {}
+    set_vehicle(0, 100, 200, 5)
+    local realR = math.random
+    if urgent then
+      math.random = function(a) if a then return a end return 0 end
+    else
+      math.random = function(a) if a then return a end return 0.5 end
+    end
+    ke_onMissionStart(0, "taxi|150|covet")
+    contribute_route(0, 300, 400, 5, 750, 400, 5, 1200, 100, "P", "D")
+    math.random = realR
+    local offer = parse_offer_list(last_event_for(0, "offers|")).offers[1]
+    return offer and offer.id
+  end
+  local function acceptWith(payload)
+    local id = makeOffer(false)
+    ke_onMissionAccept(0, payload and payload(id) or tostring(id))
+    return parse_start(last_event_for(0, "start|")), state_ref().missions[0]
+  end
+
+  local id1200 = makeOffer(false)
+  ke_onMissionAccept(0, tostring(id1200) .. "|1200")
+  local sp1200 = parse_start(last_event_for(0, "start|"))
+  local m1200 = state_ref().missions[0]
+  local expectedBase = math.ceil(1200 / 12)
+  local okNormal = sp1200 ~= nil and m1200 ~= nil
+    and m1200.wait_limit == expectedBase
+    and m1200.wait_soft_deadline == os.time() + expectedBase
+    and m1200.wait_deadline == os.time() + expectedBase + 30
+    and sp1200.wait_soft_sec == expectedBase and sp1200.wait_limit == expectedBase + 30
+    and sp1200.raw[19] == tostring(expectedBase)
+    and sp1200.raw[16] == tostring(expectedBase + 30)
+    and m1200.approach_dist == 1200
+
+  local idUrgent = makeOffer(true)
+  ke_onMissionAccept(0, tostring(idUrgent) .. "|1200")
+  local spUrgent = parse_start(last_event_for(0, "start|"))
+  local mUrgent = state_ref().missions[0]
+  local expectedUrgent = math.max(15, math.ceil(expectedBase * 0.65))
+  local okUrgent = spUrgent ~= nil and mUrgent ~= nil
+    and mUrgent.wait_limit == expectedUrgent and expectedUrgent == 65
+    and spUrgent.wait_soft_sec == expectedUrgent
+    and spUrgent.wait_limit == expectedUrgent + 30
+
+  local directBase = math.ceil(math.sqrt(200 * 200 + 200 * 200) / 12)
+  local expectedDirect = math.max(30, directBase)
+  local fallbackCases = {
+    { name = "abc", fn = function(id) return tostring(id) .. "|abc" end },
+    { name = "nan", fn = function(id) return tostring(id) .. "|nan" end },
+    { name = "inf", fn = function(id) return tostring(id) .. "|1e400" end },
+    { name = "empty", fn = function(id) return tostring(id) .. "|" end },
+    { name = "negative", fn = function(id) return tostring(id) .. "|-50" end },
+    { name = "legacy", fn = function(id) return tostring(id) end },
+  }
+  local okFallback, fallbackDetail = true, ""
+  for _, case in ipairs(fallbackCases) do
+    local sp, m = acceptWith(case.fn)
+    local good = sp ~= nil and m ~= nil and m.wait_limit == expectedDirect
+      and sp.wait_soft_sec == expectedDirect and sp.wait_limit == expectedDirect + 30
+    if not good then
+      okFallback = false
+      fallbackDetail = case.name .. " m=" .. tostring(m and m.wait_limit)
+        .. " sp=" .. tostring(sp and sp.wait_soft_sec)
+      break
+    end
+  end
+
+  report("accept_approach_distance_extends_wait_timer",
+    okNormal and okUrgent and okFallback and expectedBase == 100,
+    "normal=" .. tostring(okNormal) .. " urgent=" .. tostring(okUrgent)
+      .. " fallback=" .. tostring(okFallback) .. " " .. fallbackDetail)
+
+  -- P4: approach distance above 15 km is clamped to the cap, not rejected.
+  local spCap, mCap = acceptWith(function(id) return tostring(id) .. "|15600" end)
+  local spHuge, mHuge = acceptWith(function(id) return tostring(id) .. "|999999" end)
+  local spSmall, mSmall = acceptWith(function(id) return tostring(id) .. "|500" end)
+  local okClamp = spCap ~= nil and mCap ~= nil
+    and mCap.approach_dist == 15000 and mCap.approach_dist <= 15000
+    and mHuge ~= nil and mHuge.approach_dist == 15000
+    and mSmall ~= nil and mSmall.approach_dist == 500
+    and mSmall.wait_limit == math.max(30, math.ceil(500 / 12))
+    and spSmall.wait_soft_sec == mSmall.wait_limit
+    and spCap.wait_soft_sec == 1170 and spCap.wait_limit == 1200
+  report("accept_approach_distance_clamps_to_cap",
+    okClamp,
+    "cap=" .. tostring(mCap and mCap.approach_dist)
+      .. " huge=" .. tostring(mHuge and mHuge.approach_dist)
+      .. " small=" .. tostring(mSmall and mSmall.approach_dist))
+
+  -- P2: pickup wait deadline must fit inside active_timeout.
+  local function checkCappedTimeout(activeTimeout, approach, grace)
+    write_mission_config("active_timeout=" .. tostring(activeTimeout) .. "\n"
+      .. "pickup_grace=" .. tostring(grace) .. "\n")
+    KE.mission.loadConfig()
+    events = {}
+    local id = makeOffer(false)
+    ke_onMissionAccept(0, tostring(id) .. "|" .. tostring(approach))
+    local sp = parse_start(last_event_for(0, "start|"))
+    local m = state_ref().missions[0]
+    if not (sp and m) then return false, "missing start/mission" end
+    local waitLimit = tonumber(m.wait_limit) or -1
+    local graceLeft = (tonumber(m.wait_deadline) or 0) - (tonumber(m.wait_soft_deadline) or 0)
+    local now = os.time()
+    local fieldsOk = waitLimit + graceLeft <= activeTimeout
+      and sp.wait_soft_sec == waitLimit
+      and sp.wait_limit == waitLimit + graceLeft
+      and sp.raw[19] == tostring(waitLimit)
+      and sp.raw[16] == tostring(waitLimit + graceLeft)
+      and m.wait_soft_deadline == now + waitLimit
+      and m.wait_deadline == now + waitLimit + graceLeft
+      and m.active_timeout == activeTimeout
+    if not fieldsOk then
+      return false, string.format("limit=%s grace=%s soft=%s sec=%s",
+        tostring(waitLimit), tostring(graceLeft), tostring(sp.wait_soft_sec), tostring(sp.wait_limit))
+    end
+    -- Past active_timeout the wait deadline has already passed, so the wait
+    -- branch must report wait_timeout instead of the older "timeout".
+    advance(activeTimeout + 1)
+    events = {}
+    ke_onTick()
+    local abandoned = last_event_for(0, "abandoned|wait_timeout") ~= nil
+    local endEv = last_event_for(0, "end|")
+    local ep = split_payload(endEv)
+    local ok = abandoned and endEv ~= nil and ep[6] == "wait_timeout"
+      and state_ref().missions[0] == nil
+    return ok, string.format("limit=%s grace=%s abandoned=%s end=%s",
+      tostring(waitLimit), tostring(graceLeft), tostring(abandoned), tostring(endEv and endEv.data))
+  end
+
+  local capOk600, capDetail600 = checkCappedTimeout(600, 15000, 30)
+  local capOk300, capDetail300 = checkCappedTimeout(300, 8000, 30)
+  -- Small active_timeout with grace 30/120: grace shrinks to fit the window.
+  local function checkSmallWindow(grace)
+    write_mission_config("active_timeout=60\npickup_grace=" .. tostring(grace) .. "\n")
+    KE.mission.loadConfig()
+    events = {}
+    local id = makeOffer(false)
+    ke_onMissionAccept(0, tostring(id) .. "|15000")
+    local sp = parse_start(last_event_for(0, "start|"))
+    local m = state_ref().missions[0]
+    if not (sp and m) then return false, "missing start/mission" end
+    local now = os.time()
+    local ok = m.wait_limit + ((m.wait_deadline or 0) - (m.wait_soft_deadline or 0)) <= 60
+      and m.wait_limit == 30
+      and m.wait_soft_deadline == now + 30
+      and m.wait_deadline == now + 60
+      and sp.wait_soft_sec == 30 and sp.wait_limit == 60
+      and sp.raw[19] == "30" and sp.raw[16] == "60"
+    return ok, string.format("limit=%s soft=%s sec=%s grace=%s",
+      tostring(m.wait_limit), tostring(sp.wait_soft_sec), tostring(sp.wait_limit),
+      tostring((m.wait_deadline or 0) - (m.wait_soft_deadline or 0)))
+  end
+  local small30Ok, small30Detail = checkSmallWindow(30)
+  local small120Ok, small120Detail = checkSmallWindow(120)
+  report("wait_deadline_capped_by_active_timeout",
+    capOk600 and capOk300 and small30Ok and small120Ok,
+    "600=" .. tostring(capOk600) .. " " .. capDetail600
+      .. " 300=" .. tostring(capOk300) .. " " .. capDetail300
+      .. " g30=" .. tostring(small30Ok) .. " " .. small30Detail
+      .. " g120=" .. tostring(small120Ok) .. " " .. small120Detail)
+
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
 -- Restore clean defaults for the module-flag section below.
 setup_world()
 clear_player_identifiers(0); clear_player_identifiers(1)

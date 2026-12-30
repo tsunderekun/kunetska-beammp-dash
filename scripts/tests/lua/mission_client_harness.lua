@@ -169,12 +169,68 @@ function raceMarkerModule.createRaceMarker(_, kind)
   return marker
 end
 
+-- ---------- mission route planner mock ----------
+local missionPlannerMode = "detour"
+local missionPlannerStats = { setup = 0, params = 0, created = 0 }
+local function setMissionPlanner(mode)
+  missionPlannerMode = mode or "detour"
+  return missionPlannerStats
+end
+local function makeMissionPlanner()
+  missionPlannerStats.created = missionPlannerStats.created + 1
+  local planner = {}
+  function planner:setRouteParams()
+    missionPlannerStats.params = missionPlannerStats.params + 1
+  end
+  function planner:setupPathMulti(pts)
+    missionPlannerStats.setup = missionPlannerStats.setup + 1
+    local a, b = pts[1], pts[2]
+    local dx, dy = b.x - a.x, b.y - a.y
+    local straight = math.sqrt(dx * dx + dy * dy)
+    local len = straight > 0 and straight or 1
+    if missionPlannerMode == "detour" then
+      local mx = (a.x + b.x) / 2 - dy / len * straight * 0.8
+      local my = (a.y + b.y) / 2 + dx / len * straight * 0.8
+      self.path = {
+        { pos = vec(a.x, a.y, a.z) },
+        { pos = vec(mx, my, a.z) },
+        { pos = vec(b.x, b.y, b.z) },
+      }
+    elseif missionPlannerMode == "reversed" then
+      local mx = (a.x + b.x) / 2 - dy / len * straight * 0.8
+      local my = (a.y + b.y) / 2 + dx / len * straight * 0.8
+      self.path = {
+        { pos = vec(b.x, b.y, b.z) },
+        { pos = vec(mx, my, a.z) },
+        { pos = vec(a.x, a.y, a.z) },
+      }
+    elseif missionPlannerMode == "line" then
+      self.path = {
+        { pos = vec(a.x, a.y, a.z) },
+        { pos = vec(b.x, b.y, b.z) },
+      }
+    elseif missionPlannerMode == "short_forward" then
+      self.path = { { pos = vec(11, 0, 0) }, { pos = vec(31, 0, 0) } }
+    elseif missionPlannerMode == "short_reverse" then
+      self.path = { { pos = vec(31, 0, 0) }, { pos = vec(11, 0, 0) } }
+    elseif missionPlannerMode == "short_bogus" then
+      self.path = { { pos = vec(100, 0, 0) }, { pos = vec(120, 0, 0) } }
+    else
+      self.path = { { pos = vec(0, 0, 0) }, { pos = vec(10, 0, 0) } }
+    end
+  end
+  return planner
+end
+
 _G.require = function(name)
   if name == "scenario/race_marker" then return raceMarkerModule end
   if name == "gameplay/seatOccupants" then return seatOccupantsMock end
   if name == "core/vehicles" then
     if coreVehiclesMock then return coreVehiclesMock end
     error("core/vehicles is not available")
+  end
+  if name == "gameplay_route_route" or name == "gameplay/route/route" then
+    return makeMissionPlanner
   end
   error("module not found: " .. tostring(name))
 end
@@ -264,6 +320,11 @@ local function resetState()
   fakeClock = 100
   vehicle = nil
   M._missionRouteMemory = nil
+  M._missionRoutePlannerInstance = nil
+  missionPlannerMode = "detour"
+  missionPlannerStats.setup = 0
+  missionPlannerStats.params = 0
+  missionPlannerStats.created = 0
   _G.gameplay_rawPois = nil
   _G.core_vehicles = nil
   coreVehiclesMock = nil
@@ -827,28 +888,6 @@ do
 
   resetState()
   vehicle = makeVehicle({ x = 1000, y = 2000, z = 5 })
-  local rpMode = "detour"
-  local originalRP = core_groundMarkers.routePlanner
-  core_groundMarkers.routePlanner = {
-    setRouteParams = function() end,
-    setupPathMulti = function(self, pts)
-      local a, b = pts[1], pts[2]
-      local dx, dy = b.x - a.x, b.y - a.y
-      local straight = math.sqrt(dx * dx + dy * dy)
-      local len = straight > 0 and straight or 1
-      if rpMode == "detour" then
-        local mx = (a.x + b.x) / 2 - dy / len * straight * 0.8
-        local my = (a.y + b.y) / 2 + dx / len * straight * 0.8
-        self.path = { { pos = vec(a.x, a.y, a.z) }, { pos = vec(mx, my, a.z) }, { pos = vec(b.x, b.y, b.z) } }
-      elseif rpMode == "reversed" then
-        local mx = (a.x + b.x) / 2 - dy / len * straight * 0.8
-        local my = (a.y + b.y) / 2 + dx / len * straight * 0.8
-        self.path = { { pos = vec(b.x, b.y, b.z) }, { pos = vec(mx, my, a.z) }, { pos = vec(a.x, a.y, a.z) } }
-      else
-        self.path = { { pos = vec(0, 0, 0) }, { pos = vec(10, 0, 0) } }
-      end
-    end,
-  }
   local function firstRouteCheck()
     sent = {}
     M.onMission("request_route|200|3000|0|0|0")
@@ -860,13 +899,12 @@ do
     local straight = math.sqrt((dx - px) ^ 2 + (dy - py) ^ 2)
     return straight, dist, #sentData("ke_mission_route")
   end
-  rpMode = "detour"
+  setMissionPlanner("detour")
   local straightDetour, distDetour, countDetour = firstRouteCheck()
-  rpMode = "reversed"
+  setMissionPlanner("reversed")
   local straightReversed, distReversed = firstRouteCheck()
-  rpMode = "bogus"
+  setMissionPlanner("bogus")
   local straightBogus, distBogus = firstRouteCheck()
-  core_groundMarkers.routePlanner = originalRP
   report("route_planner_validated_and_reversed",
     countDetour == 3 and straightDetour > 100
       and distDetour > straightDetour * 1.35 and distDetour < straightDetour * 2.2
@@ -874,6 +912,23 @@ do
       and math.abs(distBogus - straightBogus * 1.3) <= 2,
     string.format("count=%d straight=%.0f detour=%.0f rev=%.0f bogus=%.0f fallback=%.0f",
       countDetour, straightDetour, distDetour, distReversed, distBogus, straightBogus * 1.3))
+
+  resetState()
+  report("short_route_endpoint_orientation_not_reversed",
+    (function()
+      local a = { x = 0, y = 0, z = 0 }
+      local b = { x = 20, y = 0, z = 0 }
+      setMissionPlanner("short_forward")
+      local dForward, okForward = M._missionRouteBetween(a, b, 4.0)
+      setMissionPlanner("short_reverse")
+      local dReverse, okReverse = M._missionRouteBetween(a, b, 4.0)
+      setMissionPlanner("short_bogus")
+      local dBogus, okBogus = M._missionRouteBetween(a, b, 4.0)
+      return okForward and okReverse and okForward == true and okReverse == true
+        and math.abs(dForward - 20) < 0.01 and math.abs(dReverse - 20) < 0.01
+        and okBogus == false and math.abs(dBogus - 26) < 0.01
+    end)(),
+    "forward=" .. tostring(M._missionRouteBetween({ x = 0, y = 0, z = 0 }, { x = 20, y = 0, z = 0 }, 4.0)))
 
   resetState()
   local sym1 = M._missionRouteKey(120, 240, 1450, 2700)
@@ -2161,6 +2216,160 @@ do
       and #sent == 0,
     "count=" .. tostring(count) .. " event=" .. tostring(ev and ev.name)
       .. " action=" .. tostring(ev and ev.payload and ev.payload.action))
+end
+
+-- ===========================================================================
+-- 8. Road route approach distance and HUD target distance
+-- ===========================================================================
+do
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("detour")
+
+  M.onMission("offers|taxi|econom|501|Anna|Start|End|1000|0|0|500|100|50|1000|120|420|0|850")
+  sent = {}
+  local okAccept = M.ke_mission_accept("501")
+  local payloadDetour = sentData("ke_mission_accept")[1] or ""
+  local detourParts = split(payloadDetour)
+  local detourDist = tonumber(detourParts[2]) or 0
+  setMissionPlanner("bogus")
+  sent = {}
+  local okAcceptBogus = M.ke_mission_accept("501")
+  local payloadBogus = sentData("ke_mission_accept")[1] or ""
+  local bogusParts = split(payloadBogus)
+  local bogusDist = tonumber(bogusParts[2]) or 0
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  sent = {}
+  local okAcceptNoOffer = M.ke_mission_accept("501")
+  local payloadNoOffer = sentData("ke_mission_accept")[1] or ""
+  report("accept_sends_road_approach_distance",
+    okAccept and okAcceptBogus and okAcceptNoOffer
+      and detourParts[1] == "501" and detourDist > 1000 and detourDist ~= 1000
+      and detourDist > 1800 and detourDist < 1950
+      and bogusParts[1] == "501" and bogusDist == 1300
+      and payloadNoOffer == "501",
+    "detour=" .. tostring(payloadDetour) .. " bogus=" .. tostring(payloadBogus)
+      .. " none=" .. tostring(payloadNoOffer) .. " ret=" .. tostring(okAccept))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  M.onMission("offers|taxi|econom|9|A|SA|EA|1000|0|0|1100|0|0|1000|60|100|0|0|1|B|SB|EB|2000|0|0|2100|0|0|2000|90|200|0|0")
+  sent = {}
+  local okExact = M.ke_mission_accept("1")
+  local exactPayload = sentData("ke_mission_accept")[1] or ""
+  local exactParts = split(exactPayload)
+  report("accept_finds_exact_order_id_before_index",
+    okExact and exactParts[1] == "1" and approx(tonumber(exactParts[2]) or 0, 2000),
+    "payload=" .. tostring(exactPayload))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  M.onMission("offers|taxi|econom|501|Anna|Start|End|20000|0|0|20100|0|0|20000|120|420|0|0")
+  sent = {}
+  M.ke_mission_accept("501")
+  local clampPayload = sentData("ke_mission_accept")[1] or ""
+  local clampParts = split(clampPayload)
+  local direct20000 = M._missionApproachDistance({ x = 20000, y = 0, z = 0 })
+  report("accept_approach_distance_clamped_to_cap",
+    clampParts[1] == "501" and clampParts[2] == "15000"
+      and direct20000 == 15000,
+    "payload=" .. tostring(clampPayload) .. " direct=" .. tostring(direct20000))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("detour")
+  M.onMission("start|taxi|econom|Anna|1000|0|0|2000|500|0|Dest|1200|100|500|0|0|60|30")
+  M._missionTick(0.1)
+  local firstDist = M._mission.distance_to_target or 0
+  local firstHud = lastGui("KunetskaMission")
+  local firstHudDist = firstHud and firstHud.distance_to_target or 0
+  local firstCalls = missionPlannerStats.setup
+  local firstAt = M._mission.routeDistAt
+
+  setMissionPlanner("bogus")
+  fakeClock = 100.5
+  M._missionTick(0.1)
+  local throttledDist = M._mission.distance_to_target or 0
+  local throttledCalls = missionPlannerStats.setup
+  local throttledHud = lastGui("KunetskaMission")
+  local throttledHudDist = throttledHud and throttledHud.distance_to_target or 0
+
+  setMissionPlanner("detour")
+  fakeClock = 101.5
+  M.onMission("loaded|2000|500|0|Dest|120")
+  M._missionTick(0.1)
+  local target2Straight = math.sqrt(2000 * 2000 + 500 * 500)
+  local loadedDist = M._mission.distance_to_target or 0
+  local loadedHud = lastGui("KunetskaMission")
+  local loadedHudDist = loadedHud and loadedHud.distance_to_target or 0
+  local loadedCalls = missionPlannerStats.setup
+
+  setMissionPlanner("bogus")
+  fakeClock = 102.0
+  M.onMission("retarget|300|400|0|New|500")
+  M._missionTick(0.1)
+  local retargetDist = M._mission.distance_to_target or 0
+  local retargetHud = lastGui("KunetskaMission")
+  local retargetHudDist = retargetHud and retargetHud.distance_to_target or 0
+  report("hud_distance_to_target_uses_road_route",
+    firstDist > 1000 * 1.35 and firstDist < 1000 * 2.2
+      and math.abs(firstHudDist - firstDist) < 0.01
+      and firstCalls > 0 and firstAt == 100
+      and throttledCalls == firstCalls and math.abs(throttledDist - firstDist) < 0.01
+      and math.abs(throttledHudDist - firstDist) < 0.01
+      and loadedCalls > throttledCalls and loadedDist > target2Straight * 1.35
+      and math.abs(loadedHudDist - loadedDist) < 0.01
+      and retargetDist > 649 and retargetDist < 651
+      and math.abs(retargetHudDist - retargetDist) < 0.01,
+    string.format("first=%.0f hud=%.0f throttled=%.0f calls=%d loaded=%.0f retarget=%.0f hudRet=%.0f",
+      firstDist, firstHudDist, throttledDist, throttledCalls, loadedDist, retargetDist, retargetHudDist))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local gpsPath = { { pos = vec(111, 222, 3) }, { pos = vec(333, 444, 5) } }
+  local gpsParamsCalls, gpsSetupCalls = 0, 0
+  local originalMainRP = core_groundMarkers.routePlanner
+  local originalSetPath = core_groundMarkers.setPath
+  core_groundMarkers.routePlanner = {
+    path = gpsPath,
+    setRouteParams = function() gpsParamsCalls = gpsParamsCalls + 1 end,
+    setupPathMulti = function() gpsSetupCalls = gpsSetupCalls + 1 end,
+  }
+  core_groundMarkers.setPath = function(path)
+    setPaths[#setPaths + 1] = path
+  end
+  setMissionPlanner("line")
+  M.onMission("start|taxi|econom|Anna|1000|0|0|1100|0|0|Dest|1200|100|500|0|0|60|30")
+  M._missionTick(0.1)
+  local gpsDist = M._mission.distance_to_target or 0
+  local gpsPathAfter = core_groundMarkers.routePlanner.path
+  local pathIntact = gpsPathAfter == gpsPath and #gpsPath == 2
+    and approx(gpsPath[1].pos.x, 111) and approx(gpsPath[2].pos.x, 333)
+  local gpsTarget = setPaths[#setPaths]
+  local gpsTargetOk = gpsTarget and gpsTarget[1] and approx(gpsTarget[1].x, 1000)
+  M.onMission("offers|taxi|econom|501|Anna|Start|End|1000|0|0|500|100|50|1000|120|420|0|0")
+  sent = {}
+  local gpsAcceptOk = M.ke_mission_accept("501")
+  local gpsAcceptParts = split(sentData("ke_mission_accept")[1] or "")
+  local preservedOk = gpsPathAfter == gpsPath and #gpsPath == 2
+    and approx(gpsPath[1].pos.x, 111) and approx(gpsPath[2].pos.x, 333)
+    and gpsParamsCalls == 0 and gpsSetupCalls == 0
+  core_groundMarkers.routePlanner = originalMainRP
+  core_groundMarkers.setPath = originalSetPath
+  report("mission_distance_preserves_active_gps_route",
+    approx(gpsDist, 1000) and pathIntact and gpsTargetOk and gpsAcceptOk
+      and gpsAcceptParts[1] == "501"
+      and approx(tonumber(gpsAcceptParts[2]) or 0, 1000)
+      and preservedOk and missionPlannerStats.setup >= 2,
+    string.format("dist=%.0f accept=%s/%s params=%d setup=%d intact=%s",
+      gpsDist, tostring(gpsAcceptParts[1]), tostring(gpsAcceptParts[2]),
+      gpsParamsCalls, gpsSetupCalls, tostring(pathIntact)))
 end
 
 _G.results_text = table.concat(results, "\n")

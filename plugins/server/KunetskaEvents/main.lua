@@ -14250,7 +14250,7 @@ function ke_onMissionPoint(playerID, data)
     if not moduleFlags.missions then return end
 end
 
-function KE.mission.beginOrder(pid, m, order, now)
+function KE.mission.beginOrder(pid, m, order, now, approachDist)
     if type(m) ~= "table" then m = {} end
     now = tonumber(now) or os.time()
     local cfg = KE.mission.config or KE.mission.defaultConfig()
@@ -14282,17 +14282,35 @@ function KE.mission.beginOrder(pid, m, order, now)
     m.leg_index = nil
     m.chained_order_id = nil
     m.last_harsh_at = nil
-    m.active_timeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
+    local activeTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
+    m.active_timeout = activeTimeout
     local pickupDist = KE.mission.minDistanceToPlayer(pid, m.pickup)
     if not pickupDist then
         pickupDist = KE.mission.distance(m.origin or m.pickup, m.pickup)
     end
+    local approach = finiteNum(approachDist, 0, 1e9)
+    if approach then
+        approach = math.min(15000, approach)
+    end
+    if approach and approach > 0 then
+        pickupDist = math.max(pickupDist, approach)
+    end
+    m.approach_dist = pickupDist
     local waitLimit = math.max(KE.const.MISSION_WAIT_MIN or 30,
         math.ceil(pickupDist / (KE.const.MISSION_WAIT_SPEED or 12)))
     if m.urgent then
         waitLimit = math.max(15, math.ceil(waitLimit * (KE.const.MISSION_URGENT_WAIT_FACTOR or 0.65)))
     end
     local grace = math.max(0, math.floor(tonumber(cfg.pickup_grace) or 30))
+    -- The pickup wait deadline must never fire after the overall mission
+    -- timeout: shrink the wait limit first, then grace as a last resort.
+    local minWait = m.urgent and 15 or (KE.const.MISSION_WAIT_MIN or 30)
+    if waitLimit + grace > activeTimeout then
+        waitLimit = math.min(waitLimit, math.max(minWait, activeTimeout - grace))
+    end
+    if waitLimit + grace > activeTimeout then
+        grace = math.min(grace, math.max(0, activeTimeout - waitLimit))
+    end
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     local tripLimit = math.max(20, math.ceil((tonumber(order.eta) or 60)
         * (m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1))) + tripExtra
@@ -14318,8 +14336,14 @@ function ke_onMissionAccept(playerID, data)
     local m = state.missions[playerID]
     if not m or m.stage ~= "browsing" then return end
     if KE.mission.checkExpired(playerID, m) then return end
-    local orderId = tonumber(data)
+    local parts = KE.mission.split(data)
+    local orderId = tonumber(parts[1])
     if not orderId or orderId ~= math.floor(orderId) or orderId <= 0 then return end
+    local approachDist = finiteNum(parts[2], 0, 1e9)
+    if approachDist then
+        approachDist = math.min(15000, approachDist)
+    end
+    if approachDist and approachDist <= 0 then approachDist = nil end
     local mapKey = KE.mission.currentMapKey()
     local function refreshAfterStale()
         local now = os.time()
@@ -14361,7 +14385,7 @@ function ke_onMissionAccept(playerID, data)
     state.mission_orders[order.id] = nil
     local statsKey = KE.mission.ensureStatsFor(playerID, true)
     KE.mission.addStatCounter(statsKey, "offers_accepted", 1)
-    KE.mission.beginOrder(playerID, m, order, now)
+    KE.mission.beginOrder(playerID, m, order, now, approachDist)
 end
 
 function KE.mission.currentDropPoint(m)
