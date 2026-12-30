@@ -6,10 +6,8 @@ export function createMusic(core) {
 const musicVolume = ref(65)
 const musicMuted = ref(false)
 const musicAvailable = ref(false)
-// Settled "empty playlist" state: the probe budget is spent and Lua confirmed
-// there is no local race playlist. The HUD then shows one compact muted line
-// instead of dead controls. It stays false during the probe (extension may
-// still be loading) so the line never flashes on a normal install.
+// Settled "empty playlist" state: probe budget spent, no local race playlist;
+// one compact muted line instead of dead controls, never flashed during the probe.
 const musicNoTracks = ref(false)
 // Autoplay policy hint: shown only while the browser refuses to start the
 // soundtrack before the first gesture. It never blocks game input.
@@ -32,8 +30,7 @@ let musicPlayer = null
 let musicTracks = []
 let musicIndex = -1
 let musicSignature = ''
-let musicBlobUrl = null
-let musicXhr = null
+let musicBlobUrl = null, musicXhr = null
 // Bumped whenever a load is superseded (new track, skip, stop, unmount); a
 // response that lands afterwards knows it is stale and does nothing.
 let musicLoadSeq = 0
@@ -50,8 +47,7 @@ let musicSkippedSrc = ''
 let radioMode = false
 let radioTracks = []
 let pendingRadioStart = false
-let musicOwner = ''
-let raceMusicActive = false
+let musicOwner = '', raceMusicActive = false
 
 function resetMusicRetries() {
   // A late extension load (or a fresh KunetskaMusic start) proves the music
@@ -163,9 +159,7 @@ function applyMusicGain() {
   if (!musicPlayer) return
   const ducked = musicGain.ducked ? 0.25 : 1
   const level = musicGain.muted ? 0 : musicGain.volume * ducked
-  try {
-    musicPlayer.volume = Math.max(0, Math.min(1, level))
-  } catch (err) {
+  try { musicPlayer.volume = Math.max(0, Math.min(1, level)) } catch (err) {
     // A detached element can reject an out-of-range write in some engines.
   }
 }
@@ -357,9 +351,14 @@ function radioStep(delta) {
 
 function applyRadioEvent(payload) {
   if (!payload || typeof payload !== 'object') return
-  radioTracks = Array.isArray(payload.tracks)
+  const list = Array.isArray(payload.tracks)
     ? payload.tracks.map(track => String(track ?? '').trim()).filter(Boolean)
     : []
+  // Driver radio plays a fresh shuffle on every list; 0/1 tracks stay as-is.
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1)), tmp = list[i]; list[i] = list[j]; list[j] = tmp
+  }
+  radioTracks = list
   radioAvailable.value = radioTracks.length > 0
   if (pendingRadioStart) {
     pendingRadioStart = false
@@ -370,6 +369,8 @@ function applyRadioEvent(payload) {
       radioPlaying.value = false
     }
   }
+  // An empty rescan ends a running/paused radio session; never a race soundtrack.
+  if (!radioTracks.length && radioMode && !raceMusicActive) stopRaceMusic()
 }
 
 function armMusicGesture() {
@@ -440,9 +441,7 @@ function skipMusicTrack(seq) {
     musicFailStreak = 0
     // Every track failed once. Stay quiet instead of re-requesting forever;
     // a new start event retries the playlist.
-    try {
-      if (musicPlayer) musicPlayer.pause()
-    } catch (err) {
+    try { if (musicPlayer) musicPlayer.pause() } catch (err) {
       // Element already detached.
     }
     if (radioMode) {
@@ -573,6 +572,7 @@ function stopRaceMusic() {
 }
 
 function startRaceMusic(payload) {
+  pendingRadioStart = false
   const tracks = Array.isArray(payload?.tracks)
     ? payload.tracks.map(track => String(track ?? '').trim()).filter(Boolean)
     : []
