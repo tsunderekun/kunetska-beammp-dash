@@ -99,11 +99,13 @@ Research into real taxi app algorithms and the TaxiDriver Reloaded UX reference 
 - [x] **Cargo weight and bonuses in the card.** Done: delivery cargo weight is shown in the offer card and the active mission, and the "Waiting: +N ₽" / «Ожидание: +N ₽» line appears when a waiting bonus has accrued.
 - [x] **Fairer multi-stop.** Done: the via point is picked from other routes of the same map within 300..4000 m by minimum detour (path ≤ `max(straight × 2.2, straight + 1500)` and ≤ 15000 m), `distance`/`eta`/`trip_limit` are recalculated, and `loaded` carries `trip_sec`.
 - [x] **Paid waiting UX.** Done: after `wait_bonus` accrues the server sends `state` with `wait_bonus` as the 7th field, and the HUD shows "Waiting: +N ₽" / «Ожидание: +N ₽».
-- [ ] **Visual audit of the dashboard and HUD.** Run a Playwright UI audit with screenshots and mobile layout, and split the HUD into components to get away from the 1500-line `app.vue` limit.
+- [ ] **Visual audit of the dashboard and HUD.** Partially done: the dashboard visual UI audit is complete (Playwright: 3 viewport sizes, 15 tabs, 0 errors and warnings).
+  - [x] Dashboard visual audit: Playwright, 3 viewport sizes, 15 tabs, 0 errors and warnings.
+  - [ ] HUD componentization: split `app.vue` into components to get away from the 1500-line limit.
 - [x] **Automated game smoke for solo missions.** Done: `scripts/game_smoke_missions.py` runs a taxi mission in real BeamNG from offers to `mission_complete` and prints `GAME MISSION SMOKE PASS` (see [game-smoke](game-smoke.md)).
 - [ ] **Multiplayer load test.** Exercise the shared market, chains and priority on a live test server with several players.
 - [ ] **Stats reliability.** Flush dirty `mission_stats` on completion or error without losing the latest counters, and add backup/restore.
-- [ ] **Standardize the live server.** systemd units, venv and a deploy script so updates go through the standard installer without manual edits.
+- [x] **Standardize the live server.** Done: the live server now runs the standard `deploy/install.sh` — `.venv`, systemd unit and sudoers; updates go through the standard installer without manual edits, verified.
 - [x] **Pickup grace period in the HUD.** Done: the soft deadline is shown as `timer_kind=wait`, then until the hard deadline as `timer_kind=grace` ("Grace period" / «Льготное время»).
 
 ## What we do not do
