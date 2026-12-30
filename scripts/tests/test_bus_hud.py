@@ -650,13 +650,23 @@ fireTimer()
 assert.equal(b.busAcceptBusy.value, false)
 assert.equal(b.busError.value.code, 'server_timeout')
 assert.equal(b.pendingOfferId.value, '')
-// Same offers snapshot does not erase server_timeout; active confirmation does.
+// Same offers snapshot does not erase server_timeout; a refreshed non-empty offer list does not either.
 b.applyBusMission({ ...offersSnapshot, error: null })
 assert.equal(b.busError.value.code, 'server_timeout')
 assert.equal(b.busOffers.value.length, 5)
-b.applyBusMission(activeSnapshot)
+const changedOffers = offersSnapshot.offers.map((offer, i) => (i === 0 ? { ...offer, offer_id: 'o1-new' } : offer))
+b.applyBusMission({ ...offersSnapshot, offers: changedOffers, error: null })
+assert.equal(b.busOffers.value[0].offer_id, 'o1-new')
+assert.equal(b.busActive.value, false)
+assert.equal(b.busResult.value, null)
+assert.equal(b.busError.value.code, 'server_timeout')
+// A confirmed result clears the accept timeout.
+b.applyBusMission({
+  available: true, active: false, offers: [], result: { trip_id: 't-acc', line_no: 24, reason: 'completed' },
+  continuation: null, error: null,
+})
 assert.equal(b.busError.value, null)
-assert.equal(b.busActive.value, true)
+assert.ok(b.busResult.value)
 
 // Continue stays busy while continuation is unchanged; clears when id changes or active.
 b.applyBusMission({
@@ -731,6 +741,19 @@ b.declineShift()
 fireTimer()
 assert.equal(b.busCancelBusy.value, false)
 assert.equal(b.busError.value.code, 'server_timeout')
+// Same continuation keeps decline timeout; changed continuation clears it.
+b.applyBusMission({
+  available: true, active: false, offers: [], result: null,
+  continuation: { offer_id: 'o6', line_no: 24, kind: 'linear', reverse: true, direction: 'Аэропорт', terminal: 'Вокзал', fare: 510, seconds_left: 9 },
+  error: null,
+})
+assert.equal(b.busError.value.code, 'server_timeout')
+b.applyBusMission({
+  available: true, active: false, offers: [], result: null,
+  continuation: { offer_id: 'o7', line_no: 24, kind: 'linear', reverse: true, direction: 'Аэропорт', terminal: 'Вокзал', fare: 510, seconds_left: 9 },
+  error: null,
+})
+assert.equal(b.busError.value, null)
 
 // Cancel active trip clears when active drops; periodic active snapshots keep busy.
 b.applyBusMission(activeSnapshot)
@@ -893,7 +916,7 @@ globalThis.clearTimeout = savedClearTimeout
             'busTypeLabel', 'busPhaseLabel', 'ke_bus_start()', 'ke_bus_accept(', 'ke_bus_continue(',
             'ke_bus_decline(', 'ke_bus_cancel()', 'ke_bus_end_shift()', 'missed_stop',
             'formatOfferEta', 'ringTitle', 'linearPath', 'viaFromText',
-            'busStateSig', 'timeoutGuard', 'route_limit', 'late_pickup',
+            'busSnapshot', 'timeoutConfirmed', 'timeoutGuard', 'route_limit', 'late_pickup',
         ):
             with self.subTest(bus=marker):
                 self.assertIn(marker, self.bus_source)

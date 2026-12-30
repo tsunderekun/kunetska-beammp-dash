@@ -170,13 +170,26 @@ export function createBus(core) {
     for (const flag of Object.keys(flagRefs)) flagRefs[flag].value = false
     pendingOfferId.value = ''
   }
-  function busStateSig() {
+  function busSnapshot() {
     const route = busRoute.value, result = busResult.value, cont = busContinuation.value
-    return [
-      busActive.value ? 1 : 0, route ? (route.id || route.route_no || route.line_no || '') : '',
-      (busOffers.value || []).map(o => (o && o.offer_id) || '').join(','),
-      result ? `${result.trip_id || ''}:${result.reason || ''}` : '', cont ? (cont.offer_id || '') : '',
-    ].join('|')
+    return {
+      active: busActive.value,
+      trip: route ? (route.id || route.route_no || route.line_no || '') : '',
+      offers: (busOffers.value || []).map(o => (o && o.offer_id) || '').join(','),
+      result: result ? `${result.trip_id || ''}:${result.reason || ''}` : '',
+      cont: cont ? (cont.offer_id || '') : '',
+    }
+  }
+  function timeoutConfirmed(guard, payload) {
+    const cur = busSnapshot(), base = guard.base
+    const idle = !cur.active && cur.offers === '' && cur.result === '' && cur.cont === ''
+    if (guard.action === 'start') return cur.offers !== '' || cur.active || cur.result !== '' || payload.browsing === false || payload.browsing === true || payload.searching === true
+    if (guard.action === 'accept') return cur.active || cur.result !== '' || idle
+    if (guard.action === 'continue') return cur.active !== base.active || (cur.active && cur.trip !== base.trip) || cur.result !== base.result || cur.cont !== base.cont
+    if (guard.action === 'decline') return cur.cont !== base.cont
+    if (guard.action === 'cancel') return cur.active !== base.active || (base.active && cur.trip !== base.trip) || cur.result !== base.result || (!base.active && !cur.active && cur.result === '' && cur.offers === '' && cur.cont === '')
+    if (guard.action === 'endShift') return !cur.active && cur.result === '' && cur.offers === ''
+    return false
   }
   function armBusy(action, extra = {}) {
     if (pendingOps[action]) { if (pendingOps[action].timer != null) clearTimeout(pendingOps[action].timer); delete pendingOps[action] }
@@ -190,7 +203,7 @@ export function createBus(core) {
       if (!busyOn(flag)) flagRefs[flag].value = false
       if (action === 'start') busBrowsing.value = false
       if (action === 'accept' || action === 'continue' || action === 'decline') pendingOfferId.value = ''
-      timeoutGuard = { action, sig: busStateSig() }
+      timeoutGuard = { action, base: busSnapshot() }
       busError.value = { code: 'server_timeout', detail: '' }
     }, BUS_TIMEOUT_MS)
     pendingOps[action] = op
@@ -506,10 +519,9 @@ export function createBus(core) {
     busShift.value = shift
     if (error) {
       busError.value = error
-      timeoutGuard = error.code === 'server_timeout' ? { action: 'snapshot', sig: busStateSig() } : null
+      timeoutGuard = null
     } else if (prevTimeout && timeoutGuard) {
-      const confirmed = busStateSig() !== timeoutGuard.sig || (timeoutGuard.action === 'start' && payload.browsing === false)
-      if (confirmed) { busError.value = null; timeoutGuard = null }
+      if (timeoutConfirmed(timeoutGuard, payload)) { busError.value = null; timeoutGuard = null }
     } else if (!(prevTimeout && !hasContent)) {
       busError.value = null; timeoutGuard = null
     }

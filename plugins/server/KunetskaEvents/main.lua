@@ -16305,15 +16305,25 @@ function ke_onBusDamage(playerID, data)
         harsh = tostring(parts[2] or ""):lower() == "harsh"
     end
     if not raw then return end
+    local seq = nil
     if newFormat then
-        local seq = finiteNum(parts[2], 0, 1e12)
+        seq = finiteNum(parts[2], 0, 1e12)
         if not seq or seq ~= math.floor(seq) then return end
         if m.last_damage_seq ~= nil and seq <= m.last_damage_seq then return end
-        m.last_damage_seq = seq
     end
+    local now = os.time()
+    if m.phase == "to_stop" and (tonumber(m.stop_index) or 1) == 1
+        and not m.trip_deadline and m.wait_deadline and now > m.wait_deadline then
+        KE.bus.finish(playerID, "wait_timeout", true)
+        return
+    end
+    if m.trip_deadline and now > m.trip_deadline then
+        KE.bus.finish(playerID, "timeout", true)
+        return
+    end
+    if newFormat then m.last_damage_seq = seq end
     if raw < 1 and not harsh then return end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
-    local now = os.time()
     local penalize = false
     if raw >= 1 then
         local amount = raw

@@ -85,6 +85,7 @@ REQUIRED_PASSES = (
     'bus_first_stop_wait_does_not_consume_trip',
     'bus_load_bonus_uses_incoming_onboard',
     'bus_damage_seq_dedupe_and_stale_trip_id',
+    'bus_damage_after_trip_deadline_times_out',
     'bus_trip_id_stale_events_ignored',
     'bus_end_shift_only_from_result',
     'bus_cancel_respects_trip_id',

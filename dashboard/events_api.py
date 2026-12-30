@@ -1504,26 +1504,43 @@ def normalize_mission_config(data, base=None):
 
 
 _MISSION_BUS_KEY_RE = re.compile(r'^bus_[A-Za-z0-9_]+$')
+_MISSION_BUS_INT_RANGES = {
+    'bus_stops_min': (2, 6),
+    'bus_stops_max': (2, 6),
+    'bus_capacity_max': (5, 80),
+    'bus_stop_radius': (8, 25),
+    'bus_damage_limit': (40, 95),
+    'bus_shift_max_trips': (1, 50),
+    'bus_route_max_km': (1, 15),
+    'bus_base': (0, 10000),
+    'bus_per_km': (0, 1000),
+    'bus_per_stop': (0, 1000),
+    'bus_per_pax': (0, 1000),
+    'bus_occupancy_bonus': (0, 100),
+}
 
 
-def _mission_bus_value(value):
-    """Text value for a bus_* setting, or None when it cannot be written safely."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return '1' if value else '0'
-    if isinstance(value, (list, tuple)):
-        parts = [str(item).strip() for item in value]
-        text = ','.join(part for part in parts if part)
-    else:
-        text = str(value).strip()
-    if not text or '\n' in text or '\r' in text:
-        return None
-    return text
+def _mission_bus_line_valid(key, value):
+    """Match KE.mission.loadConfig validation for known bus_* keys."""
+    if key in _MISSION_BUS_INT_RANGES:
+        raw = value.strip()
+        if not raw:
+            return False
+        try:
+            number = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return number == number
+    if key == 'bus_classes':
+        for token in value.split(','):
+            if token.strip().lower() in EVENTS_CLASS_LABELS:
+                return True
+        return False
+    return bool(value.strip())
 
 
-def _mission_bus_lines(data=None):
-    """Existing bus_* lines from mission_config.txt, with optional new values."""
+def _mission_bus_lines():
+    """Existing valid bus_* lines from mission_config.txt."""
     bus = {}
     try:
         with open(_mission_config_path(), 'r', encoding='utf-8') as handle:
@@ -1538,21 +1555,16 @@ def _mission_bus_lines(data=None):
         key = key.strip()
         if not _MISSION_BUS_KEY_RE.match(key):
             continue
+        if not _mission_bus_line_valid(key, value):
+            continue
         bus[key] = key + '=' + value.strip()
-    if isinstance(data, dict):
-        for key, value in data.items():
-            if not isinstance(key, str) or not _MISSION_BUS_KEY_RE.match(key):
-                continue
-            text = _mission_bus_value(value)
-            if text is not None:
-                bus[key] = key + '=' + text
     return list(bus.values())
 
 
 def save_mission_config(data):
     """Validate and persist mission settings; returns the saved config."""
     cfg = normalize_mission_config(data, load_mission_config())
-    bus_lines = _mission_bus_lines(data)
+    bus_lines = _mission_bus_lines()
     lines = [
         'taxi_classes=' + ','.join(cfg['taxi_classes']),
         'delivery_classes=' + ','.join(cfg['delivery_classes']),

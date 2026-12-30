@@ -641,18 +641,62 @@ class MissionConfigApiTests(unittest.TestCase):
         self.assertEqual(1, text.splitlines().count('bus_per_km=17'))
         self.assertIn('active_timeout=420\n', text)
 
-        # A bus_* value supplied to the save overrides the stored line in place.
+        # bus_* fields in POST are ignored: existing manual values stay as-is.
         response = self.client.post('/api/p0/missions/config',
                                     json={'bus_base': 444, 'offer_timeout': 62})
         self.assertEqual(200, response.status_code, response.get_json())
         with open(self.config_path, encoding='utf-8') as handle:
             text = handle.read()
         lines = text.splitlines()
-        self.assertEqual(1, lines.count('bus_base=444'))
-        self.assertNotIn('bus_base=333', text)
+        self.assertEqual(1, lines.count('bus_base=333'))
+        self.assertNotIn('bus_base=444', text)
         self.assertIn('bus_classes=bus,pickup_van\n', text)
         self.assertIn('offer_timeout=62\n', text)
         self.assertNotIn('bus_', json.dumps(response.get_json()['config']))
+        self.assertNotIn(
+            'bus_', json.dumps(events_api.normalize_mission_config(
+                {'bus_base': 444, 'offer_timeout': 62}, base=events_api.default_mission_config())))
+
+        # POST cannot add bus_* lines when the file has none.
+        with open(self.config_path, 'w', encoding='utf-8') as handle:
+            handle.write('taxi_classes=passenger\n')
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'bus_base': 444, 'offer_timeout': 63})
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertNotIn('bus_', text)
+        self.assertIn('offer_timeout=63\n', text)
+
+    def test_save_ignores_invalid_duplicate_bus_lines(self):
+        with open(self.config_path, 'w', encoding='utf-8') as handle:
+            handle.write('taxi_classes=passenger\n'
+                         'bus_base=333\n'
+                         'bus_base=oops\n'
+                         'bus_stops_min=4\n'
+                         'bus_stops_min=abc\n'
+                         'bus_classes=bus,pickup_van\n'
+                         'bus_classes=unknown\n')
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'offer_timeout': 61})
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertEqual(1, lines.count('bus_base=333'))
+        self.assertNotIn('bus_base=oops', lines)
+        self.assertEqual(1, lines.count('bus_stops_min=4'))
+        self.assertNotIn('bus_stops_min=abc', lines)
+        self.assertEqual(1, lines.count('bus_classes=bus,pickup_van'))
+        self.assertNotIn('bus_classes=unknown', lines)
+        self.assertIn('offer_timeout=61', lines)
+        # Subsequent save remains deduplicated and keeps the effective values.
+        self.client.post('/api/p0/missions/config', json={'offer_timeout': 62})
+        with open(self.config_path, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertEqual(1, lines.count('bus_base=333'))
+        self.assertEqual(1, lines.count('bus_stops_min=4'))
+        self.assertEqual(1, lines.count('bus_classes=bus,pickup_van'))
+        self.assertEqual(3, sum(1 for line in lines if line.startswith('bus_')))
 
     def test_permissions_and_broken_file_fallback(self):
         anonymous = dashboard.app.test_client()

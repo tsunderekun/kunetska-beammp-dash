@@ -2202,6 +2202,40 @@ do
   local m = state_ref().bus_missions[0]
   local stop1 = sp.stops[1]
   set_vehicle(0, stop1.x, stop1.y, stop1.z)
+  ke_onBusArrive(0, arrive_payload(sp, 1, stop1.x, stop1.y, stop1.z))
+  local deadline = m.trip_deadline
+  advance(21)
+  ke_onTick()
+  local starsBefore = m.stars
+  advance((deadline - fake_now) + 1)
+  events = {}
+  ke_onBusDamage(0, sp.trip_id .. "|5|999")
+  local resultEv = last_event_for(0, "bus_result|")
+  local res = parse_bus_result(resultEv)
+  local ok = deadline ~= nil and m.stage == "result" and m.service_started == true
+    and (tonumber(m.stops_done) or 0) == 1
+    and res ~= nil and res.reason == "timeout" and res.score == 0 and res.stars == 0
+    and res.penalties == "" and res.stops_done == 1
+    and tostring(resultEv and resultEv.data or ""):find("|bus_disabled|", 1, true) == nil
+    and m.damage_pct == 0 and m.last_damage_seq == nil
+    and m.stars == starsBefore and starsBefore == 5
+    and (tonumber(m.missed_stops) or 0) == 0
+    and #(m.penalties or {}) == 0
+  report("bus_damage_after_trip_deadline_times_out", ok,
+    "deadline=" .. tostring(deadline) .. " reason=" .. tostring(res and res.reason)
+      .. " score=" .. tostring(res and res.score) .. " dmg=" .. tostring(m.damage_pct)
+      .. " pen=" .. tostring(res and res.penalties) .. " stars=" .. tostring(m.stars))
+end
+
+do
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  local m = state_ref().bus_missions[0]
+  local stop1 = sp.stops[1]
+  set_vehicle(0, stop1.x, stop1.y, stop1.z)
   events = {}
   ke_onBusArrive(0, string.format("t999|1|%.1f|%.1f|%.1f", stop1.x, stop1.y, stop1.z))
   local staleArrive = m.phase == "to_stop" and last_event_for(0, "bus_state|") == nil
