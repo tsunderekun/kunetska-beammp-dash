@@ -1649,5 +1649,14 @@
   "Время на погрузку/выгрузку истекло": "Ladezeit abgelaufen",
   "Есть несохранённые изменения — сначала сохраните настройки.": "Es gibt ungespeicherte Änderungen — speichern Sie zuerst die Einstellungen.",
   "Действует при включённом переключателе «Редкие события».": "Gilt bei eingeschaltetem Schalter „Seltene Ereignisse“.",
-  "Действует при включённом переключателе «Мульти-стопы».": "Gilt bei eingeschaltetem Schalter „Multistopps“."
+  "Действует при включённом переключателе «Мульти-стопы».": "Gilt bei eingeschaltetem Schalter „Multistopps“.",
+  "UID водителя": "Fahrer-UID",
+  "Карточка водителя по UID": "Fahrerkarte nach UID",
+  "История миссий": "Missionsverlauf",
+  "Водитель не найден": "Fahrer nicht gefunden",
+  "Последний вход": "Zuletzt gesehen",
+  "Не удалось загрузить карточку водителя.": "Fahrerkarte konnte nicht geladen werden.",
+  "История водителей недоступна: модуль истории выключен или нет доступа.": "Fahrerhistorie ist nicht verfügbar: Das Historienmodul ist deaktiviert oder der Zugriff wurde verweigert.",
+  "Нет связи с сервером. Проверьте подключение и повторите.": "Keine Verbindung zum Server. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+  "Очки гонок": "Rennpunkte"
 }

@@ -75,6 +75,7 @@ KE.files.TIME_STATE_FILE = PLUGIN_DIR .. "/time_state.json"
 KE.files.PLAYERS_FILE = runtimePath("players.json", "players.json")
 KE.files.MISSION_STATS_FILE = runtimePath("mission_stats.json", "mission_stats.json")
 KE.files.MISSION_ROUTES_FILE = runtimePath("mission_routes.txt", "mission_routes.txt")
+KE.files.MISSION_UID_SALT_FILE = PLUGIN_DIR .. "/mission_uid.salt"
 KE.files.FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 KE.const.NIGHT_TIME = "00:00"
 KE.const.EVENING_TIME = "18:30"
@@ -305,7 +306,8 @@ local state = {
     track_assemblies = {},      -- [race_id] = incoming ke_track_submit chunks
     track_submit_done = {},     -- [race_id] = one submission attempt accepted
     missions = {},      -- [pid] = active solo mission
-    mission_stats = {}, -- [playerName] = { total=0, score=0, stars_sum=0, best_streak=0, streak=0, failures=0, tariff=..., recent={...} }
+    mission_stats = {}, -- [uid] = { name, total=0, score=0, stars_sum=0, best_streak=0, streak=0, failures=0, tariff=..., recent={...} }
+    mission_stats_legacy = {}, -- [playerName] = old name-keyed stats waiting for migration
     mission_routes = {}, -- [id] = shared road route library entry
     mission_route_seq = 0,
     mission_route_keys = {}, -- dedupe key -> route id
@@ -422,6 +424,7 @@ KE.rt.stateLastWriteTick = -1
 KE.rt.stateLastTime = nil
 KE.rt.playersSig = nil
 KE.rt.playerIds = {}
+KE.rt.playerUids = {}
 
 local function jsonEscape(s)
     s = tostring(s or "")
@@ -706,19 +709,32 @@ KE.io.logIncident = function(pid, kind, detail, otherPid)
     end)
 end
 
-KE.io.raceResultsJson = function()
+KE.io.raceResultsJsonFrom = function(entries)
     local rows = {}
-    for pid, p in pairs(state.participants or {}) do
-        local dnf = p.dnf == true
-        local disq = (p.disq == true) and not dnf
-        rows[#rows + 1] = string.format(
-            '{"pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"cp_progress":%d,"cp_total":%d,"dnf":%s,"disq":%s}',
-            tonumber(pid) or 0, jsonEscape(p.name or ""), p.place and tostring(p.place) or "null",
-            tonumber(p.finish_time) or 0, tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0,
-            tonumber(p.cp_progress) or 0, tonumber(p.cp_total) or 0,
-            tostring(dnf), tostring(disq))
+    for _, entry in ipairs(entries or {}) do
+        local pid, p = entry.pid, entry.p
+        if type(p) == "table" then
+            local dnf = p.dnf == true
+            local disq = (p.disq == true) and not dnf
+            local uid = (type(entry.uid) == "string" and KE.uid.isDurable(entry.uid)) and entry.uid
+                or KE.uid.participantUid(pid, p)
+            rows[#rows + 1] = string.format(
+                '{"pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"cp_progress":%d,"cp_total":%d,"dnf":%s,"disq":%s,"uid":"%s"}',
+                tonumber(pid) or 0, jsonEscape(p.name or ""), p.place and tostring(p.place) or "null",
+                tonumber(p.finish_time) or 0, tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0,
+                tonumber(p.cp_progress) or 0, tonumber(p.cp_total) or 0,
+                tostring(dnf), tostring(disq), jsonEscape(uid or ""))
+        end
     end
     return table.concat(rows, ",")
+end
+
+KE.io.raceResultsJson = function()
+    local entries = {}
+    for pid, p in pairs(state.participants or {}) do
+        entries[#entries + 1] = { pid = pid, p = p }
+    end
+    return KE.io.raceResultsJsonFrom(entries)
 end
 
 KE.raceTrackLabel = nil
@@ -772,8 +788,9 @@ KE.io.logRaceStart = function()
             local car = (state.car_by_pid and state.car_by_pid[pid]) or nil
             local carLabel = (car and (car.name or car.model))
                 or state.car_name or state.car_model or ""
-            participants[#participants + 1] = string.format('{"pid":%d,"name":"%s","car":"%s"}',
-                tonumber(pid) or 0, jsonEscape(p.name or ""), jsonEscape(carLabel))
+            participants[#participants + 1] = string.format('{"pid":%d,"name":"%s","car":"%s","uid":"%s"}',
+                tonumber(pid) or 0, jsonEscape(p.name or ""), jsonEscape(carLabel),
+                jsonEscape(KE.uid.participantUid(pid, p)))
         end
         table.sort(pids, function(a, b)
             return (tonumber(a) or 0) < (tonumber(b) or 0)
@@ -804,12 +821,12 @@ KE.io.logRaceFinish = function(pid, p)
         local dnf = p.dnf == true
         local disq = (p.disq == true) and not dnf
         KE.io.logEvent("race_finish", string.format(
-            '{"race_id":"%s","pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"cp_progress":%d,"cp_total":%d,"dnf":%s,"disq":%s}',
+            '{"race_id":"%s","pid":%d,"name":"%s","place":%s,"time":%.2f,"penalty_sec":%d,"score":%d,"cp_progress":%d,"cp_total":%d,"dnf":%s,"disq":%s,"uid":"%s"}',
             jsonEscape(state.race_id or ""), tonumber(pid) or 0, jsonEscape(p.name or ""),
             p.place and tostring(p.place) or "null", tonumber(p.finish_time) or 0,
             tonumber(p.penalty_sec) or 0, tonumber(p.score) or 0,
             tonumber(p.cp_progress) or 0, tonumber(p.cp_total) or 0,
-            tostring(dnf), tostring(disq)))
+            tostring(dnf), tostring(disq), jsonEscape(KE.uid.participantUid(pid, p))))
     end)
 end
 
@@ -1231,34 +1248,39 @@ KE.io.stateFileExists = function()
     return false
 end
 
-local function writePlayersJson(force)
+local function writePlayersJson(force, excludePid)
     local players = MP.GetPlayers() or {}
     local cache = KE.rt.playerIds or {}
     KE.rt.playerIds = cache
+    local skipPid = excludePid ~= nil and tonumber(excludePid) or nil
+    if skipPid then cache[skipPid] = nil end
     local sigParts = {}
     local entries = {}
     for pid, name in pairs(players) do
         local npid = tonumber(pid) or 0
-        local pname = tostring(name or "")
-        local cached = cache[npid]
-        if cached and cached.name ~= pname then cached = nil end
-        if not cached and type(MP.GetPlayerIdentifiers) == "function" then
-            local ok, raw = pcall(MP.GetPlayerIdentifiers, npid)
-            if ok and type(raw) == "table" then
-                cached = {
-                    name = pname,
-                    beammp = raw.beammp or "",
-                    ip = runtimeFallback and "" or (raw.ip or ""),
-                }
-                cache[npid] = cached
+        if not (skipPid and npid == skipPid) then
+            local pname = tostring(name or "")
+            local cached = cache[npid]
+            if cached and cached.name ~= pname then cached = nil end
+            if not cached and type(MP.GetPlayerIdentifiers) == "function" then
+                local ok, raw = pcall(MP.GetPlayerIdentifiers, npid)
+                if ok and type(raw) == "table" then
+                    cached = {
+                        name = pname,
+                        beammp = raw.beammp or "",
+                        ip = runtimeFallback and "" or (raw.ip or ""),
+                    }
+                    cache[npid] = cached
+                end
             end
+            entries[#entries + 1] = {
+                pid = npid, name = pname,
+                ids = cached or { beammp = "", ip = "" },
+            }
+            sigParts[#sigParts + 1] = tostring(npid) .. ":" .. pname
         end
-        entries[#entries + 1] = {
-            pid = npid, name = pname,
-            ids = cached or { beammp = "", ip = "" },
-        }
-        sigParts[#sigParts + 1] = tostring(npid) .. ":" .. pname
     end
+    if skipPid then cache[skipPid] = nil end
     table.sort(sigParts)
     local sig = table.concat(sigParts, ",")
     local changed = KE.rt.playersSig ~= sig
@@ -3812,6 +3834,34 @@ function ke_onPlayerJoin(playerID, ...)
     local online = MP.GetPlayers() or {}
     if not online[playerID] then return end
     local joinName = MP.GetPlayerName(playerID) or ("ID " .. tostring(playerID))
+    -- Reuse a cached identifier only when it belongs to the same connection
+    -- name. Disconnect clears both caches, so a reused pid resolves fresh ids
+    -- once here and writePlayersJson below does not query it again.
+    local idsCache = KE.rt.playerIds or {}
+    KE.rt.playerIds = idsCache
+    local cachedIds = idsCache[playerID]
+    if cachedIds and cachedIds.name ~= joinName then cachedIds = nil end
+    local rawBeammp = nil
+    if cachedIds then
+        rawBeammp = cachedIds.beammp
+    else
+        idsCache[playerID] = nil
+        if type(MP.GetPlayerIdentifiers) == "function" then
+            local ok, raw = pcall(MP.GetPlayerIdentifiers, playerID)
+            if ok and type(raw) == "table" then
+                rawBeammp = raw.beammp or ""
+                idsCache[playerID] = {
+                    name = joinName,
+                    beammp = rawBeammp,
+                    ip = runtimeFallback and "" or (raw.ip or ""),
+                }
+            end
+        end
+    end
+    if KE.uid then
+        if KE.rt.playerUids then KE.rt.playerUids[playerID] = nil end
+        KE.uid.warmValue(playerID, rawBeammp)
+    end
     KE.io.logEvent("player_join", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(joinName)))
     sendModuleFlags(playerID)
     KE.time.broadcastTime(playerID)
@@ -4393,9 +4443,10 @@ end
 
 -- Fresh participant record shared by the race launcher and countdown late
 -- joins so both paths produce identical fields.
-local function newRaceParticipant(pname)
+local function newRaceParticipant(pname, pid)
     local participant = {
         name = pname,
+        uid = (pid ~= nil and KE.uid) and (KE.uid.durableForPid(pid) or "") or "",
         finished = false,
         finish_time = nil,
         place = nil,
@@ -4516,7 +4567,7 @@ KE.addCountdownParticipant = function(playerID)
     -- cancelling the whole countdown for everyone else.
     local slot = tonumber(state.race_next_slot) or 0
     state.race_next_slot = slot + 1
-    state.participants[playerID] = newRaceParticipant(pname)
+    state.participants[playerID] = newRaceParticipant(pname, playerID)
     state.participants[playerID].late_join = true
     if state.heat_final and state.heat_final.stage == "heat" then
         local okPos, pos, vel = pcall(KE.integrity.vehicle, playerID)
@@ -5934,7 +5985,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
                 excludedBusy[pid] = pname
             else
                 eligiblePlayers[pid] = pname
-                state.participants[pid] = newRaceParticipant(pname)
+                state.participants[pid] = newRaceParticipant(pname, pid)
                 KE.throttleAt[tostring(pid) .. "|ke_use_ability"] = nil
             end
         end
@@ -6491,16 +6542,47 @@ end
 -- If the final is cancelled after a scored heat, the qualifying race stands as
 -- the event result: recompute season points and write its finishers to /top.
 KE_HEAT = {}
+function KE_HEAT.qualifierIsOriginal(hf, pid)
+    local snap = type(hf) == "table" and type(hf.qualifier_snapshot) == "table"
+        and hf.qualifier_snapshot[pid] or nil
+    if type(snap) ~= "table" then return false end
+    local snapUid = type(snap.uid) == "string" and snap.uid or ""
+    if KE.uid.isDurable(snapUid) then
+        local current = KE.uid.durableForPid(pid)
+        return current ~= nil and current == snapUid
+    end
+    -- Non-durable qualifiers have no stable key: require same nickname too.
+    local name = KE.uid.playerName(pid)
+    return name ~= "" and name == tostring(snap.name or "")
+end
+
 function KE_HEAT.scoreStandingHeat()
     local hf = state.heat_final
     if not hf or hf.stage ~= "heat" or hf.heat_counts then return false end
     hf.heat_counts = true
+    -- The heat result comes from the frozen snapshot captured when the heat
+    -- ended: a finalist may disconnect (and their pid may be reused) before
+    -- the cancelled final is scored.
+    local source, frozen = {}, type(hf.heat_snapshot) == "table" and #hf.heat_snapshot > 0
+    if frozen then
+        for i = 1, #hf.heat_snapshot do
+            local e = hf.heat_snapshot[i]
+            if type(e) == "table" and type(e.p) == "table" then
+                source[#source + 1] = { pid = e.pid, p = e.p, uid = e.uid }
+            end
+        end
+    else
+        for pid, p in pairs(state.participants or {}) do
+            source[#source + 1] = { pid = pid, p = p, uid = KE.uid.participantUid(pid, p) }
+        end
+    end
     local finished = {}
-    for pid, p in pairs(state.participants or {}) do
+    for _, item in ipairs(source) do
+        local p = item.p
         p.place = nil
         p.score = 0
         if p.finished and not p.disq then
-            finished[#finished + 1] = { pid = pid, p = p }
+            finished[#finished + 1] = item
         end
     end
     table.sort(finished, function(a, b)
@@ -6518,6 +6600,11 @@ function KE_HEAT.scoreStandingHeat()
         local p = item.p
         p.place = idx
         p.score = (points[idx] or 0) + 1
+        local live = state.participants and state.participants[item.pid]
+        if live and live ~= p then
+            live.place = p.place
+            live.score = p.score
+        end
         order[idx] = {
             place = idx, name = p.name, time = p.finish_time,
             resets = p.resets or 0, penalty_sec = p.penalty_sec or 0, score = p.score,
@@ -6527,7 +6614,7 @@ function KE_HEAT.scoreStandingHeat()
     state.finish_order = order
     KE.io.logEvent("race_amend", string.format(
         '{"race_id":"%s","format":"heat_final","stage":"heat","results":[%s]}',
-        jsonEscape(hf.heat_race_id or state.race_id or ""), KE.io.raceResultsJson()))
+        jsonEscape(hf.heat_race_id or state.race_id or ""), KE.io.raceResultsJsonFrom(source)))
     KE.writeStateJson()
     return true
 end
@@ -6590,6 +6677,24 @@ local function finishHeatStage(reason)
     hf.heat_race_id = state.race_id
     finalizeRaceResults(reason or "all_finished")
     KE.io.logRaceEnd(reason or "all_finished")
+    -- Freeze the heat classification with durable UIDs before the intermission:
+    -- disconnects/pid reuse must not remove or replace finalists in the
+    -- standing heat result or race_amend.
+    local heatSnapshot = {}
+    for pid, p in pairs(state.participants or {}) do
+        local uid = KE.uid.participantUid(pid, p)
+        heatSnapshot[#heatSnapshot + 1] = {
+            pid = pid, uid = uid,
+            p = {
+                name = p.name, uid = uid, finished = p.finished,
+                finish_time = p.finish_time, finish_seq = p.finish_seq,
+                place = p.place, resets = p.resets, penalty_sec = p.penalty_sec,
+                score = p.score, cp_progress = p.cp_progress, cp_total = p.cp_total,
+                dnf = p.dnf, disq = p.disq,
+            },
+        }
+    end
+    hf.heat_snapshot = heatSnapshot
     local rows = {}
     for pid, p in pairs(state.participants) do
         rows[#rows + 1] = { pid = pid, p = p }
@@ -6609,18 +6714,23 @@ local function finishHeatStage(reason)
         return tostring(a.pid) < tostring(b.pid)
     end)
     local planned = heatFinalPlannedSize(#rows)
-    local qualifiers, qualifierSet, outNames = {}, {}, {}
+    local qualifiers, qualifierSet, qualifierInfo, outNames = {}, {}, {}, {}
     for _, item in ipairs(rows) do
         local p = item.p
         if p.finished and not p.disq and #qualifiers < planned then
             qualifiers[#qualifiers + 1] = item.pid
             qualifierSet[item.pid] = true
+            qualifierInfo[item.pid] = {
+                uid = KE.uid.participantUid(item.pid, p),
+                name = p.name or "",
+            }
         else
             outNames[#outNames + 1] = p.name or ("ID " .. tostring(item.pid))
         end
     end
     hf.qualifiers = qualifiers
     hf.qualifier_set = qualifierSet
+    hf.qualifier_snapshot = qualifierInfo
     hf.final_size = #qualifiers
     state.phase = "intermission"
     clearFinishDeadline()
@@ -6658,7 +6768,9 @@ local function startHeatFinalFinal()
     local players = MP.GetPlayers() or {}
     local online = {}
     for _, pid in ipairs(hf.qualifiers or {}) do
-        if players[pid] then online[#online + 1] = pid end
+        if players[pid] and KE_HEAT.qualifierIsOriginal(hf, pid) then
+            online[#online + 1] = pid
+        end
     end
     if #online < 2 then
         abortHeatFinal(T("Финал отменён: в игре меньше двух финалистов. Итог по отборочному заезду.", "Final cancelled: fewer than two finalists online. The heat result stands."))
@@ -10972,6 +11084,7 @@ function ke_onPlayerDisconnect(playerID, ...)
     -- before RemoveClient, so the leaving player is still listed there.
     if select("#", ...) > 0 or type(playerID) ~= "number" then return end
     if KE.rt.playerIds then KE.rt.playerIds[playerID] = nil end
+    if KE.uid then KE.uid.forget(playerID) end
     KE.mission.releaseReservation(playerID, state.missions[playerID])
     state.missions[playerID] = nil
     if state.mission_stats_dirty then KE.mission.persistStats() end
@@ -11087,7 +11200,9 @@ function ke_onPlayerDisconnect(playerID, ...)
             checkAllFinished()
         end
     end
-    writePlayersJson(true)
+    -- BeamMP still lists the leaving player during onPlayerDisconnect: never
+    -- persist or re-cache its identifiers under this pid.
+    writePlayersJson(true, playerID)
 end
 
 -- With an empty allowlist, unknown ranks retain the legacy cooldown.
@@ -12153,6 +12268,316 @@ function ke_onTick(playerID)
     end
 end
 
+-- ================= STABLE PLAYER UID =================
+-- UID is b:<16hex> from BeamMP ID, n:<16hex> from normalized nickname, or
+-- p:<pid> as the last fallback. The salt lives beside the plugin and must never
+-- be written to events, state, stats or the API.
+KE.uid = {}
+
+function KE.uid.hasControlChars(s)
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 32 or b == 127 then return true end
+    end
+    return false
+end
+
+function KE.uid.beammpValue(raw)
+    if type(raw) == "string" then
+        local s = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        if s == "" or #s > 128 then return nil end
+        if KE.uid.hasControlChars(s) then return nil end
+        return s
+    elseif type(raw) == "number" then
+        if raw ~= raw or raw == math.huge or raw == -math.huge then return nil end
+        if raw ~= math.floor(raw) or raw < 0 or raw > 9e15 then return nil end
+        return string.format("%.0f", raw)
+    end
+    return nil
+end
+
+function KE.uid.normalizeNick(raw)
+    if type(raw) ~= "string" then return "" end
+    local kept = {}
+    for i = 1, #raw do
+        local b = raw:byte(i)
+        if not (b < 32 or b == 127) then
+            if b >= 65 and b <= 90 then b = b + 32 end
+            kept[#kept + 1] = string.char(b)
+        end
+    end
+    local s = table.concat(kept)
+    s = s:gsub("^ +", ""):gsub(" +$", "")
+    s = s:gsub("  +", " ")
+    if KE.mission and KE.mission.trimUtf8 then
+        s = KE.mission.trimUtf8(s, 64)
+    elseif #s > 64 then
+        s = s:sub(1, 64)
+    end
+    s = s:gsub("^ +", ""):gsub(" +$", "")
+    return s
+end
+
+-- XOR only the low byte of a 32-bit value without bitwise operators
+-- (LuaJIT 5.1 and Lua 5.3 compatible).
+function KE.uid.xorLowByte(h, b)
+    local low = h % 256
+    local high = h - low
+    local out = 0
+    local bit = 1
+    for _ = 1, 8 do
+        local a = low % 2
+        local c = b % 2
+        if a ~= c then out = out + bit end
+        low = (low - a) / 2
+        b = (b - c) / 2
+        bit = bit * 2
+    end
+    return high + out
+end
+
+-- Multiply by the FNV prime modulo 2^32 using 16-bit halves. Keep the carry
+-- from the low half in pure double arithmetic (LuaJIT has no 32-bit ints).
+function KE.uid.fnvStep(h, b)
+    h = KE.uid.xorLowByte(h, b)
+    local lo = h % 65536
+    local hi = (h - lo) / 65536
+    local p = lo * 16777619
+    local carry = math.floor(p / 65536)
+    local res = (p % 65536) + (((hi * 16777619 + carry) % 65536) * 65536)
+    return res % 4294967296
+end
+
+function KE.uid.hashHex(salt, tag, raw)
+    local text = "ke-uid-v1|" .. tostring(salt or "") .. "|" .. tostring(tag or "")
+        .. "|" .. tostring(raw or "")
+    local h1 = 2166136261
+    local h2 = 2654435769
+    for i = 1, #text do
+        local b = text:byte(i)
+        h1 = KE.uid.fnvStep(h1, b)
+        h2 = KE.uid.fnvStep(h2, b)
+    end
+    return string.format("%08x%08x", h1, h2)
+end
+
+function KE.uid.isHex32(s)
+    return type(s) == "string" and #s == 32 and s:match("^[0-9a-fA-F]+$") ~= nil
+end
+
+function KE.uid.logError(message)
+    pcall(function()
+        print("[KunetskaEvents] UID: " .. tostring(message))
+    end)
+end
+
+function KE.uid.fallbackRandomHex32()
+    pcall(math.randomseed, math.floor(os.time()) + math.floor((os.clock() or 0) * 1e6))
+    local out = {}
+    for i = 1, 16 do out[i] = string.char(math.random(0, 255)) end
+    local hex = {}
+    for i = 1, 16 do hex[i] = string.format("%02x", out[i]:byte(1)) end
+    return table.concat(hex)
+end
+
+function KE.uid.randomHex32()
+    local okOpen, f = pcall(io.open, "/dev/urandom", "rb")
+    if okOpen and f then
+        local okRead, data = pcall(f.read, f, 16)
+        pcall(f.close, f)
+        if okRead and type(data) == "string" and #data == 16 then
+            local hex = {}
+            for i = 1, 16 do hex[i] = string.format("%02x", data:byte(i)) end
+            return table.concat(hex)
+        end
+    end
+    -- Only used when the OS random device is unavailable.
+    return KE.uid.fallbackRandomHex32()
+end
+
+function KE.uid.saltFileExists()
+    local path = KE.files.MISSION_UID_SALT_FILE
+    if lfsLib and lfsLib.attributes then
+        local ok, attrs = pcall(lfsLib.attributes, path)
+        if ok and attrs then return true end
+    end
+    return false
+end
+
+function KE.uid.writeSaltFile(salt)
+    local path = KE.files.MISSION_UID_SALT_FILE
+    local tmp = KE.io.tmpPathFor(path)
+    if not tmp then
+        KE.uid.logError("cannot allocate temp path for salt")
+        return false
+    end
+    local w, oerr = io.open(tmp, "w")
+    if not w then
+        KE.uid.logError("cannot open temp salt file: " .. tostring(oerr))
+        return false
+    end
+    local okw, wrote, werr = pcall(w.write, w, salt)
+    if not okw then wrote, werr = nil, wrote end
+    if not wrote then
+        pcall(w.close, w)
+        pcall(os.remove, tmp)
+        KE.uid.logError("salt write failed: " .. tostring(werr))
+        return false
+    end
+    local okc, closed, cerr = pcall(w.close, w)
+    if not okc then closed, cerr = nil, closed end
+    if not closed then
+        pcall(os.remove, tmp)
+        KE.uid.logError("salt close failed: " .. tostring(cerr))
+        return false
+    end
+    local okr, renamed, rerr = pcall(os.rename, tmp, path)
+    if not okr then renamed, rerr = nil, renamed end
+    if not renamed then
+        pcall(os.remove, tmp)
+        KE.uid.logError("salt rename failed: " .. tostring(rerr))
+        return false
+    end
+    return true
+end
+
+function KE.uid.loadSalt()
+    KE.uid.salt = nil
+    local path = KE.files.MISSION_UID_SALT_FILE
+    local f, oerr = io.open(path, "r")
+    if f then
+        local okRead, content = pcall(f.read, f, "*a")
+        pcall(f.close, f)
+        if okRead and type(content) == "string" then
+            local trimmed = content:gsub("^%s+", ""):gsub("%s+$", "")
+            if KE.uid.isHex32(trimmed) then
+                KE.uid.salt = trimmed:lower()
+                return KE.uid.salt
+            end
+        end
+        -- Existing corrupt/unreadable salt: keep the file untouched and
+        -- disable durable b:/n: UIDs instead of silently rotating identity.
+        KE.uid.logError("invalid or unreadable salt file; durable UID disabled")
+        return nil
+    end
+    local errText = tostring(oerr or ""):lower()
+    local looksMissing = errText == "" or errText:find("no such file", 1, true) ~= nil
+        or errText:find("not found", 1, true) ~= nil
+        or errText:find("does not exist", 1, true) ~= nil
+    if KE.uid.saltFileExists() or not looksMissing then
+        KE.uid.logError("salt file exists but cannot be read; durable UID disabled")
+        return nil
+    end
+    local salt = KE.uid.randomHex32()
+    if not KE.uid.writeSaltFile(salt) then
+        KE.uid.logError("cannot persist new salt; durable UID disabled")
+        return nil
+    end
+    KE.uid.salt = salt
+    return salt
+end
+
+function KE.uid.beammpForPid(pid)
+    if type(MP) ~= "table" or type(MP.GetPlayerIdentifiers) ~= "function" then return nil end
+    local ok, ids = pcall(MP.GetPlayerIdentifiers, pid)
+    if not ok or type(ids) ~= "table" then return nil end
+    return KE.uid.beammpValue(ids.beammp)
+end
+
+function KE.uid.playerName(pid)
+    if type(MP) ~= "table" or type(MP.GetPlayerName) ~= "function" then return "" end
+    local ok, name = pcall(MP.GetPlayerName, pid)
+    if ok and type(name) == "string" then return name end
+    return ""
+end
+
+function KE.uid.computeForPid(pid)
+    local salt = KE.uid.salt
+    if type(salt) ~= "string" or salt == "" then
+        -- No valid persisted salt: never emit durable b:/n: identifiers.
+        return "p:" .. tostring(pid)
+    end
+    local raw = KE.uid.beammpForPid(pid)
+    if raw then return "b:" .. KE.uid.hashHex(salt, "b", raw) end
+    local nick = KE.uid.normalizeNick(KE.uid.playerName(pid))
+    if nick ~= "" then return "n:" .. KE.uid.hashHex(salt, "n", nick) end
+    return "p:" .. tostring(pid)
+end
+
+function KE.uid.forPid(pid)
+    KE.rt.playerUids = KE.rt.playerUids or {}
+    local cached = KE.rt.playerUids[pid]
+    if type(cached) == "table" and KE.uid.isDurable(cached.uid)
+        and cached.uid:sub(1, 2) == "b:" then
+        return cached.uid
+    end
+    local uid = KE.uid.computeForPid(pid)
+    -- Cache only confirmed durable b: bindings. n:/p: may change when the
+    -- BeamMP id appears later or the nickname changes, so re-evaluate them.
+    if uid:sub(1, 2) == "b:" then
+        KE.rt.playerUids[pid] = { uid = uid }
+    end
+    return uid
+end
+
+function KE.uid.durableForPid(pid)
+    local uid = KE.uid.forPid(pid)
+    if KE.uid.isDurable(uid) then return uid end
+    return nil
+end
+
+function KE.uid.warmValue(pid, raw)
+    if pid == nil then return end
+    local salt = KE.uid.salt
+    if type(salt) ~= "string" or salt == "" then return end
+    local value = KE.uid.beammpValue(raw)
+    if not value then return end
+    KE.rt.playerUids = KE.rt.playerUids or {}
+    local cached = KE.rt.playerUids[pid]
+    if type(cached) ~= "table" or not KE.uid.isDurable(cached.uid)
+        or cached.uid:sub(1, 2) ~= "b:" then
+        KE.rt.playerUids[pid] = { uid = "b:" .. KE.uid.hashHex(salt, "b", value) }
+    end
+end
+
+function KE.uid.warm(pid)
+    if pid == nil then return end
+    local raw = KE.uid.beammpForPid(pid)
+    if not raw then return end
+    KE.uid.warmValue(pid, raw)
+end
+
+function KE.uid.forget(pid)
+    if KE.rt.playerUids then KE.rt.playerUids[pid] = nil end
+    if KE.rt.playerIds then KE.rt.playerIds[pid] = nil end
+end
+
+function KE.uid.clearCache()
+    KE.rt.playerUids = {}
+end
+
+function KE.uid.isDurable(uid)
+    if type(uid) ~= "string" then return false end
+    if uid:sub(1, 2) ~= "b:" and uid:sub(1, 2) ~= "n:" then return false end
+    return #uid == 18 and uid:match("^[bn]:[0-9a-f]+$") ~= nil
+end
+
+function KE.uid.isValid(uid)
+    if type(uid) ~= "string" then return false end
+    if KE.uid.isDurable(uid) then return true end
+    if uid:match("^p:%d+$") then return true end
+    return false
+end
+
+function KE.uid.participantUid(pid, p)
+    if type(p) == "table" and p.uid ~= nil then
+        if KE.uid.isDurable(p.uid) then return p.uid end
+        return ""
+    end
+    if pid ~= nil then return KE.uid.durableForPid(pid) or "" end
+    return ""
+end
+
 -- ================= SOLO MISSIONS (Beam.Taxi / Beam.Delivery) =================
 KE.mission = {}
 
@@ -12454,7 +12879,12 @@ end
 
 function KE.mission.avgStarsFor(pid)
     if pid == nil then return 0 end
-    local st = state.mission_stats and state.mission_stats[KE.mission.playerKey(pid)]
+    local key = KE.mission.statsKey(pid)
+    local st = state.mission_stats and state.mission_stats[key]
+    if type(st) ~= "table" or ((tonumber(st.total) or 0) <= 0 and #(st.recent or {}) == 0) then
+        local legacy = KE.mission.legacyRecordFor(pid, key)
+        if legacy then st = legacy end
+    end
     if type(st) ~= "table" then return 0 end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local window = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
@@ -12653,11 +13083,13 @@ function KE.mission.refreshOffers(pid, m)
             m.seen_orders[order.id] = true
             m.offers[#m.offers + 1] = order.id
             changed = true
-            KE.mission.addStatCounter(KE.mission.playerKey(pid), "offers_shown", 1, false)
+            local statsKey = KE.mission.ensureStatsFor(pid, false)
+            KE.mission.addStatCounter(statsKey, "offers_shown", 1, false)
             if #m.offers >= maxOffers then
                 m.next_offer_at = nil
             else
-                local _, _, priority = KE.mission.playerRates(KE.mission.playerKey(pid))
+                local rateStats = KE.mission.rateStatsFor(pid, statsKey)
+                local _, _, priority = KE.mission.playerRates(statsKey, rateStats)
                 local spacing = tonumber(KE.const.MISSION_OFFER_SPACING) or 6
                 m.next_offer_at = now + spacing * (1.25 - (tonumber(priority) or 50) / 200)
             end
@@ -12782,9 +13214,28 @@ function KE.mission.trimUtf8(s, limit)
 end
 
 function KE.mission.playerKey(pid)
-    local ok, name = pcall(MP.GetPlayerName, pid)
-    if ok and type(name) == "string" and name ~= "" then return name end
-    return "pid:" .. tostring(pid)
+    return KE.uid.forPid(pid)
+end
+
+-- claim=true (accept/finish only): migrate a legacy name-keyed record into a
+-- confirmed durable b: UID. Read-only lookups never delete legacy records.
+function KE.mission.statsKey(pid, claim)
+    local uid = KE.mission.playerKey(pid)
+    if claim == true then
+        KE.mission.migrateLegacyStats(pid, uid)
+    end
+    local st = state.mission_stats[uid]
+    local name = KE.uid.playerName(pid)
+    if type(st) == "table" and name ~= "" then st.name = name end
+    return uid
+end
+
+function KE.mission.ensureStatsFor(pid, claim)
+    local uid = KE.mission.statsKey(pid, claim)
+    local st = KE.mission.ensureStats(uid)
+    local name = KE.uid.playerName(pid)
+    if name ~= "" then st.name = name end
+    return uid
 end
 
 function KE.mission.jsonField(line, field)
@@ -12905,8 +13356,8 @@ function KE.mission.ensureStats(key)
     return st
 end
 
-function KE.mission.playerRates(key)
-    local st = state.mission_stats and state.mission_stats[key]
+function KE.mission.playerRates(key, stOverride)
+    local st = stOverride or (state.mission_stats and state.mission_stats[key])
     local shown = st and tonumber(st.offers_shown) or 0
     local accepted = st and tonumber(st.offers_accepted) or 0
     local cancelDriver = st and tonumber(st.cancel_driver) or 0
@@ -12937,8 +13388,129 @@ function KE.mission.releaseReservation(pid, m)
     m.chained_order_id = nil
 end
 
+function KE.mission.seedRecentFromTotals(st, window)
+    if type(st) ~= "table" then return end
+    if type(st.recent) ~= "table" then st.recent = {} end
+    if #st.recent > 0 then return end
+    local total = tonumber(st.total) or 0
+    local starsSum = tonumber(st.stars_sum) or 0
+    if total <= 0 then return end
+    local avgStars = math.max(0, math.min(5, math.floor((starsSum / total) + 0.5)))
+    local seedCount = math.min(math.floor(total), math.max(1, math.floor(tonumber(window) or 100)))
+    for _ = 1, seedCount do
+        st.recent[#st.recent + 1] = { reason = "legacy", stars = avgStars, score = 0, ts = 0 }
+    end
+end
+
+function KE.mission.legacyRecordFor(pid, uid)
+    if type(uid) ~= "string" or uid:sub(1, 2) ~= "b:" then return nil end
+    local legacyMap = state.mission_stats_legacy
+    if type(legacyMap) ~= "table" then return nil end
+    local name = KE.uid.playerName(pid)
+    if name == "" then return nil end
+    local legacy = legacyMap[name]
+    if type(legacy) ~= "table" then return nil end
+    return legacy
+end
+
+function KE.mission.rateStatsFor(pid, key)
+    local st = state.mission_stats and state.mission_stats[key]
+    local legacy = KE.mission.legacyRecordFor(pid, key)
+    if not legacy then return st end
+    if type(st) == "table" then
+        local total = tonumber(st.total) or 0
+        local recent = type(st.recent) == "table" and st.recent or {}
+        if total > 0 or #recent > 0 then return st end
+    end
+    -- Legacy fallback for an empty b: record: combine without deleting legacy.
+    local merged = {}
+    for _, field in ipairs({ "total", "score", "stars_sum", "failures", "offers_shown", "offers_accepted", "cancel_driver", "cancel_client" }) do
+        merged[field] = (tonumber(legacy[field]) or 0) + (type(st) == "table" and (tonumber(st[field]) or 0) or 0)
+    end
+    return merged
+end
+
+function KE.mission.migrateLegacyStats(pid, uid)
+    local legacyMap = state.mission_stats_legacy
+    if type(legacyMap) ~= "table" then return false end
+    if type(uid) ~= "string" or uid:sub(1, 2) ~= "b:" then return false end
+    local name = KE.uid.playerName(pid)
+    if name == "" then return false end
+    local legacy = legacyMap[name]
+    if type(legacy) ~= "table" then return false end
+    local existing = state.mission_stats and state.mission_stats[uid]
+    local existed = type(existing) == "table"
+    local hadResult = existed and (
+        (tonumber(existing.total) or 0) > 0
+        or (tonumber(existing.failures) or 0) > 0
+        or (tonumber(existing.best_streak) or 0) > 0
+        or (tonumber(existing.streak) or 0) > 0
+        or #(type(existing.recent) == "table" and existing.recent or {}) > 0)
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local window = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
+    -- Seed each source from its own pre-merge totals before combining so old
+    -- aggregate ratings are not dropped from the sliding window (and never
+    -- double-seeded after the sum below).
+    if existed then KE.mission.seedRecentFromTotals(existing, window) end
+    KE.mission.seedRecentFromTotals(legacy, window)
+    local st = KE.mission.ensureStats(uid)
+    local newTotalBefore = tonumber(st.total) or 0
+    local newTariffBefore = st.tariff
+    local sumFields = {
+        "total", "score", "stars_sum", "failures", "offers_shown",
+        "offers_accepted", "cancel_driver", "cancel_client",
+    }
+    for _, field in ipairs(sumFields) do
+        st[field] = (tonumber(st[field]) or 0) + (tonumber(legacy[field]) or 0)
+    end
+    local legacyBest = tonumber(legacy.best_streak) or 0
+    if legacyBest > (tonumber(st.best_streak) or 0) then st.best_streak = legacyBest end
+    -- A newer UID record owns its streak even when it is exactly 0 (e.g. after
+    -- a failed mission); only an empty/new record inherits the legacy streak.
+    if not hadResult then
+        st.streak = tonumber(legacy.streak) or 0
+    end
+    if newTotalBefore <= 0 or newTariffBefore == nil or newTariffBefore == "" then
+        if type(legacy.tariff) == "string" and legacy.tariff ~= "" then
+            st.tariff = legacy.tariff
+        end
+    end
+    if type(legacy.name) == "string" and legacy.name ~= "" and (type(st.name) ~= "string" or st.name == "") then
+        st.name = legacy.name
+    end
+    if name ~= "" then st.name = name end
+    local entries, seq = {}, 0
+    local function collect(list)
+        if type(list) ~= "table" then return end
+        for i = 1, #list do
+            local e = list[i]
+            if type(e) == "table" then
+                seq = seq + 1
+                entries[#entries + 1] = { e = e, seq = seq }
+            end
+        end
+    end
+    collect(st.recent)
+    collect(legacy.recent)
+    table.sort(entries, function(a, b)
+        local ta = tonumber(a.e.ts) or 0
+        local tb = tonumber(b.e.ts) or 0
+        if ta ~= tb then return ta < tb end
+        return a.seq < b.seq
+    end)
+    local merged = {}
+    local start = math.max(1, #entries - window + 1)
+    for i = start, #entries do merged[#merged + 1] = entries[i].e end
+    st.recent = merged
+    legacyMap[name] = nil
+    state.mission_stats_dirty = true
+    KE.mission.persistStats()
+    return true
+end
+
 function KE.mission.loadStats()
     state.mission_stats = {}
+    state.mission_stats_legacy = {}
     state.mission_stats_dirty = false
     state.mission_stats_flush_at = 0
     local cfg = KE.mission.config or KE.mission.defaultConfig()
@@ -12948,45 +13520,82 @@ function KE.mission.loadStats()
     local content = f:read("*a") or ""
     f:close()
     for line in content:gmatch("[^\n]+") do
+        local uid = KE.mission.jsonField(line, "uid")
         local name = KE.mission.jsonField(line, "name")
-        if name and name ~= "" then
-            state.mission_stats[name] = {
-                total = KE.mission.numField(line, "total") or 0,
-                score = KE.mission.numField(line, "score") or 0,
-                stars_sum = KE.mission.numField(line, "stars_sum") or 0,
-                best_streak = KE.mission.numField(line, "best_streak") or 0,
-                streak = KE.mission.numField(line, "streak") or 0,
-                failures = KE.mission.numField(line, "failures") or 0,
-                tariff = KE.mission.jsonField(line, "tariff") or "econom",
-                recent = KE.mission.decodeRecent(KE.mission.jsonField(line, "recent"), window),
-                offers_shown = KE.mission.numField(line, "offers_shown") or 0,
-                offers_accepted = KE.mission.numField(line, "offers_accepted") or 0,
-                cancel_driver = KE.mission.numField(line, "cancel_driver") or 0,
-                cancel_client = KE.mission.numField(line, "cancel_client") or 0,
-            }
+        local st = {
+            name = name or "",
+            total = KE.mission.numField(line, "total") or 0,
+            score = KE.mission.numField(line, "score") or 0,
+            stars_sum = KE.mission.numField(line, "stars_sum") or 0,
+            best_streak = KE.mission.numField(line, "best_streak") or 0,
+            streak = KE.mission.numField(line, "streak") or 0,
+            failures = KE.mission.numField(line, "failures") or 0,
+            tariff = KE.mission.jsonField(line, "tariff") or "econom",
+            recent = KE.mission.decodeRecent(KE.mission.jsonField(line, "recent"), window),
+            offers_shown = KE.mission.numField(line, "offers_shown") or 0,
+            offers_accepted = KE.mission.numField(line, "offers_accepted") or 0,
+            cancel_driver = KE.mission.numField(line, "cancel_driver") or 0,
+            cancel_client = KE.mission.numField(line, "cancel_client") or 0,
+        }
+        if KE.uid.isDurable(uid) then
+            state.mission_stats[uid] = st
+        elseif type(uid) == "string" and uid:match("^p:%d+$") then
+            -- Session-only fallback UIDs never belong to the durable stats DB.
+        elseif name and name ~= "" then
+            state.mission_stats_legacy[name] = st
         end
     end
 end
 
 function KE.mission.persistStats()
-    local names = {}
-    for name in pairs(state.mission_stats or {}) do names[#names + 1] = name end
-    table.sort(names)
-    local rows = {}
-    for _, name in ipairs(names) do
-        local st = state.mission_stats[name]
+    local uidEntries, legacyEntries, seenLegacy = {}, {}, {}
+    for key, st in pairs(state.mission_stats or {}) do
         if type(st) == "table" then
-            rows[#rows + 1] = string.format(
-                '{"name":"%s","total":%d,"score":%d,"stars_sum":%d,"best_streak":%d,"streak":%d,"failures":%d,"tariff":"%s","recent":"%s","offers_shown":%d,"offers_accepted":%d,"cancel_driver":%d,"cancel_client":%d}',
-                jsonEscape(name), math.floor(tonumber(st.total) or 0), math.floor(tonumber(st.score) or 0),
-                math.floor(tonumber(st.stars_sum) or 0), math.floor(tonumber(st.best_streak) or 0),
-                math.floor(tonumber(st.streak) or 0), math.floor(tonumber(st.failures) or 0),
-                jsonEscape(st.tariff or "econom"), jsonEscape(KE.mission.encodeRecent(st.recent)),
-                math.floor(tonumber(st.offers_shown) or 0),
-                math.floor(tonumber(st.offers_accepted) or 0),
-                math.floor(tonumber(st.cancel_driver) or 0),
-                math.floor(tonumber(st.cancel_client) or 0))
+            if KE.uid.isDurable(key) then
+                uidEntries[#uidEntries + 1] = { key = key, st = st }
+            elseif type(key) == "string" and key:match("^p:%d+$") then
+                -- Session-only fallback UID: never persist it as a durable uid.
+            elseif not seenLegacy[key] then
+                seenLegacy[key] = true
+                legacyEntries[#legacyEntries + 1] = { name = key, st = st }
+            end
         end
+    end
+    for name, st in pairs(state.mission_stats_legacy or {}) do
+        if type(st) == "table" and not seenLegacy[name] then
+            seenLegacy[name] = true
+            legacyEntries[#legacyEntries + 1] = { name = name, st = st }
+        end
+    end
+    table.sort(uidEntries, function(a, b) return a.key < b.key end)
+    table.sort(legacyEntries, function(a, b) return a.name < b.name end)
+    local rows = {}
+    for _, entry in ipairs(uidEntries) do
+        local st = entry.st
+        rows[#rows + 1] = string.format(
+            '{"uid":"%s","name":"%s","total":%d,"score":%d,"stars_sum":%d,"best_streak":%d,"streak":%d,"failures":%d,"tariff":"%s","recent":"%s","offers_shown":%d,"offers_accepted":%d,"cancel_driver":%d,"cancel_client":%d}',
+            jsonEscape(entry.key), jsonEscape(st.name or ""),
+            math.floor(tonumber(st.total) or 0), math.floor(tonumber(st.score) or 0),
+            math.floor(tonumber(st.stars_sum) or 0), math.floor(tonumber(st.best_streak) or 0),
+            math.floor(tonumber(st.streak) or 0), math.floor(tonumber(st.failures) or 0),
+            jsonEscape(st.tariff or "econom"), jsonEscape(KE.mission.encodeRecent(st.recent)),
+            math.floor(tonumber(st.offers_shown) or 0),
+            math.floor(tonumber(st.offers_accepted) or 0),
+            math.floor(tonumber(st.cancel_driver) or 0),
+            math.floor(tonumber(st.cancel_client) or 0))
+    end
+    for _, entry in ipairs(legacyEntries) do
+        local st = entry.st
+        rows[#rows + 1] = string.format(
+            '{"name":"%s","total":%d,"score":%d,"stars_sum":%d,"best_streak":%d,"streak":%d,"failures":%d,"tariff":"%s","recent":"%s","offers_shown":%d,"offers_accepted":%d,"cancel_driver":%d,"cancel_client":%d}',
+            jsonEscape(entry.name), math.floor(tonumber(st.total) or 0), math.floor(tonumber(st.score) or 0),
+            math.floor(tonumber(st.stars_sum) or 0), math.floor(tonumber(st.best_streak) or 0),
+            math.floor(tonumber(st.streak) or 0), math.floor(tonumber(st.failures) or 0),
+            jsonEscape(st.tariff or "econom"), jsonEscape(KE.mission.encodeRecent(st.recent)),
+            math.floor(tonumber(st.offers_shown) or 0),
+            math.floor(tonumber(st.offers_accepted) or 0),
+            math.floor(tonumber(st.cancel_driver) or 0),
+            math.floor(tonumber(st.cancel_client) or 0))
     end
     local content = '{"records":[\n' .. table.concat(rows, ",\n") .. '\n]}\n'
     if not KE.mission.writeFileAtomic(KE.files.MISSION_STATS_FILE, content) then
@@ -13234,21 +13843,16 @@ function KE.mission.finish(pid, reason, zero)
         score, computedStars = KE.mission.calcScore(m, now)
         stars = computedStars or 0
     end
-    local key = KE.mission.playerKey(pid)
+    local key = KE.mission.ensureStatsFor(pid, true)
     local st = KE.mission.ensureStats(key)
+    local currentName = KE.uid.playerName(pid)
+    if currentName ~= "" then st.name = currentName end
     local ratingWindow = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
     local totalBefore = tonumber(st.total) or 0
     local starsSumBefore = tonumber(st.stars_sum) or 0
-    if #st.recent == 0 and totalBefore > 0 then
-        -- Old stats saved without `recent`: seed the window with the rounded
-        -- historical average so the first new finish blends instead of
-        -- discarding the old rating.
-        local legacyStars = math.max(0, math.min(5, math.floor((starsSumBefore / totalBefore) + 0.5)))
-        local seedCount = math.min(totalBefore, ratingWindow)
-        for _ = 1, seedCount do
-            st.recent[#st.recent + 1] = { reason = "legacy", stars = legacyStars, score = 0, ts = 0 }
-        end
-    end
+    -- Old/summed stats without `recent`: seed the window with the rounded
+    -- historical average so the next finish blends instead of discarding it.
+    KE.mission.seedRecentFromTotals(st, ratingWindow)
     st.total = totalBefore + 1
     st.score = (st.score or 0) + score
     st.stars_sum = starsSumBefore + stars
@@ -13277,9 +13881,10 @@ function KE.mission.finish(pid, reason, zero)
     while #st.recent > ratingWindow do table.remove(st.recent, 1) end
     KE.mission.persistStats()
     local penaltyText = KE.mission.penaltiesText(m)
+    local durableUid = KE.uid.isDurable(key) and key or ""
     KE.io.logEvent("mission_complete", string.format(
-        '{"pid":%d,"name":"%s","format":"%s","tariff":"%s","score":%d,"stars":%d,"distance":%.1f,"time":%d,"reason":"%s","penalties":"%s"}',
-        tonumber(pid) or 0, jsonEscape(MP.GetPlayerName(pid) or ""),
+        '{"pid":%d,"name":"%s","uid":"%s","format":"%s","tariff":"%s","score":%d,"stars":%d,"distance":%.1f,"time":%d,"reason":"%s","penalties":"%s"}',
+        tonumber(pid) or 0, jsonEscape(MP.GetPlayerName(pid) or ""), jsonEscape(durableUid),
         jsonEscape(m.format or ""), jsonEscape(m.tariff or ""),
         score, stars, distance, timeSec, jsonEscape(reason or ""), jsonEscape(penaltyText)))
     KE.mission.send(pid, string.format("end|%d|%d|%.0f|%d|%s|%s",
@@ -13302,7 +13907,7 @@ function KE.mission.finish(pid, reason, zero)
             chained_order_id = chainedOrder.id,
         }
         state.missions[pid] = nextM
-        KE.mission.addStatCounter(KE.mission.playerKey(pid), "offers_shown", 1, false)
+        KE.mission.addStatCounter(KE.mission.ensureStatsFor(pid), "offers_shown", 1, false)
         KE.mission.sendOffers(pid, nextM)
     end
 end
@@ -13640,7 +14245,8 @@ function ke_onMissionAccept(playerID, data)
     KE.mission.releaseReservation(playerID, m)
     order.reserved_by = nil
     state.mission_orders[order.id] = nil
-    KE.mission.addStatCounter(KE.mission.playerKey(playerID), "offers_accepted", 1)
+    local statsKey = KE.mission.ensureStatsFor(playerID, true)
+    KE.mission.addStatCounter(statsKey, "offers_accepted", 1)
     KE.mission.beginOrder(playerID, m, order, now)
 end
 
@@ -13859,7 +14465,7 @@ function ke_onMissionDoor(playerID, data)
             and math.random() * 100 < (tonumber(cfg.no_show_chance) or 10) then
             KE.mission.send(playerID, "abandoned|no_show")
             KE.mission.releaseReservation(playerID, m)
-            KE.mission.addStatCounter(KE.mission.playerKey(playerID), "cancel_client", 1)
+            KE.mission.addStatCounter(KE.mission.ensureStatsFor(playerID), "cancel_client", 1)
             state.missions[playerID] = nil
             return
         end
@@ -13962,14 +14568,23 @@ function ke_onMissionAbandon(playerID, data)
         KE.mission.send(playerID, "abandoned|abandoned")
         return
     end
-    KE.mission.addStatCounter(KE.mission.playerKey(playerID), "cancel_driver", 1)
+    KE.mission.addStatCounter(KE.mission.ensureStatsFor(playerID), "cancel_driver", 1)
     KE.mission.send(playerID, "abandoned|abandoned")
     KE.mission.finish(playerID, "abandoned", true)
 end
 
 function ke_onMissionProfileRequest(playerID, data)
     if not moduleFlags.missions then return end
-    local st = state.mission_stats[KE.mission.playerKey(playerID)]
+    local profileKey = KE.mission.statsKey(playerID, false)
+    local st = state.mission_stats[profileKey]
+    if type(st) == "table" then
+        local profileName = KE.uid.playerName(playerID)
+        if profileName ~= "" then st.name = profileName end
+    end
+    if type(st) ~= "table" or ((tonumber(st.total) or 0) <= 0 and #(st.recent or {}) == 0) then
+        local legacy = KE.mission.legacyRecordFor(playerID, profileKey)
+        if legacy then st = legacy end
+    end
     local total = st and tonumber(st.total) or 0
     local score = st and tonumber(st.score) or 0
     local starsSum = st and tonumber(st.stars_sum) or 0
@@ -14001,7 +14616,8 @@ function ke_onMissionProfileRequest(playerID, data)
     end
     local active = state.missions[playerID]
     local tariff = (active and active.tariff) or (st and st.tariff) or "econom"
-    local acceptance, cancellation, priority = KE.mission.playerRates(KE.mission.playerKey(playerID))
+    local rateStats = KE.mission.rateStatsFor(playerID, profileKey)
+    local acceptance, cancellation, priority = KE.mission.playerRates(profileKey, rateStats)
     KE.mission.send(playerID, string.format("profile|%d|%d|%.1f|%d|%d|%s|%d|%s|%d|%d|%d",
         total, score, avg, best, failures, tostring(tariff), window, table.concat(history, ";"),
         acceptance, cancellation, priority))
@@ -14013,6 +14629,8 @@ function ke_onInit()
     KE.time.loadTimeState()
     KE.time.loadTimedEventsState()
     KE.mission.loadConfig()
+    KE.uid.loadSalt()
+    KE.uid.clearCache()
     KE.mission.loadStats()
     KE.mission.loadRoutes()
     -- Close an open race_start left by a crash/restart before any new event.

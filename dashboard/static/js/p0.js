@@ -1476,9 +1476,13 @@
       var name = p0Pick(row, ['name', 'player_name', 'username', 'player'], '—');
       var points = p0Pick(row, ['points', 'score', 'total'], 0);
       var pid = p0Pick(row, ['pid', 'player_id'], '');
+      var uid = String(p0Pick(row, ['uid', 'driver_uid'], ''));
+      var nameCell = uid !== ''
+        ? p0PlayerLink(name, pid, '', uid)
+        : (pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name));
       return '<tr>' +
         '<td class="p0-mono">' + p0Esc(place) + '</td>' +
-        '<td>' + (pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name)) + '</td>' +
+        '<td>' + nameCell + '</td>' +
         '<td class="p0-mono">' + p0Esc(points) + '</td>' +
         '</tr>';
     }).join('');
@@ -3403,8 +3407,11 @@
       var rows = Array.isArray(state.missions) ? state.missions : [];
       body.innerHTML = rows.length ? rows.map(function (mission) {
         var pid = p0Pick(mission, ['pid'], '');
+        var uid = String(p0Pick(mission, ['uid', 'driver_uid'], ''));
         var name = mission.name || ('PID ' + (pid !== '' ? pid : '—'));
-        var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);
+        var nameCell = uid !== ''
+          ? p0PlayerLink(name, pid, '', uid)
+          : (pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name));
         var penalties = p0MissionPenaltiesText(mission.penalties);
         var penaltiesCell = '<td' +
           (penalties === '—' ? ' title="' + p0Esc(p0T('Нет штрафов')) + '"' : '') +
@@ -3428,8 +3435,11 @@
       var top = Array.isArray(state.missionsTop) ? state.missionsTop : [];
       topBody.innerHTML = top.length ? top.map(function (driver) {
         var pid = p0Pick(driver, ['pid'], '');
+        var uid = String(p0Pick(driver, ['uid', 'driver_uid'], ''));
         var name = driver.name || ('PID ' + (pid !== '' ? pid : '—'));
-        var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);
+        var nameCell = uid !== ''
+          ? p0PlayerLink(name, pid, '', uid)
+          : (pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name));
         return '<tr>' +
           '<td><span class="p0-truncate" title="' + p0Esc(name) + '">' + nameCell + '</span></td>' +
           '<td class="p0-mono">' + p0Esc(p0Num(driver.missions, 0)) + '</td>' +
@@ -4335,8 +4345,11 @@
 
   /* ------------------------------------------------------------ player card */
 
-  function p0PlayerLink(name, pid, extraAttrs) {
+  function p0PlayerLink(name, pid, extraAttrs, uid) {
+    if (state.historyModuleEnabled === false) return p0Esc(name || '—');
     var attrs = extraAttrs || '';
+    var uidText = uid === undefined || uid === null ? '' : String(uid);
+    if (uidText) attrs += ' data-uid="' + p0Esc(uidText) + '"';
     if (pid !== undefined && pid !== null && pid !== '') {
       attrs += ' data-pid="' + p0Esc(pid) + '"';
     }
@@ -4427,6 +4440,164 @@
       playerCard.cache[key] = null;
       return null;
     });
+  }
+
+  function p0CardUidProfile(uid) {
+    if (!uid) return Promise.resolve(null);
+    var key = 'uid:' + String(uid);
+    if (Object.prototype.hasOwnProperty.call(playerCard.cache, key)) {
+      return Promise.resolve(playerCard.cache[key]);
+    }
+    if (state.historyModuleEnabled === false) {
+      var disabled = new Error('History module is disabled');
+      disabled.status = 409;
+      disabled.data = { code: 'module_disabled' };
+      return Promise.reject(disabled);
+    }
+    return p0Api('/api/p0/players/uid/' + encodeURIComponent(uid)).then(function (data) {
+      var profile = {
+        uid: (data && data.uid) || String(uid),
+        player: (data && data.player) || {},
+        missions: p0Array(data, ['missions'])
+      };
+      playerCard.cache[key] = profile;
+      return profile;
+    }).catch(function (err) {
+      if (err && err.status === 401) throw err;
+      // Only a confirmed 404 is a missing driver. Other failures (403/409,
+      // 5xx, network) must stay retryable and never be cached as "not found".
+      if (err && err.status === 404) {
+        playerCard.cache[key] = null;
+        return null;
+      }
+      throw err;
+    });
+  }
+
+  function p0CardUidErrorInfo(err) {
+    var code = err && err.data && err.data.code;
+    if (err && (err.status === 403 || err.status === 409 || code === 'module_disabled')) {
+      return {
+        kind: 'unavailable', role: 'status',
+        message: p0T('История водителей недоступна: модуль истории выключен или нет доступа.')
+      };
+    }
+    if (!err || !err.status) {
+      return {
+        kind: 'network', role: 'alert',
+        message: p0T('Нет связи с сервером. Проверьте подключение и повторите.')
+      };
+    }
+    return {
+      kind: 'error', role: 'alert',
+      message: p0T('Не удалось загрузить карточку водителя.') + ' ' + p0Error(err)
+    };
+  }
+
+  function p0CardUidErrorRender(ref, err) {
+    var body = $('p0-profile-body');
+    var title = $('p0-profile-title');
+    if (!body) return;
+    var uid = ref && ref.uid ? String(ref.uid) : '';
+    var refName = String(ref && ref.name || '') || uid || '—';
+    var info = p0CardUidErrorInfo(err);
+    playerCard.current = {
+      ref: { uid: uid, name: refName },
+      profile: null, moderation: null, name: refName,
+      beammp: '', trustedBeammp: '', ip: '',
+      online: null, ambiguous: false, onlineId: undefined,
+      bans: [], mutes: [], whitelist: []
+    };
+    if (title) title.textContent = p0T('Карточка водителя по UID');
+    body.innerHTML =
+      '<div class="p0-note ' + (info.role === 'alert' ? 'is-error' : 'is-warn') +
+      '" role="' + info.role + '" data-uid-error="' + p0Esc(info.kind) + '">' +
+      p0Esc(info.message) + '</div>' +
+      '<div class="p0-card-actions"><button type="button" class="btn btn-sm"' +
+      ' data-card-action="uid-retry">' + p0Esc(p0T('Повторить')) + '</button></div>';
+  }
+
+  function p0CardUidMissionsHtml(profile) {
+    var missions = profile && profile.missions ? profile.missions : [];
+    var html = '<div class="p0-subhead">' + p0Esc(p0T('История миссий')) + '</div>';
+    if (!missions.length) {
+      return html + '<div class="p0-dim">' + p0Esc(p0T('Миссий пока нет')) + '</div>';
+    }
+    html += '<div class="table-container p0-uid-missions" role="region" tabindex="0" aria-label="' +
+      p0Esc(p0T('История миссий')) + '"><table><thead><tr>' +
+      '<th scope="col">' + p0Esc(p0T('Дата')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Формат')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Тариф')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Звёзды')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Счёт')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Итог')) + '</th>' +
+      '<th scope="col">' + p0Esc(p0T('Штрафы')) + '</th>' +
+      '</tr></thead><tbody>' + missions.slice(0, 50).map(function (mission) {
+        var penalties = p0MissionPenaltiesText(mission.penalties);
+        var penaltiesCell = '<td' +
+          (penalties === '—' ? ' title="' + p0Esc(p0T('Нет штрафов')) + '"' : '') +
+          '>' + p0Esc(penalties) + '</td>';
+        return '<tr>' +
+          '<td class="p0-mono p0-nowrap">' + p0Esc(p0Date(mission.ts)) + '</td>' +
+          '<td>' + p0Esc(p0MissionFormatLabel(mission.format)) + '</td>' +
+          '<td>' + p0Esc(p0MissionTariffLabel(mission.tariff)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(mission.stars, 0)) + '</td>' +
+          '<td class="p0-mono">' + p0Esc(p0Num(mission.score, 0)) + '</td>' +
+          '<td>' + p0Esc(p0MissionReasonLabel(mission.reason)) + '</td>' +
+          penaltiesCell +
+          '</tr>';
+      }).join('') + '</tbody></table></div>';
+    return html;
+  }
+
+  function p0CardUidRender(ref, profile) {
+    var body = $('p0-profile-body');
+    var title = $('p0-profile-title');
+    if (!body) return;
+    var uid = (profile && profile.uid) || (ref && ref.uid) || '';
+    var player = profile && profile.player ? profile.player : null;
+    var name = player
+      ? (String(p0Pick(player, ['name'], '')) || uid || '—')
+      : (String(ref && ref.name || '') || uid || '—');
+    playerCard.current = {
+      ref: { uid: uid, name: name },
+      profile: profile, moderation: null, name: name,
+      beammp: '', trustedBeammp: '', ip: '',
+      online: null, ambiguous: false, onlineId: undefined,
+      bans: [], mutes: [], whitelist: []
+    };
+    if (title) title.textContent = p0T('Карточка водителя по UID');
+    if (!player) {
+      body.innerHTML = '<div class="p0-note">' + p0Esc(p0T('Водитель не найден')) + '</div>';
+      return;
+    }
+    var lastSeen = player.last_seen ? p0Date(player.last_seen) : '—';
+    var kpis = [
+      [p0T('Миссий'), p0Num(player.missions, 0)],
+      [p0T('Счёт'), p0Num(player.score, 0)],
+      [p0T('Средний рейтинг'), p0Num(player.avg_stars, 0).toFixed(1)],
+      [p0T('Провалов'), p0Num(player.failures, 0)]
+    ];
+    if (p0Num(player.races, 0) > 0) {
+      kpis.push([p0T('Заездов'), p0Num(player.races, 0)]);
+      kpis.push([p0T('Очки гонок'), p0Num(player.race_score, 0)]);
+    }
+    var html = '<div class="p0-card-head">' +
+      '<h3 class="p0-card-name" data-i18n-skip>' + p0Esc(name) + '</h3>' +
+      '</div>' +
+      '<dl class="p0-card-facts">' +
+        p0CardFact(p0T('UID водителя'),
+          '<span class="p0-mono p0-card-uid">' + p0Esc(uid) + '</span>') +
+        p0CardFact(p0T('Последний вход'), p0Esc(lastSeen)) +
+      '</dl>' +
+      '<div class="p0-kpis">' + kpis.map(function (kpi) {
+        return '<div class="p0-kpi">' +
+          '<div class="p0-kpi-label">' + p0Esc(kpi[0]) + '</div>' +
+          '<div class="p0-kpi-value">' + p0Esc(kpi[1]) + '</div>' +
+          '</div>';
+      }).join('') + '</div>' +
+      p0CardUidMissionsHtml(profile);
+    body.innerHTML = html;
   }
 
   // History stores the short-lived BeamMP runtime pid, not the account id.
@@ -4726,6 +4897,20 @@
   }
 
   function p0CardLoad(ref, seq) {
+    if (ref.uid) {
+      return p0CardUidProfile(String(ref.uid)).then(function (profileData) {
+        if (seq !== playerCard.seq || !playerCard.open) return;
+        p0CardUidRender(ref, profileData);
+      }).catch(function (err) {
+        if (seq !== playerCard.seq || !playerCard.open) return;
+        if (err && err.status === 401) {
+          var body = $('p0-profile-body');
+          if (body) body.innerHTML = '<div class="p0-note is-error">Не удалось загрузить карточку: ' + p0Esc(p0Error(err)) + '</div>';
+          return;
+        }
+        p0CardUidErrorRender(ref, err);
+      });
+    }
     var pid = ref.pid;
     var profile;
     if (pid !== undefined && pid !== null && pid !== '') {
@@ -4771,7 +4956,10 @@
       playerCard.players = Array.isArray(live.players) && (Date.now() - live.playersAt) < 15000 ? live.players : null;
     }
     playerCard.open = true;
-    if (title) title.textContent = p0T('Карточка игрока');
+    if (title) {
+      if (ref.uid) title.textContent = p0T('Карточка водителя по UID');
+      else title.textContent = p0T('Карточка игрока');
+    }
     body.innerHTML = '<div class="p0-dim">' + p0Esc(p0T('Загрузка профиля…')) + '</div>';
     p0SetModalOpen(modal, true);
     var closeBtn = $('p0-profile-close');
@@ -5799,7 +5987,18 @@
       profileBody.addEventListener('click', function (event) {
         var button = event.target.closest('[data-card-action]');
         if (!button || button.disabled) return;
-        p0CardAction(button.getAttribute('data-card-action'), button);
+        var cardAction = button.getAttribute('data-card-action');
+        if (cardAction === 'uid-retry') {
+          var current = playerCard.current;
+          if (current && current.ref && current.ref.uid) {
+            p0OpenPlayerCard({
+              uid: current.ref.uid,
+              name: current.ref.name || ''
+            }, true);
+          }
+          return;
+        }
+        p0CardAction(cardAction, button);
       });
     }
 
@@ -5923,6 +6122,7 @@
           p0OpenPlayerCard({ name: livePlayer.name, beammp: livePlayer.beammp, ip: livePlayer.ip, id: livePlayer.id }, playerCard.open);
         } else {
           p0OpenPlayerCard({
+            uid: el.getAttribute('data-uid') || '',
             pid: el.getAttribute('data-pid') || '',
             name: el.getAttribute('data-name') || '',
             beammp: el.getAttribute('data-beammp') || '',

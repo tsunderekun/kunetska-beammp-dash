@@ -11,6 +11,7 @@ dashboard/data/
 dashboard/backups/
 *.sqlite3
 plugins/server/KunetskaEvents/modules.runtime
+plugins/server/KunetskaEvents/mission_uid.salt
 plugins/server/KunetskaEvents/time_state.json
 plugins/server/KunetskaEvents/runtime/
 plugins/client/KunetskaEvents/art/sound/race/

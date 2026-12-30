@@ -1649,5 +1649,14 @@
   "Время на погрузку/выгрузку истекло": "Upłynął czas załadunku",
   "Есть несохранённые изменения — сначала сохраните настройки.": "Są niezapisane zmiany — najpierw zapisz ustawienia.",
   "Действует при включённом переключателе «Редкие события».": "Działa przy włączonym przełączniku „Rzadkie zdarzenia”.",
-  "Действует при включённом переключателе «Мульти-стопы».": "Działa przy włączonym przełączniku „Wiele przystanków”."
+  "Действует при включённом переключателе «Мульти-стопы».": "Działa przy włączonym przełączniku „Wiele przystanków”.",
+  "UID водителя": "UID kierowcy",
+  "Карточка водителя по UID": "Karta kierowcy według UID",
+  "История миссий": "Historia misji",
+  "Водитель не найден": "Nie znaleziono kierowcy",
+  "Последний вход": "Ostatnio widziany",
+  "Не удалось загрузить карточку водителя.": "Nie udało się wczytać karty kierowcy.",
+  "История водителей недоступна: модуль истории выключен или нет доступа.": "Historia kierowców jest niedostępna: moduł historii jest wyłączony lub brak dostępu.",
+  "Нет связи с сервером. Проверьте подключение и повторите.": "Brak połączenia z serwerem. Sprawdź połączenie i spróbuj ponownie.",
+  "Очки гонок": "Punkty wyścigowe"
 }

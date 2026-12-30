@@ -167,6 +167,42 @@ class SeasonPointsBackendTests(unittest.TestCase):
         self.assertEqual(stored[4], (0, 0, 1))
         self.assertEqual(stored[5], (0, 1, 0))
 
+    def test_rebuild_uses_driver_uid_schema_and_latest_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'history.db')
+            backend._init_db(db)
+            uid = 'b:' + 'a' * 16
+            with backend._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                conn.execute(
+                    "INSERT INTO races(id,format,started_at,ended_at,season_id) "
+                    "VALUES('r1','sprint',100,150,1)")
+                conn.execute(
+                    "INSERT INTO race_results(race_id,pid,name,place,score,driver_uid) "
+                    "VALUES('r1',1,'RaceName',1,20,?)", (uid,))
+                conn.execute(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,driver_uid) '
+                    "VALUES(2,'MissionName','taxi','econom',30,5,100,60,"
+                    "'completed',200,1,?)", (uid,))
+                conn.execute(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id) '
+                    "VALUES(3,'Legacy',  'taxi','econom',10,5,100,60,"
+                    "'completed',250,1)")
+                backend._rebuild_season_points(conn, 1)
+                rows = {row['driver_key']: dict(row) for row in conn.execute(
+                    'SELECT driver_key,driver_uid,pid,name,points,legacy_carry '
+                    'FROM season_points WHERE season_id=1')}
+            self.assertEqual(uid, rows[uid]['driver_uid'])
+            self.assertEqual(2, rows[uid]['pid'])
+            self.assertEqual('MissionName', rows[uid]['name'])
+            self.assertEqual(50, rows[uid]['points'])
+            self.assertEqual(0, rows[uid]['legacy_carry'])
+            self.assertEqual('legacy:name:legacy', rows['legacy:name:legacy']['driver_key'])
+            self.assertEqual(10, rows['legacy:name:legacy']['points'])
+            self.assertEqual('', rows['legacy:name:legacy']['driver_uid'])
+
 
 if __name__ == '__main__':
     unittest.main()

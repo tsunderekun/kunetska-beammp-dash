@@ -9,6 +9,17 @@ local players = {}
 local vehicles = {}
 local events = {}
 local sent = {}
+local identifierOverrides = {}
+local identifiersShouldError = false
+local function set_player_identifiers(pid, value)
+  identifierOverrides[pid] = { value = value }
+end
+local function clear_player_identifiers(pid)
+  identifierOverrides[pid] = nil
+end
+local function set_identifiers_error(flag)
+  identifiersShouldError = flag == true
+end
 
 MP = {
   RegisterEvent = function() end,
@@ -25,7 +36,10 @@ MP = {
     events[#events + 1] = { pid = pid, event = event, data = data }
   end,
   GetPlayerIdentifiers = function(pid)
-    return { beammp = "111111", ip = "10.0.0." .. tostring(pid) }
+    if identifiersShouldError then error("mock identifiers failure") end
+    local ov = identifierOverrides[pid]
+    if ov then return ov.value end
+    return { beammp = "1000" .. tostring(pid), ip = "10.0.0." .. tostring(pid) }
   end,
   GetPlayerVehicles = function(pid)
     local v = vehicles[pid]
@@ -67,6 +81,21 @@ os.rename = function(source, target)
   return real_rename(source, target)
 end
 os.execute = function() return true end
+
+-- Fixed salt for deterministic UID vectors in the harness temp cwd.
+do
+  local saltPath = "Resources/Server/KunetskaEvents/mission_uid.salt"
+  local sf = real_open(saltPath, "r")
+  if sf then
+    sf:close()
+  else
+    local w = real_open(saltPath, "w")
+    if w then
+      w:write("00112233445566778899aabbccddeeff")
+      w:close()
+    end
+  end
+end
 
 dofile("Resources/Server/KunetskaEvents/main.lua")
 local runtime = "Resources/Server/KunetskaEvents/runtime/"
@@ -144,6 +173,11 @@ local function ke_module()
     if key == "KE" then return value end
   end
   return nil
+end
+
+local function uid_of(pid)
+  local K = ke_module()
+  return K and K.mission.playerKey(pid) or ("uid?" .. tostring(pid))
 end
 
 local function reset_market()
@@ -813,7 +847,7 @@ do
   local KE = ke_module()
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("tariff_scale=1.5\n")
   events = {}
   local realRandomScale = math.random
@@ -1071,7 +1105,7 @@ do
   setup_world()
   reset_market()
   events = {}
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   KE.mission.loadConfig()
   -- rating_window is clamped to 20..500 in the config file, so the harness
   -- sets the live config directly to exercise a short sliding window.
@@ -1126,7 +1160,7 @@ do
   KE.mission.config.rating_window = 3
   local profLoad = profile_parts(0)
   local hLoad = history_entries(profLoad[9])
-  local stLoad = state_ref().mission_stats and state_ref().mission_stats["Driver0"]
+  local stLoad = state_ref().mission_stats and state_ref().mission_stats[uid_of(0)]
   local loadRecent = (stLoad and stLoad.recent) or {}
   report("rating_recent_persist_and_profile_fields",
     #profLoad == 12 and profLoad[2] == "4" and profLoad[8] == "3"
@@ -1159,10 +1193,10 @@ do
   ke_onInit()
   KE.mission.loadConfig()
   local profOld = profile_parts(0)
-  local stOld = state_ref().mission_stats["Driver0"]
+  local stOld = state_ref().mission_stats[uid_of(0)]
   local fallbackOk = profOld[2] == "7" and profOld[3] == "777"
     and profOld[4] == "4.0" and profOld[8] == "100" and profOld[9] == ""
-    and type(stOld and stOld.recent) == "table" and #stOld.recent == 0
+    and stOld == nil and state_ref().mission_stats_legacy["Driver0"] ~= nil
   local seedStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
   drive_accepted_to_end(0, seedStart)
   local profSeed = profile_parts(0)
@@ -1173,13 +1207,14 @@ do
       legacyCount = legacyCount + 1
     end
   end
-  local stSeed = state_ref().mission_stats["Driver0"]
+  local stSeed = state_ref().mission_stats[uid_of(0)]
   report("rating_old_stats_fallback_and_seed",
     fallbackOk and profSeed[2] == "8" and profSeed[4] == "4.1"
       and #hSeed == 8 and legacyCount == 7
       and hSeed[1] ~= nil and hSeed[1].reason == "completed"
       and hSeed[1].stars == 5
-      and stSeed ~= nil and #stSeed.recent == 8,
+      and stSeed ~= nil and #stSeed.recent == 8
+      and state_ref().mission_stats_legacy["Driver0"] == nil,
     "fallback=" .. tostring(fallbackOk) .. " avg=" .. tostring(profSeed[4])
       .. " hist=" .. tostring(#hSeed) .. " legacy=" .. tostring(legacyCount)
       .. " recent=" .. tostring(stSeed and #stSeed.recent))
@@ -1198,7 +1233,7 @@ do
       score = i * 100, ts = 1000 + i,
     }
   end
-  state_ref().mission_stats["Driver1"] = {
+  state_ref().mission_stats[uid_of(1)] = {
     total = 12, score = 7800, stars_sum = 0, best_streak = 2,
     streak = 0, failures = 0, tariff = "econom", recent = injRecent,
   }
@@ -1217,7 +1252,7 @@ do
   setup_world()
   reset_market()
   events = {}
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local KE = ke_module()
   KE.mission.loadConfig()
   local realLog = KE.io.logEvent
@@ -1265,7 +1300,7 @@ do
   setup_world()
   reset_market()
   events = {}
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local KE = ke_module()
   KE.mission.loadConfig()
   local capStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
@@ -1622,7 +1657,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("pickup_grace=30\npickup_late_fee=15\n")
   events = {}
   local realR = math.random
@@ -1660,7 +1695,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("pickup_grace=30\npickup_late_fee=15\n")
   events = {}
   local realR = math.random
@@ -1692,7 +1727,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("waiting_free_seconds=10\nwaiting_pay_per_sec=2\nloading_timeout=45\n")
   events = {}
   local realR = math.random
@@ -1743,12 +1778,12 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local order = { format = "taxi", distance = 1200, urgent = false }
   local noHist = KE.mission.fareBaseFor("comfort", order, 0)
   local noPid = KE.mission.fareBaseFor("comfort", order)
   local baseFare = 80 + 1.2 * 40
-  state_ref().mission_stats["Driver0"] = {
+  state_ref().mission_stats[uid_of(0)] = {
     total = 3, score = 0, stars_sum = 15, best_streak = 0, streak = 0, failures = 0,
     tariff = "comfort",
     recent = {
@@ -1760,7 +1795,7 @@ do
   }
   local withHist = KE.mission.fareBaseFor("comfort", order, 0)
   local expectedWith = math.floor(baseFare * (1 + (5 / 5) * 10 / 100) + 0.5)
-  state_ref().mission_stats["Driver1"] = {
+  state_ref().mission_stats[uid_of(1)] = {
     total = 2, score = 0, stars_sum = 6, best_streak = 0, streak = 0, failures = 0,
     tariff = "taxi", recent = {},
     offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
@@ -1792,7 +1827,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local order250 = { format = "delivery", distance = 1000, urgent = false, weight_kg = 250 }
   local order20 = { format = "delivery", distance = 1000, urgent = false, weight_kg = 20 }
   local baseCargo = 80 + 1.0 * 40
@@ -1832,7 +1867,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local fresh = profile_parts(0)
   events = {}
   local realR = math.random
@@ -1840,18 +1875,18 @@ do
   ke_onMissionStart(0, "taxi|150|covet")
   contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 100, "P", "D")
   math.random = realR
-  local st = state_ref().mission_stats["Driver0"]
+  local st = state_ref().mission_stats[uid_of(0)]
   local shown1 = st ~= nil and st.offers_shown == 1 and st.offers_accepted == 0
   advance(2)
   ke_onTick()
-  st = state_ref().mission_stats["Driver0"]
+  st = state_ref().mission_stats[uid_of(0)]
   local noDouble = st ~= nil and st.offers_shown == 1
   local offer = parse_offer_list(last_event_for(0, "offers|")).offers[1]
   ke_onMissionAccept(0, tostring(offer and offer.id or ""))
-  st = state_ref().mission_stats["Driver0"]
+  st = state_ref().mission_stats[uid_of(0)]
   local accepted1 = st ~= nil and st.offers_accepted == 1
   ke_onMissionAbandon(0, "")
-  st = state_ref().mission_stats["Driver0"]
+  st = state_ref().mission_stats[uid_of(0)]
   local cancel1 = st ~= nil and st.cancel_driver == 1
   local prof = profile_parts(0)
   local fieldsOk = #prof == 12 and prof[10] == "100" and prof[11] == "100" and prof[12] == "50"
@@ -1882,8 +1917,8 @@ do
   local function measure(shown, accepted, cancelDriver)
     setup_world()
     reset_market()
-    state_ref().mission_stats = {}
-    state_ref().mission_stats["Driver0"] = {
+    state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+    state_ref().mission_stats[uid_of(0)] = {
       total = 0, score = 0, stars_sum = 0, best_streak = 0, streak = 0, failures = 0,
       tariff = "taxi", recent = {}, offers_shown = shown, offers_accepted = accepted,
       cancel_driver = cancelDriver, cancel_client = 0,
@@ -1914,7 +1949,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
   events = {}
   local realR = math.random
@@ -1937,7 +1972,7 @@ do
   local cleared = state_ref().missions[0] == nil
   local releaseOk = state_ref().mission_orders[9999] ~= nil
     and state_ref().mission_orders[9999].reserved_by == nil
-  local st = state_ref().mission_stats["Driver0"]
+  local st = state_ref().mission_stats[uid_of(0)]
   local statsOk = st ~= nil and st.cancel_client == 1
     and (st.total or 0) == 0 and (st.failures or 0) == 0
   local prof = profile_parts(0)
@@ -1956,7 +1991,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("events_enabled=1\nno_show_chance=0\naddress_change_chance=15\nmulti_stop_enabled=0\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2017,7 +2052,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2104,7 +2139,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("chaining_enabled=1\noffer_timeout=25\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2155,7 +2190,7 @@ do
   local offersEv = last_event_for(0, "offers|")
   local offersParsed = parse_offer_list(offersEv)
   local newM = state_ref().missions[0]
-  local st = state_ref().mission_stats["Driver0"]
+  local st = state_ref().mission_stats[uid_of(0)]
   local acceptedBefore = st and tonumber(st.offers_accepted) or -1
   local expiry = state_ref().mission_orders[o2.id]
   local browsingOk = newM ~= nil and newM.stage == "browsing"
@@ -2218,7 +2253,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("chaining_enabled=1\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2302,7 +2337,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("pickup_grace=30\npickup_late_fee=0\n")
   events = {}
   local realR = math.random
@@ -2329,7 +2364,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("waiting_free_seconds=10\nwaiting_pay_per_sec=2\nloading_timeout=45\n")
   events = {}
   local realR = math.random
@@ -2371,7 +2406,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("events_enabled=1\nno_show_chance=0\naddress_change_chance=15\n"
     .. "multi_stop_enabled=1\nmulti_stop_chance=50\n")
   events = {}
@@ -2432,7 +2467,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("chaining_enabled=1\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2517,7 +2552,7 @@ local function chain_scene_to_unloading(cfgText)
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config(cfgText or "chaining_enabled=1\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2594,7 +2629,7 @@ do
 
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("chaining_enabled=1\nactive_timeout=60\nloading_timeout=120\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2655,6 +2690,7 @@ do
   st.phase = "idle"
   st.participants = {}
   st.mission_stats = {}
+  st.mission_stats_legacy = {}
   st.mission_stats_dirty = false
   st.mission_stats_flush_at = 0
   events = {}
@@ -2664,7 +2700,7 @@ do
   ke_onMissionStart(0, "taxi|150|covet")
   contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 100, "P", "D")
   math.random = realR
-  local stOffer = state_ref().mission_stats["Driver0"]
+  local stOffer = state_ref().mission_stats[uid_of(0)]
   local dirtyAfterOffer = state_ref().mission_stats_dirty == true
     and stOffer ~= nil and stOffer.offers_shown == 1
   local fileAfterOffer = read_file(statsFile)
@@ -2694,7 +2730,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2755,7 +2791,7 @@ do
   setup_world()
   reset_market()
   local KE = ke_module()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
@@ -2799,7 +2835,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local KE = ke_module()
   os.remove(configPath)
   KE.mission.loadConfig()
@@ -2834,7 +2870,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local KE = ke_module()
   os.remove(configPath)
   KE.mission.loadConfig()
@@ -2861,7 +2897,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("waiting_free_seconds=10\nwaiting_pay_per_sec=2\nloading_timeout=45\n")
   events = {}
   local realR = math.random
@@ -2971,7 +3007,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("offer_timeout=10\n")
   events = {}
   local KE = ke_module()
@@ -3024,7 +3060,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("loading_timeout=20\nwaiting_free_seconds=10\nwaiting_pay_per_sec=2\nactive_timeout=1200\n")
   events = {}
   local KE = ke_module()
@@ -3058,7 +3094,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   write_mission_config("active_timeout=60\nloading_timeout=120\nwaiting_free_seconds=10\nwaiting_pay_per_sec=2\n")
   events = {}
   local KE = ke_module()
@@ -3091,7 +3127,7 @@ end
 do
   setup_world()
   reset_market()
-  state_ref().mission_stats = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   local KE = ke_module()
   local st = state_ref()
   local oldPhase, oldParticipants, oldDuelFlag = st.phase, st.participants, st.duel_active
@@ -3156,20 +3192,20 @@ end
 
 do
   local m0, o2, reserved, KE = chain_scene_to_unloading("chaining_enabled=1\n")
-  local st = state_ref().mission_stats["Driver0"]
+  local st = state_ref().mission_stats[uid_of(0)]
   local shownBefore = st and tonumber(st.offers_shown) or -1
   local acceptedBefore = st and tonumber(st.offers_accepted) or -1
   events = {}
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
-  st = state_ref().mission_stats["Driver0"]
+  st = state_ref().mission_stats[uid_of(0)]
   local shownAfterFinish = st and tonumber(st.offers_shown) or -1
   local acceptedAfterFinish = st and tonumber(st.offers_accepted) or -1
   local dirtyDeferred = state_ref().mission_stats_dirty == true
     and (tonumber(state_ref().mission_stats_flush_at) or 0) > os.time()
   ke_onMissionAccept(0, tostring(o2.id))
-  st = state_ref().mission_stats["Driver0"]
+  st = state_ref().mission_stats[uid_of(0)]
   local shownFinal = st and tonumber(st.offers_shown) or -1
   local acceptedFinal = st and tonumber(st.offers_accepted) or -1
   report("chaining_offer_counts_as_shown",
@@ -3196,11 +3232,13 @@ do
     .. ']}\n'
   local wf = io.open(statsFile, "w")
   if wf then wf:write(oldStats); wf:close() end
-  st.mission_stats = { Driver0 = {
+  st.mission_stats = { [uid_of(0)] = {
+    name = "Driver0",
     total = 2, score = 100, stars_sum = 9, best_streak = 1, streak = 1, failures = 0,
     tariff = "econom", recent = {}, offers_shown = 1, offers_accepted = 1,
     cancel_driver = 0, cancel_client = 0,
   } }
+  st.mission_stats_legacy = {}
   st.mission_stats_dirty = false
   st.mission_stats_flush_at = 0
   renameFailNext = true
@@ -3295,6 +3333,752 @@ do
       .. " routesRename=" .. tostring(routesKeptOld) .. " routesRetry=" .. tostring(routesRetryGood)
       .. " routesWrite=" .. tostring(routesWriteKeptOld))
 end
+
+-- =====================================================================
+-- 8. STABLE PLAYER UID, SALT, LEGACY STATS MIGRATION AND RACE UID
+-- =====================================================================
+local function uid_scene()
+  setup_world()
+  reset_market()
+  clear_player_identifiers(0)
+  clear_player_identifiers(1)
+  set_identifiers_error(false)
+  local KE = ke_module()
+  KE.rt.playerUids = {}
+  local st = state_ref()
+  st.phase = "idle"
+  st.participants = {}
+  st.race_logged_active = false
+  st.mission_stats = {}
+  st.mission_stats_legacy = {}
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  events = {}
+  sent = {}
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  return KE
+end
+
+local function write_stats_file(content)
+  local f = io.open(statsFile, "w")
+  if f then f:write(content); f:close() end
+end
+
+do
+  local KE = uid_scene()
+  local salt = "00112233445566778899aabbccddeeff"
+  local hB1 = KE.uid.hashHex(salt, "b", "111111")
+  local hB2 = KE.uid.hashHex(salt, "b", "222222")
+  local hN0 = KE.uid.hashHex(salt, "n", "driver0")
+  local hN1 = KE.uid.hashHex(salt, "n", "driver1")
+  set_player_identifiers(0, { beammp = "111111", ip = "10.0.0.0" })
+  KE.rt.playerUids = {}
+  local pb1 = KE.mission.playerKey(0)
+  set_player_identifiers(0, { beammp = "222222", ip = "10.0.0.0" })
+  KE.rt.playerUids = {}
+  local pb2 = KE.mission.playerKey(0)
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  KE.rt.playerUids = {}
+  local pn0 = KE.mission.playerKey(0)
+  set_player_identifiers(1, { ip = "10.0.0.1" })
+  KE.rt.playerUids = {}
+  local pn1 = KE.mission.playerKey(1)
+  local saltFile = read_file(pluginDir .. "mission_uid.salt"):gsub("%s+$", "")
+  report("uid_hash_vectors_and_prefixes",
+    hB1 == "8e9ce7389d4c8d4c" and hB2 == "706d29627ea19af6"
+      and hN0 == "8a863d3c39db28d8" and hN1 == "8b863ecf3adb2a6b"
+      and saltFile == salt
+      and pb1 == "b:8e9ce7389d4c8d4c" and pb2 == "b:706d29627ea19af6"
+      and pn0 == "n:8a863d3c39db28d8" and pn1 == "n:8b863ecf3adb2a6b",
+    "h=" .. tostring(hB1) .. "/" .. tostring(hB2) .. "/" .. tostring(hN0)
+      .. "/" .. tostring(hN1) .. " p=" .. tostring(pb1) .. "/" .. tostring(pn0)
+      .. " salt=" .. tostring(saltFile))
+  local hx = KE.uid.hashHex(salt, "b", "x")
+  local hy = KE.uid.hashHex(salt, "b", "y")
+  local hxx = KE.uid.hashHex(salt, "b", "xx")
+  report("uid_hash_high_half_content_dependent",
+    hx:sub(1, 8) ~= hy:sub(1, 8) and hx:sub(1, 8) ~= hxx:sub(1, 8)
+      and hy:sub(1, 8) ~= hxx:sub(1, 8),
+    "hx=" .. tostring(hx) .. " hy=" .. tostring(hy) .. " hxx=" .. tostring(hxx))
+  clear_player_identifiers(0); clear_player_identifiers(1); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local saltPath = pluginDir .. "mission_uid.salt"
+  local fixedSalt = "00112233445566778899aabbccddeeff"
+  local function write_salt_raw(text)
+    local w = io.open(saltPath, "w")
+    if w then w:write(text); w:close() end
+  end
+  local function restore_fixed_salt()
+    write_salt_raw(fixedSalt)
+    KE.uid.loadSalt()
+    KE.rt.playerUids = {}
+    KE.rt.playerIds = {}
+  end
+  players[0] = "Driver0"
+  set_player_identifiers(0, { beammp = "111111", ip = "10.0.0.0" })
+  write_salt_raw("deadbeef")
+  local badLoad = KE.uid.loadSalt()
+  local badContent = read_file(saltPath)
+  local badSaltNil = KE.uid.salt == nil
+  local badFallback = KE.mission.playerKey(0)
+  report("uid_salt_corrupt_preserved_and_disabled",
+    badLoad == nil and badSaltNil and badContent == "deadbeef"
+      and badFallback == "p:0",
+    "load=" .. tostring(badLoad) .. " salt=" .. tostring(KE.uid.salt)
+      .. " content=" .. tostring(badContent) .. " uid=" .. tostring(badFallback))
+  restore_fixed_salt()
+  os.remove(saltPath)
+  local created = KE.uid.loadSalt()
+  local fileSalt = read_file(saltPath):gsub("%s+$", "")
+  local createdOk = type(created) == "string" and #created == 32
+    and created:match("^[0-9a-f]+$") ~= nil and fileSalt == created
+    and KE.uid.salt == created
+  report("uid_salt_created_valid_32hex", createdOk,
+    "created=" .. tostring(created) .. " file=" .. tostring(fileSalt))
+  restore_fixed_salt()
+  os.remove(saltPath)
+  renameFailNext = true
+  local failedCreate = KE.uid.loadSalt()
+  renameFailNext = false
+  local noSaltFile = io.open(saltPath, "r") == nil
+  local failedFallback = KE.mission.playerKey(0)
+  report("uid_salt_write_failure_not_accepted",
+    failedCreate == nil and KE.uid.salt == nil and noSaltFile and failedFallback == "p:0",
+    "load=" .. tostring(failedCreate) .. " salt=" .. tostring(KE.uid.salt)
+      .. " absent=" .. tostring(noSaltFile) .. " uid=" .. tostring(failedFallback))
+  restore_fixed_salt()
+  clear_player_identifiers(0); clear_player_identifiers(1)
+end
+
+do
+  local KE = uid_scene()
+  local salt = KE.uid.salt
+  set_player_identifiers(0, { beammp = "777", ip = "10.0.0.0" })
+  local uidB = KE.mission.playerKey(0)
+  local expectedB = "b:" .. KE.uid.hashHex(salt, "b", "777")
+  KE.rt.playerUids = {}
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  local uidN = KE.mission.playerKey(0)
+  local expectedN = "n:" .. KE.uid.hashHex(salt, "n", "driver0")
+  players[0] = ""
+  KE.rt.playerUids = {}
+  local uidP = KE.mission.playerKey(0)
+  players[0] = "Driver0"
+  set_identifiers_error(true)
+  KE.rt.playerUids = {}
+  local uidErr = KE.mission.playerKey(0)
+  set_identifiers_error(false)
+  set_player_identifiers(0, { beammp = 123, ip = "10.0.0.0" })
+  KE.rt.playerUids = {}
+  local uidNum = KE.mission.playerKey(0)
+  local expectedNum = "b:" .. KE.uid.hashHex(salt, "b", "123")
+  set_player_identifiers(0, { beammp = "123", ip = "10.0.0.0" })
+  KE.rt.playerUids = {}
+  local uidNumStr = KE.mission.playerKey(0)
+  local invalidOk = true
+  local invalidValues = {
+    { v = nil }, { v = "" }, { v = "   " }, { v = "bad\1id" },
+    { v = string.rep("x", 129) }, { v = 1.5 }, { v = -1 }, { v = 0 / 0 },
+  }
+  for _, item in ipairs(invalidValues) do
+    set_player_identifiers(0, { beammp = item.v, ip = "10.0.0.0" })
+    KE.rt.playerUids = {}
+    if KE.mission.playerKey(0) ~= expectedN then invalidOk = false end
+  end
+  report("uid_priority_beammp_nick_pid",
+    uidB == expectedB and uidB:match("^b:") ~= nil
+      and uidN == expectedN and uidN:match("^n:") ~= nil
+      and uidP == "p:0" and uidErr == expectedN
+      and uidNum == expectedNum and uidNumStr == expectedNum
+      and invalidOk,
+    "b=" .. tostring(uidB) .. " n=" .. tostring(uidN) .. " p=" .. tostring(uidP)
+      .. " err=" .. tostring(uidErr) .. " num=" .. tostring(uidNum) .. " invalid=" .. tostring(invalidOk))
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local raw = "555666777"
+  set_player_identifiers(0, { beammp = raw, ip = "10.0.0.0" })
+  local uid0 = KE.mission.playerKey(0)
+  os.remove(runtime .. "events.ndjson")
+  events = {}
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, sp)
+  local eventsText = read_file(runtime .. "events.ndjson")
+  local statsText = read_file(statsFile)
+  report("uid_beammp_not_leaked_in_logs_or_stats",
+    sp ~= nil and uid0:match("^b:") ~= nil
+      and eventsText:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and statsText:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and statsText:find('"name":"Driver0"', 1, true) ~= nil
+      and eventsText:find(raw, 1, true) == nil
+      and statsText:find(raw, 1, true) == nil,
+    "uid=" .. tostring(uid0) .. " eventsHasRaw=" .. tostring(eventsText:find(raw, 1, true) ~= nil)
+      .. " statsHasRaw=" .. tostring(statsText:find(raw, 1, true) ~= nil)
+      .. " statsUid=" .. tostring(statsText:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil))
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local salt = KE.uid.salt
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  players[0] = "  Driver0  "
+  KE.rt.playerUids = {}
+  local uSpaces = KE.mission.playerKey(0)
+  players[0] = "driver0"
+  KE.rt.playerUids = {}
+  local uLower = KE.mission.playerKey(0)
+  players[0] = "  Ali   Ce  "
+  KE.rt.playerUids = {}
+  local uCollapse = KE.mission.playerKey(0)
+  players[0] = "ali ce"
+  KE.rt.playerUids = {}
+  local uCollapse2 = KE.mission.playerKey(0)
+  players[0] = "alice"
+  KE.rt.playerUids = {}
+  local uDiff = KE.mission.playerKey(0)
+  players[0] = "  Иван   Иванов  "
+  KE.rt.playerUids = {}
+  local uCyr1 = KE.mission.playerKey(0)
+  players[0] = "Иван Иванов"
+  KE.rt.playerUids = {}
+  local uCyr2 = KE.mission.playerKey(0)
+  players[0] = "иван иванов"
+  KE.rt.playerUids = {}
+  local uCyrLower = KE.mission.playerKey(0)
+  players[0] = "Dr\1iver\t0"
+  KE.rt.playerUids = {}
+  local uCtrl = KE.mission.playerKey(0)
+  local nCollapse = KE.uid.normalizeNick("  Ali   Ce  ")
+  local nCyr = KE.uid.normalizeNick("  Иван   Иванов  ")
+  report("uid_nick_normalization",
+    nCollapse == "ali ce" and nCyr == "Иван Иванов"
+      and uSpaces == uLower and uSpaces == "n:8a863d3c39db28d8"
+      and uCollapse == uCollapse2 and uCollapse ~= uDiff
+      and uCyr1 == uCyr2 and uCyr1 ~= uCyrLower
+      and uCtrl == uLower
+      and uCollapse == "n:" .. KE.uid.hashHex(salt, "n", "ali ce"),
+    "spaces=" .. tostring(uSpaces) .. " lower=" .. tostring(uLower)
+      .. " collapse=" .. tostring(nCollapse) .. " cyr=" .. tostring(nCyr)
+      .. " ctrl=" .. tostring(uCtrl))
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  set_player_identifiers(0, { beammp = "111111", ip = "10.0.0.0" })
+  set_player_identifiers(1, { beammp = "222222", ip = "10.0.0.1" })
+  players[0] = "TwinName"
+  players[1] = "TwinName"
+  local u0 = KE.mission.playerKey(0)
+  local u1 = KE.mission.playerKey(1)
+  report("uid_same_nick_different_beammp",
+    u0 ~= u1 and u0:match("^b:") ~= nil and u1:match("^b:") ~= nil,
+    "u0=" .. tostring(u0) .. " u1=" .. tostring(u1))
+  clear_player_identifiers(0); clear_player_identifiers(1); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  players[0] = "GuestOne"
+  local uidGuest = KE.mission.playerKey(0)
+  local expectedGuest = "n:" .. KE.uid.hashHex(KE.uid.salt, "n", "guestone")
+  players[0] = "GuestRenamed"
+  local uidCached = KE.mission.playerKey(0)
+  local nGuestCached = KE.rt.playerUids[0] ~= nil
+  ke_onPlayerDisconnect(0)
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  local uidRenamed = KE.mission.playerKey(0)
+  local expectedRenamed = "n:" .. KE.uid.hashHex(KE.uid.salt, "n", "guestrenamed")
+  set_player_identifiers(1, { ip = "10.0.0.1" })
+  players[1] = "   "
+  KE.rt.playerUids = {}
+  local uidEmpty = KE.mission.playerKey(1)
+  local pCached = KE.rt.playerUids[1] ~= nil
+  players[1] = "\1\t"
+  KE.rt.playerUids = {}
+  local uidControl = KE.mission.playerKey(1)
+  players[1] = "LaterName"
+  local uidEmptyCached = KE.mission.playerKey(1)
+  local expectedLater = "n:" .. KE.uid.hashHex(KE.uid.salt, "n", "latername")
+  ke_onPlayerDisconnect(1)
+  set_player_identifiers(1, { ip = "10.0.0.1" })
+  local uidNamedAfter = KE.mission.playerKey(1)
+  report("uid_guest_and_empty_nick_fallback",
+    uidGuest == expectedGuest and uidGuest:match("^n:") ~= nil
+      and uidCached == expectedRenamed and uidRenamed == expectedRenamed and uidRenamed ~= uidGuest
+      and not nGuestCached and uidEmpty == "p:1" and uidControl == "p:1"
+      and uidEmptyCached == expectedLater and not pCached
+      and uidNamedAfter == expectedLater,
+    "guest=" .. tostring(uidGuest) .. " cached=" .. tostring(uidCached)
+      .. " renamed=" .. tostring(uidRenamed) .. " empty=" .. tostring(uidEmpty)
+      .. " ctrl=" .. tostring(uidControl) .. " after=" .. tostring(uidNamedAfter)
+      .. " cachedN=" .. tostring(nGuestCached) .. " cachedP=" .. tostring(pCached))
+  clear_player_identifiers(0); clear_player_identifiers(1); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local salt = KE.uid.salt
+  players[0] = "Driver0"
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  local uidN = KE.mission.playerKey(0)
+  local expectedN = "n:" .. KE.uid.hashHex(salt, "n", "driver0")
+  local nUncached = KE.rt.playerUids[0] == nil
+  set_player_identifiers(0, { beammp = "777", ip = "10.0.0.0" })
+  local uidB = KE.mission.playerKey(0)
+  local expectedB = "b:" .. KE.uid.hashHex(salt, "b", "777")
+  local bCached = type(KE.rt.playerUids[0]) == "table" and KE.rt.playerUids[0].uid == expectedB
+  players[1] = ""
+  set_player_identifiers(1, { ip = "10.0.0.1" })
+  local uidP = KE.mission.playerKey(1)
+  local pUncached = KE.rt.playerUids[1] == nil
+  players[1] = "LaterName"
+  local uidN2 = KE.mission.playerKey(1)
+  local expectedN2 = "n:" .. KE.uid.hashHex(salt, "n", "latername")
+  report("uid_transient_missing_beammp_then_appears",
+    uidN == expectedN and nUncached and uidB == expectedB and bCached
+      and uidP == "p:1" and pUncached and uidN2 == expectedN2,
+    "n=" .. tostring(uidN) .. " b=" .. tostring(uidB) .. " p=" .. tostring(uidP)
+      .. " n2=" .. tostring(uidN2) .. " uncachedN=" .. tostring(nUncached)
+      .. " cachedB=" .. tostring(bCached) .. " uncachedP=" .. tostring(pUncached))
+  clear_player_identifiers(0); clear_player_identifiers(1); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  set_player_identifiers(0, { beammp = "424242", ip = "10.0.0.0" })
+  players[0] = "OldNick"
+  local uidBefore = KE.mission.playerKey(0)
+  local sp1 = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, sp1)
+  local prof1 = make_profile_snapshot(0)
+  local fileAfter1 = read_file(statsFile)
+  local firstOk = fileAfter1:find('"uid":"' .. uidBefore .. '"', 1, true) ~= nil
+    and fileAfter1:find('"name":"OldNick"', 1, true) ~= nil
+  players[0] = "NewNick"
+  local uidCached = KE.mission.playerKey(0)
+  local sp2 = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, sp2)
+  local prof2 = make_profile_snapshot(0)
+  local fileAfter2 = read_file(statsFile)
+  local secondOk = fileAfter2:find('"uid":"' .. uidBefore .. '"', 1, true) ~= nil
+    and fileAfter2:find('"name":"NewNick"', 1, true) ~= nil
+    and fileAfter2:find('"name":"OldNick"', 1, true) == nil
+  ke_onPlayerDisconnect(0)
+  set_player_identifiers(0, { beammp = "424242", ip = "10.0.0.0" })
+  players[0] = "NewNick"
+  local uidReconnect = KE.mission.playerKey(0)
+  ke_onInit()
+  local uidReload = KE.mission.playerKey(0)
+  local profReload = make_profile_snapshot(0)
+  local recordsForUid = select(2, fileAfter2:gsub('"uid":"' .. uidBefore .. '"', ""))
+  report("uid_nick_change_and_reconnect_same_beammp",
+    uidBefore:match("^b:") ~= nil and uidCached == uidBefore
+      and firstOk and prof1.total == 1
+      and secondOk and prof2.total == 2
+      and uidReconnect == uidBefore and uidReload == uidBefore
+      and profReload.total == 2 and recordsForUid == 1,
+    "uid=" .. tostring(uidBefore) .. " cached=" .. tostring(uidCached)
+      .. " reconnect=" .. tostring(uidReconnect) .. " reload=" .. tostring(uidReload)
+      .. " totals=" .. tostring(prof1.total) .. "/" .. tostring(prof2.total)
+      .. "/" .. tostring(profReload.total) .. " first=" .. tostring(firstOk)
+      .. " second=" .. tostring(secondOk) .. " recs=" .. tostring(recordsForUid))
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  set_player_identifiers(0, { beammp = "111111", ip = "10.0.0.0" })
+  players[0] = "Driver0"
+  local uidA = KE.mission.playerKey(0)
+  local keyA = KE.mission.ensureStatsFor(0)
+  local stA = state_ref().mission_stats[keyA]
+  stA.total = 3; stA.score = 300; stA.name = "Driver0"
+  ke_onPlayerDisconnect(0)
+  set_player_identifiers(0, { beammp = "222222", ip = "10.0.0.0" })
+  local uidB = KE.mission.playerKey(0)
+  local profB = profile_parts(0)
+  local oldStill = state_ref().mission_stats[uidA]
+  ke_onPlayerDisconnect(0)
+  set_player_identifiers(0, { beammp = "111111", ip = "10.0.0.0" })
+  local uidBack = KE.mission.playerKey(0)
+  local profBack = profile_parts(0)
+  report("uid_pid_reuse_isolated",
+    uidA ~= uidB and uidA == "b:8e9ce7389d4c8d4c" and uidB == "b:706d29627ea19af6"
+      and profB[2] == "0" and oldStill ~= nil and oldStill.total == 3
+      and uidBack == uidA and profBack[2] == "3",
+    "A=" .. tostring(uidA) .. " B=" .. tostring(uidB)
+      .. " oldTotal=" .. tostring(profB[2]) .. " back=" .. tostring(profBack[2]))
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  players[0] = "OldNick"
+  set_player_identifiers(0, { beammp = "111111", ip = "10.0.0.0" })
+  local uidA = KE.mission.playerKey(0)
+  local oldTotalBefore = 5
+  local stA = KE.mission.ensureStats(uidA)
+  stA.total = oldTotalBefore
+  stA.score = 500
+  stA.name = "OldNick"
+  -- BeamMP still lists the leaving player during onPlayerDisconnect.
+  ke_onPlayerDisconnect(0)
+  local clearedIds = KE.rt.playerIds[0] == nil
+  local clearedUids = KE.rt.playerUids[0] == nil
+  local playersAfterLeave = read_file(runtime .. "players.json")
+  local leaveExcluded = playersAfterLeave:find('"id":0,', 1, true) == nil
+    and playersAfterLeave:find("111111", 1, true) == nil
+  players[0] = "NewNick"
+  set_player_identifiers(0, { beammp = "222222", ip = "10.0.0.0" })
+  ke_onPlayerJoin(0)
+  local uidB = KE.mission.playerKey(0)
+  local expectedB = "b:" .. KE.uid.hashHex(KE.uid.salt, "b", "222222")
+  local cachedB = type(KE.rt.playerUids[0]) == "table" and KE.rt.playerUids[0].uid == uidB
+  local profB = profile_parts(0)
+  local oldAfter = state_ref().mission_stats[uidA]
+  local playersAfterJoin = read_file(runtime .. "players.json")
+  local joinFresh = playersAfterJoin:find('"id":0,"name":"NewNick","beammp":"222222"', 1, true) ~= nil
+    and playersAfterJoin:find("OldNick", 1, true) == nil
+    and playersAfterJoin:find("111111", 1, true) == nil
+  report("uid_join_disconnect_join_reuse_new_uid",
+    uidA:match("^b:") ~= nil and uidB ~= uidA and uidB == expectedB and cachedB
+      and clearedIds and clearedUids and leaveExcluded and joinFresh
+      and profB[2] == "0" and oldAfter ~= nil and oldAfter.total == oldTotalBefore,
+    "A=" .. tostring(uidA) .. " B=" .. tostring(uidB) .. " exp=" .. tostring(expectedB)
+      .. " cleared=" .. tostring(clearedIds) .. "/" .. tostring(clearedUids)
+      .. " leave=" .. tostring(leaveExcluded) .. " join=" .. tostring(joinFresh)
+      .. " profB=" .. tostring(profB and profB[2]) .. " old=" .. tostring(oldAfter and oldAfter.total)
+      .. " players=" .. tostring(playersAfterJoin))
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local uid0 = KE.mission.playerKey(0)
+  local legacyRecord = '{"name":"Driver0","total":5,"score":500,"stars_sum":20,"best_streak":4,"streak":2,"failures":1,"tariff":"business","recent":"","offers_shown":10,"offers_accepted":4,"cancel_driver":1,"cancel_client":2}'
+  write_stats_file('{"records":[\n' .. legacyRecord .. '\n]}\n')
+  ke_onInit()
+  local loadedLegacy = state_ref().mission_stats_legacy["Driver0"] ~= nil
+    and state_ref().mission_stats[uid0] == nil
+  -- Profile read is a fallback view only: it must not delete/claim legacy.
+  local prof = profile_parts(0)
+  local profileKeptLegacy = state_ref().mission_stats_legacy["Driver0"] ~= nil
+    and state_ref().mission_stats[uid0] == nil
+    and prof[2] == "5" and prof[3] == "500" and prof[4] == "4.0"
+    and prof[5] == "4" and prof[6] == "1" and prof[7] == "business"
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, sp)
+  local st = state_ref().mission_stats[uid0]
+  local migratedOk = sp ~= nil and st ~= nil and st.total == 6 and st.best_streak == 4
+    and state_ref().mission_stats_legacy["Driver0"] == nil
+    and st.offers_accepted == 5 and st.cancel_driver == 1 and st.cancel_client == 2
+  local file1 = read_file(statsFile)
+  local migratedFile = file1:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+    and file1:find('{"name":"Driver0",', 1, true) == nil
+  ke_onInit()
+  local prof2 = profile_parts(0)
+  local st2 = state_ref().mission_stats[uid0]
+  local file2 = read_file(statsFile)
+  local occ = select(2, file2:gsub('"uid":"' .. uid0 .. '"', ""))
+  report("uid_legacy_stats_migrate_on_first_access",
+    loadedLegacy and profileKeptLegacy and migratedOk and migratedFile
+      and prof2[2] == "6" and st2 ~= nil and st2.total == 6 and occ == 1,
+    "loaded=" .. tostring(loadedLegacy) .. " profileKept=" .. tostring(profileKeptLegacy)
+      .. " migrated=" .. tostring(migratedOk) .. " file=" .. tostring(migratedFile)
+      .. " total2=" .. tostring(prof2[2]) .. " occ=" .. tostring(occ))
+end
+
+do
+  local KE = uid_scene()
+  local uid0 = KE.mission.playerKey(0)
+  local uidRec = '{"uid":"' .. uid0 .. '","name":"Driver0","total":2,"score":100,"stars_sum":7,"best_streak":3,"streak":1,"failures":1,"tariff":"comfort","recent":"completed,3,50,300;completed,4,50,400","offers_shown":4,"offers_accepted":2,"cancel_driver":0,"cancel_client":1}'
+  local legacyRec = '{"name":"Driver0","total":5,"score":250,"stars_sum":20,"best_streak":7,"streak":4,"failures":2,"tariff":"business","recent":"completed,5,100,100;completed,4,50,200;abandoned,0,0,500","offers_shown":10,"offers_accepted":4,"cancel_driver":2,"cancel_client":0}'
+  write_stats_file('{"records":[\n' .. uidRec .. ',\n' .. legacyRec .. '\n]}\n')
+  ke_onInit()
+  KE.mission.config.rating_window = 4
+  local profBefore = profile_parts(0)
+  local beforeKept = state_ref().mission_stats_legacy["Driver0"] ~= nil
+    and state_ref().mission_stats[uid0].total == 2
+    and profBefore[2] == "2"
+  local claimed = KE.mission.statsKey(0, true)
+  local prof = profile_parts(0)
+  local st = state_ref().mission_stats[uid0]
+  local recent = (st and st.recent) or {}
+  local ts = {}
+  for i = 1, #recent do ts[#ts + 1] = tostring(recent[i].ts) end
+  local mergedFile = read_file(statsFile)
+  report("uid_legacy_merge_with_existing_record",
+    beforeKept and claimed == uid0
+      and st ~= nil and st.total == 7 and st.score == 350 and st.stars_sum == 27
+      and st.failures == 3 and st.offers_shown == 14 and st.offers_accepted == 6
+      and st.cancel_driver == 2 and st.cancel_client == 1
+      and st.best_streak == 7 and st.streak == 1 and st.tariff == "comfort"
+      and #recent == 4 and table.concat(ts, ",") == "200,300,400,500"
+      and state_ref().mission_stats_legacy["Driver0"] == nil
+      and prof[2] == "7" and prof[3] == "350" and prof[6] == "3" and prof[7] == "comfort"
+      and mergedFile:find('"total":7', 1, true) ~= nil
+      and mergedFile:find('{"name":"Driver0",', 1, true) == nil,
+    "kept=" .. tostring(beforeKept) .. " total=" .. tostring(st and st.total)
+      .. " score=" .. tostring(st and st.score)
+      .. " best=" .. tostring(st and st.best_streak) .. " streak=" .. tostring(st and st.streak)
+      .. " tariff=" .. tostring(st and st.tariff) .. " recent=" .. table.concat(ts, ",")
+      .. " prof=" .. tostring(prof[2]) .. "/" .. tostring(prof[6]) .. "/" .. tostring(prof[7]))
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = uid_scene()
+  local legacyRecord = '{"name":"Driver0","total":5,"score":500,"stars_sum":20,"best_streak":4,"streak":2,"failures":1,"tariff":"business","recent":"","offers_shown":10,"offers_accepted":4,"cancel_driver":1,"cancel_client":2}'
+  write_stats_file('{"records":[\n' .. legacyRecord .. '\n]}\n')
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  ke_onInit()
+  local uidN = KE.mission.playerKey(0)
+  local claimedN = KE.mission.statsKey(0, true)
+  local nDidNotClaim = uidN:sub(1, 2) == "n:" and claimedN == uidN
+    and state_ref().mission_stats_legacy["Driver0"] ~= nil
+    and state_ref().mission_stats[uidN] == nil
+  players[0] = ""
+  KE.rt.playerUids[0] = nil
+  local uidP = KE.mission.playerKey(0)
+  local claimedP = KE.mission.statsKey(0, true)
+  local pDidNotClaim = uidP == "p:0" and claimedP == uidP
+    and state_ref().mission_stats_legacy["Driver0"] ~= nil
+    and state_ref().mission_stats[uidP] == nil
+  report("uid_legacy_no_migration_for_n_and_p",
+    nDidNotClaim and pDidNotClaim,
+    "n=" .. tostring(uidN) .. "/" .. tostring(claimedN)
+      .. " p=" .. tostring(uidP) .. "/" .. tostring(claimedP)
+      .. " legacy=" .. tostring(state_ref().mission_stats_legacy["Driver0"] ~= nil))
+  players[0] = "Driver0"
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local uid0 = KE.mission.playerKey(0)
+  local uidRec = '{"uid":"' .. uid0 .. '","name":"Driver0","total":2,"score":100,"stars_sum":7,"best_streak":3,"streak":0,"failures":1,"tariff":"comfort","recent":"","offers_shown":4,"offers_accepted":2,"cancel_driver":0,"cancel_client":1}'
+  local legacyRec = '{"name":"Driver0","total":5,"score":250,"stars_sum":20,"best_streak":7,"streak":5,"failures":2,"tariff":"business","recent":"","offers_shown":10,"offers_accepted":4,"cancel_driver":2,"cancel_client":0}'
+  write_stats_file('{"records":[\n' .. uidRec .. ',\n' .. legacyRec .. '\n]}\n')
+  ke_onInit()
+  KE.mission.statsKey(0, true)
+  local st = state_ref().mission_stats[uid0]
+  report("uid_legacy_streak_zero_preserved",
+    st ~= nil and st.streak == 0 and st.best_streak == 7 and st.total == 7
+      and state_ref().mission_stats_legacy["Driver0"] == nil,
+    "streak=" .. tostring(st and st.streak) .. " best=" .. tostring(st and st.best_streak)
+      .. " total=" .. tostring(st and st.total))
+end
+
+do
+  local KE = uid_scene()
+  local uid0 = KE.mission.playerKey(0)
+  local uidRec = '{"uid":"' .. uid0 .. '","name":"Driver0","total":1,"score":50,"stars_sum":3,"best_streak":1,"streak":1,"failures":0,"tariff":"econom","recent":"completed,3,50,500","offers_shown":1,"offers_accepted":1,"cancel_driver":0,"cancel_client":0}'
+  local legacyRec = '{"name":"Driver0","total":4,"score":400,"stars_sum":20,"best_streak":4,"streak":4,"failures":0,"tariff":"comfort","recent":"","offers_shown":10,"offers_accepted":4,"cancel_driver":0,"cancel_client":0}'
+  write_stats_file('{"records":[\n' .. uidRec .. ',\n' .. legacyRec .. '\n]}\n')
+  ke_onInit()
+  KE.mission.config.rating_window = 10
+  KE.mission.statsKey(0, true)
+  local st = state_ref().mission_stats[uid0]
+  local recent = (st and st.recent) or {}
+  local seedCount = 0
+  for _, e in ipairs(recent) do
+    if e.reason == "legacy" and e.stars == 5 and e.ts == 0 then seedCount = seedCount + 1 end
+  end
+  local prof = profile_parts(0)
+  report("uid_legacy_seed_recent_on_merge",
+    st ~= nil and st.total == 5 and #recent == 5 and seedCount == 4
+      and recent[5] ~= nil and recent[5].stars == 3 and recent[5].ts == 500
+      and prof[2] == "5" and prof[4] == "4.6",
+    "total=" .. tostring(st and st.total) .. " recent=" .. tostring(#recent)
+      .. " seeds=" .. tostring(seedCount) .. " avg=" .. tostring(prof and prof[4]))
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = uid_scene()
+  local uid0 = KE.mission.playerKey(0)
+  local otherRec = '{"name":"Other","total":9,"score":900,"stars_sum":45,"best_streak":9,"streak":0,"failures":0,"tariff":"econom","recent":"","offers_shown":0,"offers_accepted":0,"cancel_driver":0,"cancel_client":0}'
+  local pidRec = '{"name":"pid:5","total":3,"score":30,"stars_sum":15,"best_streak":3,"streak":0,"failures":0,"tariff":"econom","recent":"","offers_shown":0,"offers_accepted":0,"cancel_driver":0,"cancel_client":0}'
+  write_stats_file('{"records":[\n' .. otherRec .. ',\n' .. pidRec .. '\n]}\n')
+  ke_onInit()
+  local loaded = state_ref().mission_stats_legacy["Other"] ~= nil
+    and state_ref().mission_stats_legacy["pid:5"] ~= nil
+  local key0 = KE.mission.ensureStatsFor(0)
+  KE.mission.addStatCounter(key0, "offers_shown", 1)
+  local text = read_file(statsFile)
+  local keepOther = text:find('{"name":"Other","total":9', 1, true) ~= nil
+  local keepPid = text:find('{"name":"pid:5","total":3', 1, true) ~= nil
+  local newUid = text:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+  ke_onInit()
+  local rOther = state_ref().mission_stats_legacy["Other"]
+  local rPid = state_ref().mission_stats_legacy["pid:5"]
+  local uidStats = state_ref().mission_stats[uid0]
+  report("uid_legacy_untouched_and_pid5_preserved",
+    loaded and keepOther and keepPid and newUid
+      and rOther ~= nil and rOther.total == 9
+      and rPid ~= nil and rPid.total == 3
+      and uidStats ~= nil and uidStats.offers_shown == 1,
+    "loaded=" .. tostring(loaded) .. " other=" .. tostring(keepOther)
+      .. " pid=" .. tostring(keepPid) .. " newUid=" .. tostring(newUid)
+      .. " reloadOther=" .. tostring(rOther and rOther.total)
+      .. " reloadPid=" .. tostring(rPid and rPid.total)
+      .. " uidShown=" .. tostring(uidStats and uidStats.offers_shown))
+end
+
+do
+  local KE = uid_scene()
+  local uid0 = KE.mission.playerKey(0)
+  local captured = {}
+  local realLog = KE.io.logEvent
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then captured[#captured + 1] = tostring(dataJson or "") end
+    return realLog(eventType, dataJson)
+  end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, sp)
+  KE.io.logEvent = realLog
+  local js = captured[#captured] or ""
+  report("mission_complete_contains_uid",
+    #captured >= 1 and js:find('"pid":0,', 1, true) ~= nil
+      and js:find('"name":"Driver0"', 1, true) ~= nil
+      and js:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and js:find('"reason":"completed"', 1, true) ~= nil
+      and js:find('"penalties":"', 1, true) ~= nil,
+    "captured=" .. tostring(#captured) .. " js=" .. tostring(js))
+end
+
+do
+  local KE = uid_scene()
+  players[0] = ""
+  set_player_identifiers(0, { ip = "10.0.0.0" })
+  local uidP = KE.mission.playerKey(0)
+  local captured = {}
+  local realLog = KE.io.logEvent
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then captured[#captured + 1] = tostring(dataJson or "") end
+    return realLog(eventType, dataJson)
+  end
+  local spP = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, spP)
+  local profP = profile_parts(0)
+  local pState = state_ref().mission_stats[uidP]
+  players[0] = "SoloNick"
+  KE.rt.playerUids[0] = nil
+  local uidN = KE.mission.playerKey(0)
+  local spN = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  drive_accepted_to_end(0, spN)
+  KE.io.logEvent = realLog
+  local jsP = captured[1] or ""
+  local jsN = captured[2] or ""
+  local statsText = read_file(statsFile)
+  local pOk = uidP == "p:0" and spP ~= nil and spN ~= nil
+    and jsP:find('"uid":""', 1, true) ~= nil
+    and jsP:find('p:0', 1, true) == nil
+    and pState ~= nil and pState.total == 1
+    and profP[2] == "1"
+    and statsText:find('"uid":"p:', 1, true) == nil
+    and statsText:find('"uid":"",', 1, true) == nil
+  local nOk = uidN:match("^n:") ~= nil
+    and jsN:find('"uid":"' .. uidN .. '"', 1, true) ~= nil
+    and statsText:find('"uid":"' .. uidN .. '"', 1, true) ~= nil
+  local raceUidEmpty = KE.uid.participantUid(0, { uid = uidP }) == ""
+  report("mission_complete_durable_uid_only",
+    pOk and nOk and raceUidEmpty,
+    "p=" .. tostring(uidP) .. " n=" .. tostring(uidN)
+      .. " jsP=" .. tostring(jsP) .. " jsN=" .. tostring(jsN)
+      .. " profP=" .. tostring(profP and profP[2])
+      .. " pState=" .. tostring(pState and pState.total)
+      .. " raceUidEmpty=" .. tostring(raceUidEmpty))
+  players[0] = "Driver0"
+  clear_player_identifiers(0); KE.rt.playerUids = {}
+end
+
+do
+  local KE = uid_scene()
+  local st = state_ref()
+  local uid0 = KE.mission.playerKey(0)
+  local uid1 = KE.mission.playerKey(1)
+  os.remove(runtime .. "events.ndjson")
+  st.race_id = "uid-race-1"
+  st.mode = "race"
+  st.race_format = "sprint"
+  st.car_name = "Covet"
+  st.finish = { label = "Track" }
+  st.heat_final = nil
+  st.race_logged_active = false
+  local p0 = {
+    name = "Driver0", uid = uid0, finished = true, finish_time = 40.5, place = 1,
+    penalty_sec = 0, score = 10, cp_progress = 1, cp_total = 1, dnf = false, disq = false,
+  }
+  local p1 = {
+    name = "Driver1", uid = uid1, finished = true, finish_time = 42.25, place = 2,
+    penalty_sec = 0, score = 8, cp_progress = 1, cp_total = 1, dnf = false, disq = false,
+  }
+  st.participants = { [0] = p0, [1] = p1 }
+  KE.io.logRaceStart()
+  -- Simulate the departed player's cached UID being dropped and the PID reused
+  -- with a different BeamMP ID; stored participant uid must not change.
+  KE.uid.forget(0)
+  set_player_identifiers(0, { beammp = "999999", ip = "10.0.0.0" })
+  players[0] = "Driver0"
+  local recomputed = KE.mission.playerKey(0)
+  local resultsJson = KE.io.raceResultsJson()
+  KE.io.logRaceFinish(0, p0)
+  KE.io.logRaceFinish(1, p1)
+  KE.io.logRaceEnd("finished")
+  local logText = read_file(runtime .. "events.ndjson")
+  local startLine, endLine = "", ""
+  local finish0, finish1 = "", ""
+  for line in logText:gmatch("[^\n]+") do
+    if line:find('"type":"race_start"', 1, true) then startLine = line end
+    if line:find('"type":"race_end"', 1, true) then endLine = line end
+    if line:find('"type":"race_finish"', 1, true) then
+      if line:find('"pid":0,', 1, true) then finish0 = line end
+      if line:find('"pid":1,', 1, true) then finish1 = line end
+    end
+  end
+  report("race_events_and_results_include_uid",
+    uid0:match("^b:") ~= nil and uid1:match("^b:") ~= nil and recomputed ~= uid0
+      and startLine:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and startLine:find('"uid":"' .. uid1 .. '"', 1, true) ~= nil
+      and finish0:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and finish1:find('"uid":"' .. uid1 .. '"', 1, true) ~= nil
+      and finish0:find('"uid":"' .. recomputed .. '"', 1, true) == nil
+      and endLine:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and endLine:find('"uid":"' .. uid1 .. '"', 1, true) ~= nil
+      and endLine:find('"uid":"' .. recomputed .. '"', 1, true) == nil
+      and resultsJson:find('"uid":"' .. uid0 .. '"', 1, true) ~= nil
+      and resultsJson:find('"uid":"' .. uid1 .. '"', 1, true) ~= nil,
+    "uid0=" .. tostring(uid0) .. " uid1=" .. tostring(uid1) .. " new=" .. tostring(recomputed)
+      .. " start=" .. tostring(startLine) .. " finish0=" .. tostring(finish0)
+      .. " end=" .. tostring(endLine))
+  clear_player_identifiers(0); clear_player_identifiers(1)
+  KE.rt.playerUids = {}
+  st.participants = {}
+  st.race_logged_active = false
+end
+
+-- Restore clean defaults for the module-flag section below.
+setup_world()
+clear_player_identifiers(0); clear_player_identifiers(1)
+set_identifiers_error(false)
+do
+  local KE = ke_module()
+  KE.rt.playerUids = {}
+  local st = state_ref()
+  st.participants = {}
+  st.race_logged_active = false
+end
+os.remove(statsFile)
 
 -- Module flag gates every handler and tick.
 local settingsPath = pluginDir .. "settings.txt"

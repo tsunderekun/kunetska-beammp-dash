@@ -107,6 +107,12 @@ class HeatFinalHarnessTests(unittest.TestCase):
             'final_missing_start_falls_back_to_available',
         )
 
+    def test_finalist_pid_reuse_keeps_heat_snapshot_and_blocks_new_player(self):
+        self._passes(
+            'final_pid_reuse_amend_uses_heat_snapshot',
+            'final_pid_reuse_new_player_not_in_final',
+        )
+
     def test_existing_formats_are_unchanged(self):
         self._passes('sprint_unchanged', 'rally_checkpoints', 'drag_no_checkpoints',
                      'drag_powerups_off', 'rally_surface_both_pick',

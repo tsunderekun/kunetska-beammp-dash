@@ -606,6 +606,16 @@
   overflow-wrap: anywhere;
 }
 
+.p0-card-uid {
+  display: inline-block;
+  max-width: 100%;
+  word-break: break-all;
+}
+
+.p0-uid-missions {
+  margin-bottom: 4px;
+}
+
 .p0-card-flags {
   display: flex;
   flex-wrap: wrap;

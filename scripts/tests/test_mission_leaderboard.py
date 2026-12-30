@@ -198,6 +198,45 @@ class MissionLeaderboardTests(unittest.TestCase):
                 [(1, 0, 0, 0, 0), (2, 5000, 5, 50000, 3600)],
                 [(r['pid'], r['score'], r['stars'], r['distance'], r['time']) for r in rows])
 
+    def test_uid_grouping_uses_latest_name_and_keeps_distinct_uids(self):
+        uid_a = 'b:' + 'a' * 16
+        uid_b = 'b:' + 'b' * 16
+        _append_events(self.events, [
+            _mission(1, 100, name='OldName', uid=uid_a, ts=1000),
+            _mission(2, 50, name='NewName', uid=uid_a, ts=2000),
+            _mission(3, 30, name='NewName', uid=uid_b, ts=1500),
+            _mission(4, 20, name='Alice', ts=1600),
+            _mission(5, 10, name='alice', ts=1700),
+        ])
+        p0_history._ingest(self.db, self.events)
+        rows = self._leaderboard()['leaderboard']
+        self.assertEqual(3, len(rows))
+        by_uid = {row['uid']: row for row in rows}
+        self.assertEqual(('NewName', 2, 150),
+                         (by_uid[uid_a]['name'], by_uid[uid_a]['pid'],
+                          by_uid[uid_a]['points']))
+        self.assertEqual(('NewName', 3, 30),
+                         (by_uid[uid_b]['name'], by_uid[uid_b]['pid'],
+                          by_uid[uid_b]['points']))
+        legacy = [row for row in rows if row['uid'] == ''][0]
+        self.assertEqual(('alice', 5, 30),
+                         (legacy['name'], legacy['pid'], legacy['points']))
+
+    def test_uid_invalid_does_not_drop_mission(self):
+        _append_events(self.events, [
+            _mission(1, 40, name='BadUid', uid='"><script>alert(1)</script>'),
+            _mission(2, 60, name='Mismatch', uid='p:1'),
+        ])
+        p0_history._ingest(self.db, self.events)
+        with p0_core._connect(self.db) as conn:
+            rows = conn.execute(
+                'SELECT pid,score,driver_uid FROM mission_results ORDER BY pid').fetchall()
+        self.assertEqual([(1, 40, ''), (2, 60, '')],
+                         [(r['pid'], r['score'], r['driver_uid']) for r in rows])
+        points = {row['name']: row['points']
+                  for row in self._leaderboard()['leaderboard']}
+        self.assertEqual({'BadUid': 40, 'Mismatch': 60}, points)
+
     def test_empty_data_keeps_leaderboard_empty(self):
         with open(self.events, 'w', encoding='utf-8'):
             pass

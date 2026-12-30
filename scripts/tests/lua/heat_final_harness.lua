@@ -10,6 +10,7 @@ local sent = {}
 local events = {}
 local players = {}
 local vehicles = {}
+local identifierOverrides = {}
 
 MP = {
   RegisterEvent = function() end,
@@ -24,6 +25,8 @@ MP = {
   SendChatMessage = function(pid, msg) sent[#sent + 1] = tostring(msg) end,
   TriggerClientEvent = function(pid, event, data) events[#events + 1] = { pid = pid, event = event, data = data } end,
   GetPlayerIdentifiers = function(pid)
+    local ov = identifierOverrides[pid]
+    if ov then return ov end
     if pid == 0 then return { beammp = "111111", ip = "10.0.0.1" } end
     return { beammp = tostring(pid), ip = "10.0.0." .. tostring(pid) }
   end,
@@ -766,6 +769,90 @@ do
     string.format("racing=%s beforeTimeout=%s timedOut=%s winner=%s stages=%s stable=%s",
       tostring(final_racing), tostring(still_racing), tostring(timed_out),
       tostring(winner), tostring(two_stages), tostring(stays_finished)))
+end
+
+-- ---------------------------------------------------------------------------
+-- 10. A finalist disconnects after qualification and a new player reuses the
+--     same pid (different beamMP id/nick). The new player must not take the
+--     finalist slot, and a cancelled final's race_amend must keep the original
+--     heat snapshot with its durable UID.
+-- ---------------------------------------------------------------------------
+do
+  set_format("heat_final")
+  set_world({ 0, 1, 2 })
+  identifierOverrides[1] = nil
+  sent = {}
+  events = {}
+  local mark = #events_text()
+  start_race()
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  local inter = state_phase() == "intermission"
+  local heat_log = events_text():sub(mark + 1)
+  local uid0 = heat_log:match('"pid":0,"name":"Player0","car":"[^"]*","uid":"([bn]:[0-9a-f]+)"')
+  local uid1 = heat_log:match('"pid":1,"name":"Player1","car":"[^"]*","uid":"([bn]:[0-9a-f]+)"')
+  -- BeamMP still lists the leaving player during onPlayerDisconnect.
+  ke_onPlayerDisconnect(1)
+  identifierOverrides[1] = { beammp = "999999", ip = "10.0.0.99" }
+  players[1] = "NewPlayer1"
+  ke_onPlayerJoin(1)
+  local amend_mark = #events_text()
+  advance(10)
+  ke_onTick()
+  local amend_line = last_event("race_amend") or ""
+  local after = events_text():sub(amend_mark + 1)
+  local no_final = state_phase() == "finished"
+    and count_sub(after, '"type":"race_start"') == 0
+  local amend_ok = amend_line:find('"stage":"heat"', 1, true) ~= nil
+    and amend_line:find('"name":"Player1"', 1, true) ~= nil
+    and amend_line:find('"uid":"' .. tostring(uid1) .. '"', 1, true) ~= nil
+    and amend_line:find('"uid":"' .. tostring(uid0) .. '"', 1, true) ~= nil
+    and amend_line:find("NewPlayer1", 1, true) == nil
+  report("final_pid_reuse_amend_uses_heat_snapshot",
+    inter and uid0 ~= nil and uid1 ~= nil and uid0 ~= uid1 and no_final and amend_ok,
+    "inter=" .. tostring(inter) .. " uid0=" .. tostring(uid0) .. " uid1=" .. tostring(uid1)
+      .. " noFinal=" .. tostring(no_final) .. " amend=" .. tostring(amend_line))
+  identifierOverrides[1] = nil
+end
+
+do
+  -- Reset the previous section's simulated identity cache before this world.
+  players[1] = nil
+  ke_onPlayerDisconnect(1)
+  set_format("heat_final")
+  set_world({ 0, 1, 2, 3, 4 })
+  identifierOverrides[1] = nil
+  sent = {}
+  events = {}
+  start_race()
+  run_ticks(8)
+  arrive(0, 6)
+  arrive(1, 1)
+  arrive(2, 1)
+  arrive(3, 1)
+  arrive(4, 1)
+  local inter = state_phase() == "intermission"
+  ke_onPlayerDisconnect(1)
+  identifierOverrides[1] = { beammp = "999999", ip = "10.0.0.99" }
+  players[1] = "NewPlayer1"
+  ke_onPlayerJoin(1)
+  advance(10)
+  events = {}
+  ke_onTick()
+  local final_blob = participant_blob()
+  local final_started = state_phase() == "countdown" and participant_count() == 2
+  local new_excluded = final_blob:find('"name":"NewPlayer1"', 1, true) == nil
+    and final_blob:find('"name":"Player1"', 1, true) == nil
+    and final_blob:find('"name":"Player0"', 1, true) ~= nil
+    and final_blob:find('"name":"Player2"', 1, true) ~= nil
+  report("final_pid_reuse_new_player_not_in_final",
+    inter and final_started and new_excluded,
+    "inter=" .. tostring(inter) .. " phase=" .. state_phase()
+      .. " count=" .. tostring(participant_count()) .. " blob=" .. tostring(final_blob))
+  identifierOverrides[1] = nil
+  ke_onChatMessage(0, "Player0", "/stoprace")
 end
 
 results_text = table.concat(lines, "\n")

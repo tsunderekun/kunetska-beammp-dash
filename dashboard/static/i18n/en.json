@@ -1649,5 +1649,14 @@
   "Время на погрузку/выгрузку истекло": "Loading time expired",
   "Есть несохранённые изменения — сначала сохраните настройки.": "There are unsaved changes — save the settings first.",
   "Действует при включённом переключателе «Редкие события».": "Applies when the “Rare events” toggle is on.",
-  "Действует при включённом переключателе «Мульти-стопы».": "Applies when the “Multi-stops” toggle is on."
+  "Действует при включённом переключателе «Мульти-стопы».": "Applies when the “Multi-stops” toggle is on.",
+  "UID водителя": "Driver UID",
+  "Карточка водителя по UID": "Driver card by UID",
+  "История миссий": "Mission history",
+  "Водитель не найден": "Driver not found",
+  "Последний вход": "Last seen",
+  "Не удалось загрузить карточку водителя.": "Could not load the driver card.",
+  "История водителей недоступна: модуль истории выключен или нет доступа.": "Driver history is unavailable: the history module is disabled or access is denied.",
+  "Нет связи с сервером. Проверьте подключение и повторите.": "No connection to the server. Check your connection and try again.",
+  "Очки гонок": "Race points"
 }

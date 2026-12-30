@@ -91,7 +91,7 @@ EXPECTED_ROUTES = frozenset({
     '/api/p0/calendar/<int:event_id>/auto-start',
     '/api/p0/calendar/<int:event_id>/finish',
     '/api/p0/calendar/<int:event_id>/run',
-    '/api/p0/players', '/api/p0/players/<int:pid>',
+    '/api/p0/players', '/api/p0/players/<int:pid>', '/api/p0/players/uid/<uid>',
     '/api/p0/leaderboard', '/api/p0/seasons',
     '/api/p0/seasons/<int:season_id>/activate',
     '/api/p0/incidents', '/api/p0/incidents/timeline',

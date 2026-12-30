@@ -673,6 +673,916 @@ class MissionsApiTests(unittest.TestCase):
         self.assertNotIn('missions_enabled', events_api_path.read_text(encoding='utf-8'))
 
 
+class DriverUidTests(unittest.TestCase):
+    VALID_B = 'b:0123456789abcdef'
+    VALID_N = 'n:fedcba9876543210'
+    VALID_P = 'p:12345'
+
+    def _flask(self, db):
+        app = Flask(__name__)
+        p0_history.register_history_routes(app, _Runtime(db))
+        return app.test_client()
+
+    def test_sanitize_driver_uid(self):
+        self.assertEqual(self.VALID_B, p0_history._sanitize_driver_uid(self.VALID_B))
+        self.assertEqual(self.VALID_N, p0_history._sanitize_driver_uid(self.VALID_N))
+        self.assertEqual('', p0_history._sanitize_driver_uid(self.VALID_P))
+        self.assertEqual('', p0_history._sanitize_driver_uid(self.VALID_P, 12345))
+        self.assertEqual('', p0_history._sanitize_driver_uid(self.VALID_P, 54321))
+        cases = (
+            None, 123, ['b:' + 'a' * 16], '', ' ', self.VALID_B.upper(),
+            'B:' + 'a' * 16, 'b:' + 'A' * 16, 'b:' + 'a' * 15,
+            'b:' + 'a' * 17, 'n:' + 'g' * 16, 'p:abc', 'p:',
+            'p:12345', 'p:12345678901234567890', 'p:１２３', 'x:' + 'a' * 16,
+            'b:' + 'a' * 16 + ' ', ' ' + self.VALID_B,
+            'b:' + 'a' * 16 + '\n', 'b:' + 'a' * 16 + '\x00',
+            "b:0123456789abcdef' OR 1=1 --",
+            '"><script>alert(1)</script>', 'b:' + 'a' * 40,
+        )
+        for raw in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual('', p0_history._sanitize_driver_uid(raw))
+
+    def test_invalid_uid_keeps_mission_and_race_results(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'uid.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                base = {'format': 'taxi', 'tariff': 'econom', 'stars': 5,
+                        'distance': 100, 'time': 60, 'reason': 'completed'}
+                p0_history._process_event(conn, {
+                    'ts': 1000, 'type': 'mission_complete',
+                    'data': dict(base, pid=1, name='Valid', uid=self.VALID_B, score=100)})
+                p0_history._process_event(conn, {
+                    'ts': 1001, 'type': 'mission_complete',
+                    'data': dict(base, pid=2, name='Bad', uid='"><script>alert(1)</script>', score=50)})
+                p0_history._process_event(conn, {
+                    'ts': 1002, 'type': 'mission_complete',
+                    'data': dict(base, pid=3, name='Mismatch', uid='p:999', score=30)})
+                conn.execute(
+                    "INSERT INTO races(id,format,started_at,ended_at,season_id) "
+                    "VALUES('r1','sprint',100,200,1)")
+                p0_history._process_event(conn, {
+                    'ts': 150, 'type': 'race_end',
+                    'data': {'race_id': 'r1', 'reason': 'all_finished', 'results': [
+                        {'pid': 1, 'name': 'Valid', 'uid': self.VALID_B, 'place': 1,
+                         'time': 50, 'score': 11, 'dnf': False, 'disq': False},
+                        {'pid': 2, 'name': 'Bad', 'uid': 'bad-uid', 'place': 2,
+                         'time': 51, 'score': 9, 'dnf': False, 'disq': False},
+                        {'pid': 3, 'name': 'Mismatch', 'uid': 'p:999', 'place': 3,
+                         'time': 52, 'score': 7, 'dnf': False, 'disq': False},
+                    ]}})
+                p0_history._process_event(conn, {
+                    'ts': 160, 'type': 'race_amend',
+                    'data': {'race_id': 'r1', 'results': [
+                        {'pid': 1, 'name': 'Valid', 'place': 1, 'time': 50,
+                         'score': 12, 'dnf': False, 'disq': False},
+                        {'pid': 2, 'name': 'Bad', 'uid': self.VALID_N, 'place': 2,
+                         'time': 51, 'score': 8, 'dnf': False, 'disq': False},
+                    ]}})
+                missions = conn.execute(
+                    'SELECT pid,score,driver_uid FROM mission_results ORDER BY pid').fetchall()
+                self.assertEqual(
+                    [(1, 100, self.VALID_B), (2, 50, ''), (3, 30, '')],
+                    [(r['pid'], r['score'], r['driver_uid']) for r in missions])
+                races = conn.execute(
+                    'SELECT pid,score,driver_uid FROM race_results ORDER BY pid').fetchall()
+                self.assertEqual(
+                    [(1, 12, self.VALID_B), (2, 8, self.VALID_N), (3, 7, '')],
+                    [(r['pid'], r['score'], r['driver_uid']) for r in races])
+
+    def test_migration_adds_driver_uid_to_result_tables(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'old_results.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE race_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, race_id TEXT NOT NULL,
+                    pid INTEGER, name TEXT, place INTEGER, finish_time REAL,
+                    penalty_sec REAL DEFAULT 0, score INTEGER DEFAULT 0,
+                    disq INTEGER DEFAULT 0, dnf INTEGER DEFAULT 0,
+                    UNIQUE(race_id, pid))''')
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    "INSERT INTO race_results(race_id,pid,name,place,score) "
+                    "VALUES('r1',1,'Old',1,10)")
+                conn.execute(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id) "
+                    "VALUES(1,'Old','taxi','econom',100,5,100,60,'completed',1000,1)")
+            p0_core._init_db(db)
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                race_cols = {r['name'] for r in conn.execute(
+                    'PRAGMA table_info(race_results)')}
+                mission_cols = {r['name'] for r in conn.execute(
+                    'PRAGMA table_info(mission_results)')}
+                self.assertIn('driver_uid', race_cols)
+                self.assertIn('driver_uid', mission_cols)
+                race = conn.execute(
+                    'SELECT driver_uid FROM race_results WHERE pid=1').fetchone()
+                mission = conn.execute(
+                    'SELECT driver_uid FROM mission_results WHERE pid=1').fetchone()
+                self.assertEqual('', race['driver_uid'])
+                self.assertEqual('', mission['driver_uid'])
+                indexes = {r['name'] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index'")}
+                self.assertIn('race_results_driver_uid_idx', indexes)
+                self.assertIn('mission_results_driver_uid_idx', indexes)
+
+    def test_season_points_migrates_legacy_pid_schema_and_carry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'legacy_pid.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id) VALUES"
+                    "(5,'OldName','taxi','econom',20,5,1000,60,'completed',1000,1),"
+                    "(6,'Another','taxi','econom',30,5,1000,60,'completed',1000,1)")
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, points INTEGER DEFAULT 0,
+                    PRIMARY KEY (season_id, pid))''')
+                conn.execute('INSERT INTO season_points(season_id,pid,points) VALUES(1,5,42)')
+                conn.execute('INSERT INTO season_points(season_id,pid,points) VALUES(1,99,7)')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                rows = {r['driver_key']: dict(r) for r in conn.execute(
+                    'SELECT season_id,driver_key,driver_uid,pid,name,points,legacy_carry '
+                    'FROM season_points WHERE season_id=1')}
+                self.assertEqual(
+                    {'legacy:name:oldname': {'season_id': 1, 'driver_key': 'legacy:name:oldname',
+                                             'driver_uid': '', 'pid': 5, 'name': 'OldName',
+                                             'points': 42, 'legacy_carry': 22},
+                     'legacy:pid:99': {'season_id': 1, 'driver_key': 'legacy:pid:99',
+                                       'driver_uid': '', 'pid': 99, 'name': '99',
+                                       'points': 7, 'legacy_carry': 7}},
+                    rows)
+                p0_history._rebuild_season_points(conn, 1)
+                rebuilt = {r['driver_key']: dict(r) for r in conn.execute(
+                    'SELECT driver_key,points,legacy_carry FROM season_points '
+                    'WHERE season_id=1')}
+                self.assertEqual(42, rebuilt['legacy:name:oldname']['points'])
+                self.assertEqual(22, rebuilt['legacy:name:oldname']['legacy_carry'])
+                self.assertEqual(7, rebuilt['legacy:pid:99']['points'])
+                self.assertEqual(7, rebuilt['legacy:pid:99']['legacy_carry'])
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                count = conn.execute(
+                    'SELECT COUNT(*) FROM season_points WHERE season_id=1').fetchone()[0]
+            # The rebuild also materialises the mission-only legacy:another row.
+            self.assertEqual(3, count)
+
+    def test_season_points_migrates_current_name_schema_and_merges_case(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'legacy_name.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER, penalties TEXT DEFAULT '')''')
+                conn.execute(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id) VALUES"
+                    "(5,'Alice','taxi','econom',100,5,1000,60,'completed',1000,1),"
+                    "(8,'Recovered','taxi','econom',10,5,1000,60,'completed',1000,1)")
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, name TEXT NOT NULL DEFAULT '',
+                    points INTEGER DEFAULT 0, PRIMARY KEY (season_id, name))''')
+                conn.executemany(
+                    'INSERT INTO season_points(season_id,pid,name,points) VALUES(?,?,?,?)',
+                    ((1, 5, 'Alice', 150), (1, 5, 'alice', 50),
+                     (1, 7, 'NoSource', 30), (1, 8, '', 15)))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                rows = {r['driver_key']: dict(r) for r in conn.execute(
+                    'SELECT driver_key,driver_uid,pid,name,points,legacy_carry '
+                    'FROM season_points WHERE season_id=1')}
+                self.assertEqual(200, rows['legacy:name:alice']['points'])
+                self.assertEqual(100, rows['legacy:name:alice']['legacy_carry'])
+                self.assertEqual('Alice', rows['legacy:name:alice']['name'])
+                self.assertEqual(30, rows['legacy:name:nosource']['points'])
+                self.assertEqual(30, rows['legacy:name:nosource']['legacy_carry'])
+                self.assertEqual(15, rows['legacy:name:recovered']['points'])
+                self.assertEqual(5, rows['legacy:name:recovered']['legacy_carry'])
+                self.assertEqual('Recovered', rows['legacy:name:recovered']['name'])
+                cols = {r['name'] for r in conn.execute(
+                    'PRAGMA table_info(season_points)')}
+                self.assertTrue({'season_id', 'driver_key', 'driver_uid', 'pid',
+                                 'name', 'points', 'legacy_carry'} <= cols)
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                self.assertEqual(3, conn.execute(
+                    'SELECT COUNT(*) FROM season_points WHERE season_id=1').fetchone()[0])
+
+    def test_missions_api_groups_by_uid_and_exposes_uid(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'missions_uid.db')
+            p0_core._init_db(db)
+            uid_a = 'b:aaaaaaaaaaaaaaaa'
+            uid_b = 'b:bbbbbbbbbbbbbbbb'
+            uid_c = 'b:cccccccccccccccc'
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,driver_uid) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        (1, 'Shared', 'taxi', 'econom', 100, 4, 100, 60,
+                         'completed', 1000, 1, uid_a),
+                        (2, 'Shared', 'taxi', 'econom', 60, 5, 100, 60,
+                         'completed', 2000, 1, uid_b),
+                        (3, 'OldName', 'taxi', 'econom', 40, 3, 100, 60,
+                         'completed', 3000, 1, uid_a),
+                        (4, 'NewName', 'taxi', 'econom', 20, 2, 100, 60,
+                         'completed', 4000, 1, uid_a),
+                        (5, 'NewName', 'taxi', 'econom', 30, 4, 100, 60,
+                         'completed', 3500, 1, uid_c),
+                        (6, 'Alice', 'taxi', 'econom', 50, 5, 100, 60,
+                         'completed', 5000, 1, ''),
+                        (7, 'alice', 'taxi', 'econom', 30, 3, 100, 60,
+                         'completed', 6000, 1, ''),
+                    ))
+            payload = self._flask(db).get('/api/p0/missions?season_id=1').get_json()
+            self.assertEqual(4, payload['summary']['drivers'])
+            top = {row['uid'] or row['name']: row for row in payload['top_drivers']}
+            self.assertEqual(160, top[uid_a]['score'])
+            self.assertEqual('NewName', top[uid_a]['name'])
+            self.assertEqual(4, top[uid_a]['pid'])
+            self.assertEqual(3, top[uid_a]['missions'])
+            self.assertEqual(60, top[uid_b]['score'])
+            self.assertEqual(30, top[uid_c]['score'])
+            self.assertEqual('NewName', top[uid_c]['name'])
+            self.assertEqual(80, top['alice']['score'])
+            self.assertEqual('alice', top['alice']['name'])
+            self.assertEqual(7, top['alice']['pid'])
+            self.assertEqual('', top['alice']['uid'])
+            self.assertEqual(uid_c, top[uid_c]['uid'])
+            by_ts = {row['ts']: row for row in payload['missions']}
+            self.assertEqual(uid_a, by_ts[4000]['uid'])
+            self.assertEqual(uid_b, by_ts[2000]['uid'])
+            self.assertEqual('', by_ts[5000]['uid'])
+
+    def test_leaderboard_groups_by_uid_and_legacy_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'leaderboard_uid.db')
+            p0_core._init_db(db)
+            uid_a = 'b:aaaaaaaaaaaaaaaa'
+            uid_b = 'b:bbbbbbbbbbbbbbbb'
+            uid_c = 'b:cccccccccccccccc'
+            with p0_core._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                p0_history._process_event(conn, {
+                    'ts': 100, 'type': 'race_start',
+                    'data': {'race_id': 'r1', 'mode': 'race', 'format': 'sprint',
+                             'car': 'Covet', 'track': 'Track'}})
+                p0_history._process_event(conn, {
+                    'ts': 150, 'type': 'race_end',
+                    'data': {'race_id': 'r1', 'reason': 'all_finished', 'results': [
+                        {'pid': 1, 'name': 'Alice', 'uid': uid_a, 'place': 1,
+                         'time': 50, 'score': 50, 'dnf': False, 'disq': False},
+                        {'pid': 2, 'name': 'Bob', 'uid': uid_b, 'place': 2,
+                         'time': 51, 'score': 40, 'dnf': False, 'disq': False},
+                        {'pid': 3, 'name': 'Bob', 'uid': uid_a, 'place': 3,
+                         'time': 52, 'score': 10, 'dnf': False, 'disq': False},
+                        {'pid': 4, 'name': 'OldNick', 'place': 4,
+                         'time': 53, 'score': 20, 'dnf': False, 'disq': False},
+                    ]}})
+                base = {'format': 'taxi', 'tariff': 'econom', 'stars': 5,
+                        'distance': 100, 'time': 60, 'reason': 'completed'}
+                p0_history._process_event(conn, {
+                    'ts': 200, 'type': 'mission_complete',
+                    'data': dict(base, pid=5, name='Alice2', uid=uid_a, score=100)})
+                p0_history._process_event(conn, {
+                    'ts': 250, 'type': 'mission_complete',
+                    'data': dict(base, pid=7, name='Bob', uid=uid_c, score=25)})
+                p0_history._process_event(conn, {
+                    'ts': 300, 'type': 'mission_complete',
+                    'data': dict(base, pid=6, name='oldnick', score=30)})
+            client = self._flask(db)
+            payload = client.get('/api/p0/leaderboard?season_id=1').get_json()
+            rows = {row['uid'] or row['name']: row for row in payload['leaderboard']}
+            self.assertEqual(4, len(payload['leaderboard']))
+            self.assertEqual(('Alice2', 5, 160),
+                             (rows[uid_a]['name'], rows[uid_a]['pid'], rows[uid_a]['points']))
+            self.assertEqual(('Bob', 2, 40),
+                             (rows[uid_b]['name'], rows[uid_b]['pid'], rows[uid_b]['points']))
+            self.assertEqual(('Bob', 7, 25),
+                             (rows[uid_c]['name'], rows[uid_c]['pid'], rows[uid_c]['points']))
+            self.assertEqual(('oldnick', 6, 50),
+                             (rows['oldnick']['name'], rows['oldnick']['pid'],
+                              rows['oldnick']['points']))
+            self.assertEqual('', rows['oldnick']['uid'])
+            with p0_core._connect(db) as conn:
+                conn.execute('UPDATE seasons SET active=0')
+            all_time = client.get('/api/p0/leaderboard').get_json()
+            self.assertIsNone(all_time['season_id'])
+            rows = {row['uid'] or row['name']: row for row in all_time['leaderboard']}
+            self.assertEqual(160, rows[uid_a]['points'])
+            self.assertEqual('Alice2', rows[uid_a]['name'])
+            self.assertEqual(5, rows[uid_a]['pid'])
+            self.assertEqual(50, rows['oldnick']['points'])
+            self.assertEqual(6, rows['oldnick']['pid'])
+
+    def test_uid_endpoint_returns_profile_and_no_moderation_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'uid_endpoint.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,penalties,driver_uid) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        (1, 'Old', 'taxi', 'econom', 100, 5, 1000, 60,
+                         'completed', 100, 1, 'damage:5', self.VALID_B),
+                        (2, 'New', 'delivery', 'cargo', 50, 4, 500, 30,
+                         'timeout', 200, 1, '', self.VALID_B),
+                        (9, 'Other', 'taxi', 'econom', 10, 5, 100, 60,
+                         'completed', 300, 1, '', p0_history._sanitize_driver_uid('p:9', 9)),
+                    ))
+            client = self._flask(db)
+            response = client.get('/api/p0/players/uid/' + self.VALID_B)
+            self.assertEqual(200, response.status_code, response.get_json())
+            payload = response.get_json()
+            self.assertIs(True, payload['success'])
+            self.assertEqual(self.VALID_B, payload['uid'])
+            player = payload['player']
+            self.assertEqual('New', player['name'])
+            self.assertEqual(2, player['pid'])
+            self.assertEqual(200, player['last_seen'])
+            self.assertEqual(2, player['missions'])
+            self.assertEqual(150, player['score'])
+            self.assertEqual(4.5, player['avg_stars'])
+            self.assertEqual(1, player['failures'])
+            self.assertEqual(2, len(payload['missions']))
+            self.assertEqual(200, payload['missions'][0]['ts'])
+            self.assertEqual('timeout', payload['missions'][0]['reason'])
+            self.assertEqual('damage:5', payload['missions'][1]['penalties'])
+            self.assertEqual(self.VALID_B, payload['missions'][0]['uid'])
+            dumped = json.dumps(payload, ensure_ascii=False).lower()
+            for forbidden in ('beammp', 'moderation', 'ban', 'mute', 'whitelist',
+                              'incidents'):
+                with self.subTest(forbidden=forbidden):
+                    self.assertNotIn(forbidden, dumped)
+
+            for bad in ('not-a-uid', 'B:' + 'a' * 16, 'b:123',
+                        'p:9', 'p:10', 'p:12345678901234567890'):
+                with self.subTest(bad=bad):
+                    response = client.get('/api/p0/players/uid/' + bad)
+                    self.assertEqual(400, response.status_code, response.get_json())
+                    self.assertIs(False, response.get_json()['success'])
+            missing = client.get('/api/p0/players/uid/n:' + 'f' * 16)
+            self.assertEqual(404, missing.status_code, missing.get_json())
+
+    def test_uid_endpoint_requires_login(self):
+        anonymous = dashboard.app.test_client()
+        response = anonymous.get('/api/p0/players/uid/' + self.VALID_B)
+        self.assertEqual(401, response.status_code, response.get_json())
+        self.assertIs(False, response.get_json()['success'])
+
+    def test_migration_pid_reuse_is_season_scoped_and_does_not_double_count(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'pid_reuse.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.executemany(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        (5, 'Alice', 'taxi', 'econom', 60, 5, 1000, 60, 'completed', 1000, 1),
+                        (5, 'Bob', 'taxi', 'econom', 40, 5, 1000, 60, 'completed', 2000, 1),
+                        (5, 'Dave', 'taxi', 'econom', 60, 5, 1000, 60, 'completed', 3000, 2),
+                        (5, 'Eve', 'taxi', 'econom', 40, 5, 1000, 60, 'completed', 4000, 2),
+                        (5, 'Carol', 'taxi', 'econom', 999, 5, 1000, 60, 'completed', 5000, 3),
+                    ))
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, points INTEGER DEFAULT 0,
+                    PRIMARY KEY (season_id, pid))''')
+                conn.executemany(
+                    'INSERT INTO season_points(season_id,pid,points) VALUES(?,?,?)',
+                    ((1, 5, 100), (2, 5, 150)))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                migrated = {row['season_id']: (row['driver_key'], row['points'], row['legacy_carry'])
+                            for row in conn.execute(
+                                'SELECT season_id,driver_key,points,legacy_carry '
+                                'FROM season_points')}
+                self.assertEqual((None, None, None), migrated.get(1, (None, None, None)))
+                self.assertEqual(('legacy:pid:5', 50, 50), migrated[2])
+                p0_history._rebuild_season_points(conn, 1)
+                p0_history._rebuild_season_points(conn, 2)
+                season1 = {row['driver_key']: row['points'] for row in conn.execute(
+                    'SELECT driver_key,points FROM season_points WHERE season_id=1')}
+                season2 = {row['driver_key']: row['points'] for row in conn.execute(
+                    'SELECT driver_key,points FROM season_points WHERE season_id=2')}
+                self.assertEqual({'legacy:name:alice': 60, 'legacy:name:bob': 40}, season1)
+                self.assertEqual(100, sum(season1.values()))
+                self.assertEqual({
+                    'legacy:name:dave': 60, 'legacy:name:eve': 40,
+                    'legacy:pid:5': 50,
+                }, season2)
+                self.assertEqual(150, sum(season2.values()))
+                self.assertNotIn('legacy:name:carol', season1)
+                self.assertNotIn('legacy:name:carol', season2)
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                self.assertEqual(2, conn.execute(
+                    'SELECT COUNT(*) FROM season_points WHERE season_id=1').fetchone()[0])
+                self.assertEqual(3, conn.execute(
+                    'SELECT COUNT(*) FROM season_points WHERE season_id=2').fetchone()[0])
+                self.assertEqual(100, conn.execute(
+                    'SELECT SUM(points) FROM season_points WHERE season_id=1').fetchone()[0])
+                self.assertEqual(150, conn.execute(
+                    'SELECT SUM(points) FROM season_points WHERE season_id=2').fetchone()[0])
+
+    def test_migration_empty_names_and_carry_only_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'empty_names.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.executemany(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ((8, '', 'taxi', 'econom', 10, 5, 1000, 60, 'completed', 1000, 1),))
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, points INTEGER DEFAULT 0,
+                    PRIMARY KEY (season_id, pid))''')
+                conn.executemany(
+                    'INSERT INTO season_points(season_id,pid,points) VALUES(?,?,?)',
+                    ((1, 7, 20), (1, 8, 15)))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                rows = {row['driver_key']: (row['points'], row['legacy_carry'], row['name'])
+                        for row in conn.execute(
+                            'SELECT driver_key,points,legacy_carry,name FROM season_points')}
+                self.assertEqual((20, 20, '7'), rows['legacy:pid:7'])
+                self.assertEqual((15, 5, '8'), rows['legacy:pid:8'])
+                p0_history._rebuild_season_points(conn, 1)
+                rebuilt = {row['driver_key']: (row['points'], row['legacy_carry'])
+                           for row in conn.execute(
+                               'SELECT driver_key,points,legacy_carry FROM season_points')}
+                self.assertEqual((20, 20), rebuilt['legacy:pid:7'])
+                self.assertEqual((15, 5), rebuilt['legacy:pid:8'])
+            p0_core._init_db(db)
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                self.assertEqual(2, conn.execute(
+                    'SELECT COUNT(*) FROM season_points').fetchone()[0])
+                self.assertEqual(35, conn.execute(
+                    'SELECT SUM(points) FROM season_points').fetchone()[0])
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'empty_name_schema.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, name TEXT NOT NULL DEFAULT '',
+                    points INTEGER DEFAULT 0, PRIMARY KEY (season_id, name))''')
+                conn.execute(
+                    "INSERT INTO season_points(season_id,pid,name,points) VALUES(1,9,'',12)")
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                rows = {row['driver_key']: (row['points'], row['legacy_carry'])
+                        for row in conn.execute(
+                            'SELECT driver_key,points,legacy_carry FROM season_points')}
+                self.assertEqual({'legacy:pid:9': (12, 12)}, rows)
+
+    def test_migration_collision_between_pid_name_and_empty_pid(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'collision.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id) VALUES"
+                    "(7,'pid:42','taxi','econom',20,5,1000,60,'completed',1000,1)")
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, name TEXT NOT NULL DEFAULT '',
+                    points INTEGER DEFAULT 0, PRIMARY KEY (season_id, name))''')
+                conn.executemany(
+                    'INSERT INTO season_points(season_id,pid,name,points) VALUES(?,?,?,?)',
+                    ((1, 7, 'pid:42', 50), (1, 42, '', 10)))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                rows = {row['driver_key']: (row['pid'], row['name'], row['points'],
+                                            row['legacy_carry'])
+                        for row in conn.execute(
+                            'SELECT driver_key,pid,name,points,legacy_carry '
+                            'FROM season_points WHERE season_id=1')}
+                self.assertEqual((7, 'pid:42', 50, 30), rows['legacy:name:pid:42'])
+                self.assertEqual((42, '42', 10, 10), rows['legacy:pid:42'])
+                p0_history._rebuild_season_points(conn, 1)
+                rebuilt = {row['driver_key']: (row['points'], row['legacy_carry'])
+                           for row in conn.execute(
+                               'SELECT driver_key,points,legacy_carry FROM season_points')}
+                self.assertEqual((50, 30), rebuilt['legacy:name:pid:42'])
+                self.assertEqual((10, 10), rebuilt['legacy:pid:42'])
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                self.assertEqual(2, conn.execute(
+                    'SELECT COUNT(*) FROM season_points').fetchone()[0])
+
+    def test_migrated_legacy_pid_keys_reclassify_idempotently(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'reclassify.db')
+            p0_core._init_db(db)
+            uid = self.VALID_B
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO season_points(season_id,driver_key,driver_uid,pid,name,'
+                    'points,legacy_carry) VALUES(?,?,?,?,?,?,?)',
+                    (
+                        (1, 'legacy:pid:42', '', 42, 'pid:42', 30, 10),
+                        (1, 'legacy:name:pid:42', '', 7, 'pid:42', 50, 20),
+                        (1, 'legacy:pid:7', '', 7, '7', 5, 5),
+                        (1, 'legacy:pid:5', '', 5, 'Alice', 40, 15),
+                        (1, 'legacy:oldname', '', 5, 'OldName', 25, 5),
+                        (1, uid, uid, 9, 'Stable', 70, 0),
+                    ))
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                rows = {row['driver_key']: (row['points'], row['legacy_carry'], row['driver_uid'])
+                        for row in conn.execute(
+                            'SELECT driver_key,points,legacy_carry,driver_uid '
+                            'FROM season_points WHERE season_id=1')}
+                self.assertNotIn('legacy:pid:42', rows)
+                self.assertNotIn('legacy:pid:5', rows)
+                self.assertNotIn('legacy:oldname', rows)
+                self.assertEqual((80, 30, ''), rows['legacy:name:pid:42'])
+                self.assertEqual((40, 15, ''), rows['legacy:name:alice'])
+                self.assertEqual((25, 5, ''), rows['legacy:name:oldname'])
+                self.assertEqual((5, 5, ''), rows['legacy:pid:7'])
+                self.assertEqual((70, 0, uid), rows[uid])
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                self.assertEqual(5, conn.execute(
+                    'SELECT COUNT(*) FROM season_points WHERE season_id=1').fetchone()[0])
+
+    def test_uid_endpoint_race_only_and_combined_stats(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'uid_races.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO races(id,format,started_at,ended_at,season_id) VALUES(?,?,?,?,?)',
+                    (('r1', 'sprint', 100, 200, 1), ('r2', 'sprint', 300, 400, 1),
+                     ('r3', 'sprint', 500, 600, 1)))
+                conn.executemany(
+                    'INSERT INTO race_results(race_id,pid,name,place,score,driver_uid) '
+                    'VALUES(?,?,?,?,?,?)',
+                    (
+                        ('r1', 3, 'RaceOnly', 1, 25, self.VALID_N),
+                        ('r2', 4, 'RaceNew', 2, 15, self.VALID_N),
+                        ('r3', 2, 'RaceMixed', 1, 30, self.VALID_B),
+                    ))
+                conn.execute(
+                    "INSERT INTO mission_results(pid,name,format,tariff,score,stars,"
+                    "distance,time,reason,ts,season_id,driver_uid) "
+                    "VALUES(1,'OldMission','taxi','econom',100,5,1000,60,'completed',500,1,?)",
+                    (self.VALID_B,))
+            client = self._flask(db)
+            race_only = client.get('/api/p0/players/uid/' + self.VALID_N)
+            self.assertEqual(200, race_only.status_code, race_only.get_json())
+            payload = race_only.get_json()
+            self.assertEqual([], payload['missions'])
+            player = payload['player']
+            self.assertEqual(0, player['missions'])
+            self.assertEqual(0, player['score'])
+            self.assertEqual(0, player['failures'])
+            self.assertEqual(2, player['races'])
+            self.assertEqual(40, player['race_score'])
+            self.assertEqual('RaceNew', player['name'])
+            self.assertEqual(4, player['pid'])
+            self.assertEqual(400, player['last_seen'])
+
+            combined = client.get('/api/p0/players/uid/' + self.VALID_B).get_json()
+            player = combined['player']
+            self.assertEqual('RaceMixed', player['name'])
+            self.assertEqual(2, player['pid'])
+            self.assertEqual(600, player['last_seen'])
+            self.assertEqual(1, player['missions'])
+            self.assertEqual(100, player['score'])
+            self.assertEqual(1, player['races'])
+            self.assertEqual(30, player['race_score'])
+            self.assertEqual(1, len(combined['missions']))
+
+    def test_uid_endpoint_kpis_use_all_rows_and_history_is_limited(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'uid_many.db')
+            p0_core._init_db(db)
+            rows = []
+            for i in range(65):
+                rows.append((
+                    1, 'Many', 'taxi', 'econom', 10, 4, 1000.0, 60,
+                    'completed' if i < 60 else 'timeout', 1000 + i, 1, self.VALID_B))
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,driver_uid) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', rows)
+            payload = self._flask(db).get(
+                '/api/p0/players/uid/' + self.VALID_B).get_json()
+            player = payload['player']
+            self.assertEqual(65, player['missions'])
+            self.assertEqual(60, player['completed'])
+            self.assertEqual(5, player['failures'])
+            self.assertEqual(650, player['score'])
+            self.assertEqual(4.0, player['avg_stars'])
+            self.assertEqual(1000.0, player['avg_distance'])
+            self.assertEqual(50, len(payload['missions']))
+            self.assertEqual(1064, payload['missions'][0]['ts'])
+            self.assertEqual(1015, payload['missions'][-1]['ts'])
+
+    def test_legacy_p_uid_is_grouped_as_legacy_not_uid(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'legacy_p.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,driver_uid) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        (42, '', 'taxi', 'econom', 20, 5, 1000, 60,
+                         'completed', 1000, 1, 'p:42'),
+                        (7, 'Alice', 'taxi', 'econom', 30, 5, 1000, 60,
+                         'completed', 2000, 1, 'p:7'),
+                    ))
+            client = self._flask(db)
+            # No active season_points rows yet; all-time board groups legacy keys.
+            all_time = client.get('/api/p0/leaderboard').get_json()
+            rows = {(row['name'], row['uid']): row['points']
+                    for row in all_time['leaderboard']}
+            self.assertEqual({('42', ''): 20, ('Alice', ''): 30}, rows)
+            missions = client.get('/api/p0/missions?season_id=1').get_json()
+            self.assertEqual(2, missions['summary']['drivers'])
+            top = {(row['name'], row['uid']): row['score']
+                   for row in missions['top_drivers']}
+            self.assertEqual({('42', ''): 20, ('Alice', ''): 30}, top)
+            self.assertEqual(400, client.get('/api/p0/players/uid/p:42').status_code)
+
+    def test_race_start_uid_resolves_finish_amend_and_new_race(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'race_uid.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                p0_history._process_event(conn, {
+                    'ts': 100, 'type': 'race_start', 'data': {
+                        'race_id': 'r1', 'mode': 'race', 'format': 'sprint',
+                        'participants': [
+                            {'pid': 5, 'name': 'Alice', 'uid': self.VALID_B},
+                            {'pid': 6, 'name': 'Bob', 'uid': self.VALID_N},
+                        ]}})
+                participants = {row['pid']: row['driver_uid'] for row in conn.execute(
+                    'SELECT pid,driver_uid FROM race_participants WHERE race_id=?', ('r1',))}
+                self.assertEqual({5: self.VALID_B, 6: self.VALID_N}, participants)
+                p0_history._process_event(conn, {
+                    'ts': 150, 'type': 'race_finish', 'data': {
+                        'race_id': 'r1', 'pid': 5, 'name': 'Alice', 'place': 1,
+                        'time': 50, 'score': 11}})
+                p0_history._process_event(conn, {
+                    'ts': 160, 'type': 'race_amend', 'data': {
+                        'race_id': 'r1', 'results': [
+                            {'pid': 6, 'name': 'Bob', 'place': 2, 'time': 51, 'score': 9}]}})
+                p0_history._process_event(conn, {
+                    'ts': 170, 'type': 'race_amend', 'data': {
+                        'race_id': 'r1', 'results': [
+                            {'pid': 5, 'name': 'Alice', 'place': 1, 'time': 50, 'score': 12}]}})
+                results = {row['pid']: (row['score'], row['driver_uid'])
+                           for row in conn.execute(
+                               'SELECT pid,score,driver_uid FROM race_results WHERE race_id=?',
+                               ('r1',))}
+                self.assertEqual({5: (12, self.VALID_B), 6: (9, self.VALID_N)}, results)
+                p0_history._process_event(conn, {
+                    'ts': 300, 'type': 'race_start', 'data': {
+                        'race_id': 'r2', 'mode': 'race', 'format': 'sprint',
+                        'participants': [{'pid': 5, 'name': 'NewGuy'}]}})
+                p0_history._process_event(conn, {
+                    'ts': 350, 'type': 'race_finish', 'data': {
+                        'race_id': 'r2', 'pid': 5, 'name': 'NewGuy', 'place': 1,
+                        'time': 50, 'score': 5}})
+                p0_history._process_event(conn, {
+                    'ts': 400, 'type': 'race_start', 'data': {
+                        'race_id': 'r3', 'mode': 'race', 'format': 'sprint',
+                        'participants': [{'pid': 5, 'name': 'Third', 'uid': self.VALID_N}]}})
+                p0_history._process_event(conn, {
+                    'ts': 450, 'type': 'race_finish', 'data': {
+                        'race_id': 'r3', 'pid': 5, 'name': 'Third', 'place': 1,
+                        'time': 50, 'score': 7}})
+                fresh = {row['race_id']: row['driver_uid'] for row in conn.execute(
+                    'SELECT race_id,driver_uid FROM race_results WHERE pid=5')}
+                self.assertEqual({'r1': self.VALID_B, 'r2': '', 'r3': self.VALID_N},
+                                 fresh)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_uid_links_and_card_render_escape_xss_in_node(self):
+        source = read_asset('js/p0.js')
+        source = source.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _playerLink: p0PlayerLink,\n'
+            '    _uidCardRender: p0CardUidRender,', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) elements[id] = { innerHTML: '', textContent: '' }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el
+}
+global.window = {}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const evil = '"><img src=x onerror=alert(1)>'
+const link = P0._playerLink(evil, 7, '', 'b:0123456789abcdef')
+assert.ok(link.includes('data-uid="b:0123456789abcdef"'), link)
+assert.ok(link.includes('data-pid="7"'), link)
+assert.ok(!link.includes('<img'), link)
+assert.ok(link.includes('&lt;img'), link)
+const oldLink = P0._playerLink('Bob', 5)
+assert.ok(oldLink.includes('data-pid="5"'), oldLink)
+assert.ok(!oldLink.includes('data-uid'), oldLink)
+const evilUid = '"><img src=x onerror=alert(2)>'
+P0._uidCardRender({ uid: evilUid, name: evil }, {
+  uid: evilUid,
+  player: { name: evil, pid: 7, last_seen: 1700000000, missions: 1,
+    score: 10, avg_stars: 5, failures: 0 },
+  missions: [{ ts: 1700000000, pid: 7, name: evil, format: 'taxi',
+    tariff: 'econom', score: 10, stars: 5, distance: 100, time: 60,
+    reason: 'completed',
+    penalties: 'foo:<img src=x onerror=alert(3)>;damage:5' }]
+})
+const body = el('p0-profile-body').innerHTML
+assert.ok(!body.includes('<img'), body)
+assert.ok(!body.includes('<script'), body)
+assert.ok(body.includes('&lt;img'), body)
+assert.ok(body.includes('data-card-action') === false, body)
+assert.ok(!body.toLowerCase().includes('beammp'), body)
+assert.ok(!body.toLowerCase().includes('/api/moderation'), body)
+assert.ok(body.includes('p0-card-uid'), body)
+assert.ok(body.includes('Урон: 5'), body)
+assert.strictEqual(el('p0-profile-title').textContent, 'Карточка водителя по UID')
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_uid_card_errors_are_retryable_and_race_only_renders_in_node(self):
+        source = read_asset('js/p0.js')
+        source = source.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _playerLink: p0PlayerLink,\n'
+            '    _uidProfile: p0CardUidProfile,\n'
+            '    _uidErrorRender: p0CardUidErrorRender,\n'
+            '    _uidRender: p0CardUidRender,', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) elements[id] = { innerHTML: '', textContent: '' }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el
+}
+global.window = {}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const uid = 'b:0123456789abcdef'
+let calls = 0
+let mode = 'error'
+window.api = function (path) {
+  assert.strictEqual(path, '/api/p0/players/uid/' + encodeURIComponent(uid), path)
+  calls += 1
+  if (mode === 'error') {
+    const e = new Error('boom'); e.status = 500; e.data = { error: 'boom' }
+    return Promise.reject(e)
+  }
+  if (mode === 'disabled') {
+    const e = new Error('History module is disabled')
+    e.status = 409; e.data = { code: 'module_disabled' }
+    return Promise.reject(e)
+  }
+  return Promise.resolve({
+    success: true, uid: uid,
+    player: { name: 'Racer', pid: 7, last_seen: 1700000000, missions: 0,
+      score: 0, avg_stars: 0, failures: 0, races: 3, race_score: 90 },
+    missions: []
+  })
+}
+;(async function () {
+  await P0._uidProfile(uid).then(function () { assert.fail('expected reject') },
+    function (e) { assert.strictEqual(e.status, 500) })
+  assert.strictEqual(calls, 1)
+  mode = 'disabled'
+  await P0._uidProfile(uid).then(function () { assert.fail('expected reject') },
+    function (e) { assert.strictEqual(e.status, 409) })
+  assert.strictEqual(calls, 2)
+  P0._uidErrorRender({ uid: uid, name: 'Racer' },
+    { status: 409, data: { code: 'module_disabled' }, message: 'History module is disabled' })
+  let body = el('p0-profile-body').innerHTML
+  assert.ok(body.includes('role="status"'), body)
+  assert.ok(body.includes('data-card-action="uid-retry"'), body)
+  assert.ok(body.includes('История водителей недоступна'), body)
+  assert.ok(!body.includes('Водитель не найден'), body)
+  P0._uidErrorRender({ uid: uid, name: 'Рейсер' }, new Error('offline'))
+  body = el('p0-profile-body').innerHTML
+  assert.ok(body.includes('role="alert"'), body)
+  assert.ok(body.includes('Нет связи с сервером'), body)
+  assert.ok(body.includes('data-card-action="uid-retry"'), body)
+  assert.ok(!body.toLowerCase().includes('beammp'), body)
+  mode = 'ok'
+  const profile = await P0._uidProfile(uid)
+  assert.strictEqual(profile.player.races, 3)
+  assert.strictEqual(calls, 3)
+  const cached = await P0._uidProfile(uid)
+  assert.strictEqual(cached.player.race_score, 90)
+  assert.strictEqual(calls, 3)
+  P0._uidRender({ uid: uid, name: 'Racer' }, profile)
+  body = el('p0-profile-body').innerHTML
+  assert.ok(body.includes('Миссий пока нет'), body)
+  assert.ok(body.includes('Заездов'), body)
+  assert.ok(body.includes('Очки гонок'), body)
+  assert.ok(body.includes('90'), body)
+  assert.ok(body.includes('data-card-action') === false, body)
+  const uid2 = 'n:fedcba9876543210'
+  let calls2 = 0
+  window.api = function (path) {
+    assert.ok(path.endsWith(encodeURIComponent(uid2)), path)
+    calls2 += 1
+    const e = new Error('Driver not found')
+    e.status = 404; e.data = { error: 'Driver not found' }
+    return Promise.reject(e)
+  }
+  assert.strictEqual(await P0._uidProfile(uid2), null)
+  assert.strictEqual(await P0._uidProfile(uid2), null)
+  assert.strictEqual(calls2, 1)
+  const uid3 = 'b:bbbbbbbbbbbbbbbb'
+  let calls3 = 0
+  window.api = function () { calls3 += 1; return Promise.resolve({}) }
+  P0._state.historyModuleEnabled = false
+  await P0._uidProfile(uid3).then(function () { assert.fail('expected reject') },
+    function (e) { assert.strictEqual(e.status, 409) })
+  assert.strictEqual(calls3, 0)
+  const disabledLink = P0._playerLink('Racer', 7, '', 'b:0123456789abcdef')
+  assert.strictEqual(disabledLink, 'Racer')
+  assert.ok(!disabledLink.includes('data-p0-action'), disabledLink)
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+
 class MissionsMissingTableTests(unittest.TestCase):
     def test_missing_mission_table_returns_empty_payload(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -926,7 +1836,10 @@ class MissionsMarkupTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertIn(line, block)
-        self.assertIn("var nameCell = pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name);", block)
+        self.assertIn("var uid = String(p0Pick(mission, ['uid', 'driver_uid'], ''));", block)
+        self.assertIn("? p0PlayerLink(name, pid, '', uid)", block)
+        self.assertIn(": (pid !== '' ? p0PlayerLink(name, pid) : p0Esc(name));", block)
+        self.assertIn("var uid = String(p0Pick(driver, ['uid', 'driver_uid'], ''));", block)
         for line in (
             "var penalties = p0MissionPenaltiesText(mission.penalties);",
             "p0Esc(p0T('Нет штрафов'))",

@@ -1649,5 +1649,14 @@
   "Время на погрузку/выгрузку истекло": "Tiempo de carga agotado",
   "Есть несохранённые изменения — сначала сохраните настройки.": "Hay cambios sin guardar: guarda la configuración primero.",
   "Действует при включённом переключателе «Редкие события».": "Se aplica con el interruptor «Eventos raros» activado.",
-  "Действует при включённом переключателе «Мульти-стопы».": "Se aplica con el interruptor «Multiparadas» activado."
+  "Действует при включённом переключателе «Мульти-стопы».": "Se aplica con el interruptor «Multiparadas» activado.",
+  "UID водителя": "UID del conductor",
+  "Карточка водителя по UID": "Ficha del conductor por UID",
+  "История миссий": "Historial de misiones",
+  "Водитель не найден": "Conductor no encontrado",
+  "Последний вход": "Última conexión",
+  "Не удалось загрузить карточку водителя.": "No se pudo cargar la ficha del conductor.",
+  "История водителей недоступна: модуль истории выключен или нет доступа.": "El historial de conductores no está disponible: el módulo de historial está desactivado o se denegó el acceso.",
+  "Нет связи с сервером. Проверьте подключение и повторите.": "Sin conexión con el servidor. Compruebe la conexión e inténtelo de nuevo.",
+  "Очки гонок": "Puntos de carrera"
 }

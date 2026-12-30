@@ -24,6 +24,53 @@ MAX_SEASON_ID = 9223372036854775807
 MISSION_PENALTIES_MAX_LENGTH = 200
 MISSION_PENALTY_TOKEN_MAX_LENGTH = 64
 _MISSION_PENALTY_TOKEN_RE = re.compile(r'[a-z][a-z_]*(?::\d+(?:\.\d+)?%?)?')
+_DRIVER_UID_RE = re.compile(r'(?:b:[0-9a-f]{16}|n:[0-9a-f]{16})')
+_ASCII_LOWER_TABLE = str.maketrans(
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+_SQL_UID_HEX16 = '[0-9a-f]' * 16
+_SQL_UID_B_GLOB = 'b:' + _SQL_UID_HEX16
+_SQL_UID_N_GLOB = 'n:' + _SQL_UID_HEX16
+
+
+def _sanitize_driver_uid(raw, pid=None):
+    """Return a stable driver UID when valid, otherwise an empty string."""
+    if not isinstance(raw, str) or len(raw) > 40:
+        return ''
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return ''
+    if _DRIVER_UID_RE.fullmatch(raw) is None:
+        return ''
+    return raw
+
+
+def _driver_key(uid, name, pid=None):
+    if uid:
+        return uid
+    text = str(name).strip() if name is not None else ''
+    if text:
+        return 'legacy:name:' + text.translate(_ASCII_LOWER_TABLE)
+    if pid is not None:
+        return 'legacy:pid:' + str(pid)
+    return 'legacy:pid:'
+
+
+def _history_uid_sql(expr):
+    value = 'COALESCE(%s, \'\')' % expr
+    return ("(CASE WHEN %s GLOB '%s' OR %s GLOB '%s' THEN %s ELSE '' END)"
+            % (value, _SQL_UID_B_GLOB, value, _SQL_UID_N_GLOB, value))
+
+
+def _history_key_sql(uid_expr, name_expr, pid_expr):
+    return (
+        "CASE WHEN %s <> '' THEN %s "
+        "WHEN TRIM(COALESCE(%s, '')) <> '' "
+        "THEN 'legacy:name:' || LOWER(TRIM(COALESCE(%s, ''))) "
+        "ELSE 'legacy:pid:' || COALESCE(CAST(%s AS TEXT), '') END"
+        % (uid_expr, uid_expr, name_expr, name_expr, pid_expr))
+
+
+def _table_columns(conn, table):
+    return {row['name'] for row in conn.execute('PRAGMA table_info(%s)' % table)}
 
 
 def _sanitize_mission_penalties(raw):
@@ -83,11 +130,20 @@ def _upsert_result(conn, race_id, item):
     score = core._number(item.get('score'), 0, True) or 0
     disq = 1 if item.get('disq') is True else 0
     dnf = 1 if item.get('dnf') is True else 0
-    conn.execute('''INSERT INTO race_results(race_id,pid,name,place,finish_time,penalty_sec,score,disq,dnf)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(race_id,pid) DO UPDATE SET
+    uid = _sanitize_driver_uid(item.get('uid'), pid)
+    if not uid and 'driver_uid' in _table_columns(conn, 'race_participants'):
+        row = conn.execute(
+            'SELECT driver_uid FROM race_participants WHERE race_id=? AND pid=?',
+            (race_id, pid)).fetchone()
+        if row:
+            uid = _sanitize_driver_uid(row['driver_uid'], pid)
+    conn.execute('''INSERT INTO race_results(race_id,pid,name,place,finish_time,penalty_sec,score,disq,dnf,driver_uid)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(race_id,pid) DO UPDATE SET
         name=excluded.name,place=excluded.place,finish_time=excluded.finish_time,
-        penalty_sec=excluded.penalty_sec,score=excluded.score,disq=excluded.disq,dnf=excluded.dnf''',
-        (race_id, pid, core._name(item.get('name'), str(pid)), place, finish_time, penalty, score, disq, dnf))
+        penalty_sec=excluded.penalty_sec,score=excluded.score,disq=excluded.disq,dnf=excluded.dnf,
+        driver_uid=CASE WHEN excluded.driver_uid<>'' THEN excluded.driver_uid ELSE race_results.driver_uid END''',
+        (race_id, pid, core._name(item.get('name'), str(pid)), place, finish_time, penalty, score,
+         disq, dnf, uid))
     return pid
 
 
@@ -130,19 +186,105 @@ def _update_suspicion(conn, race_id):
 
 
 def _rebuild_season_points(conn, season_id):
+    core._normalize_season_points_keys(conn)
+    race_cols = _table_columns(conn, 'race_results')
+    mission_cols = _table_columns(conn, 'mission_results')
+    carry_cols = _table_columns(conn, 'season_points')
+    race_uid_sql = ('rr.driver_uid' if 'driver_uid' in race_cols else "''")
+    mission_uid_sql = ('mr.driver_uid' if 'driver_uid' in mission_cols else "''")
+    race_uid_sql = _history_uid_sql(race_uid_sql)
+    mission_uid_sql = _history_uid_sql(mission_uid_sql)
+    carry_sql = 'legacy_carry' if 'legacy_carry' in carry_cols else '0'
+
+    existing = {}
+    if 'driver_key' in carry_cols:
+        for row in conn.execute(
+                'SELECT driver_key,driver_uid,pid,name,points,'
+                + carry_sql + ' AS legacy_carry FROM season_points WHERE season_id=?',
+                (season_id,)):
+            existing[row['driver_key']] = {
+                'uid': _sanitize_driver_uid(row['driver_uid'], row['pid']),
+                'pid': row['pid'],
+                'name': row['name'] or '',
+                'points': core._number(row['points'], 0) or 0,
+                'carry': max(0, core._number(row['legacy_carry'], 0) or 0),
+            }
+
+    race_select = (
+        'SELECT rr.pid AS pid, rr.name AS name, rr.score AS score, '
+        + race_uid_sql + ' AS uid, rr.id AS id, '
+        'COALESCE(r.ended_at, r.started_at, 0) AS ts, 0 AS src '
+        'FROM race_results rr JOIN races r ON r.id=rr.race_id '
+        'WHERE r.season_id=? AND rr.pid IS NOT NULL')
+    mission_select = (
+        'SELECT mr.pid AS pid, mr.name AS name, mr.score AS score, '
+        + mission_uid_sql + ' AS uid, mr.id AS id, '
+        'COALESCE(mr.ts, 0) AS ts, 1 AS src '
+        'FROM mission_results mr '
+        'WHERE mr.season_id=? AND mr.pid IS NOT NULL')
+    key_sql = _history_key_sql('uid', 'name', 'pid')
+    query = (
+        'WITH base AS (' + race_select + ' UNION ALL ' + mission_select + '), '
+        'keyed AS (SELECT pid, name, score, ts, id, src, uid, '
+        + key_sql + ' AS driver_key FROM base), '
+        'agg AS (SELECT driver_key, SUM(COALESCE(score, 0)) AS score, '
+        'MAX(pid) AS max_pid, MAX(uid) AS uid '
+        'FROM keyed GROUP BY driver_key), '
+        'lname AS (SELECT driver_key, TRIM(name) AS name FROM ('
+        'SELECT driver_key, name, ROW_NUMBER() OVER (PARTITION BY driver_key '
+        'ORDER BY ts DESC, id DESC, src DESC) AS rn '
+        "FROM keyed WHERE TRIM(COALESCE(name, '')) <> '') WHERE rn=1), "
+        'lpid AS (SELECT driver_key, pid FROM ('
+        'SELECT driver_key, pid, ROW_NUMBER() OVER (PARTITION BY driver_key '
+        'ORDER BY ts DESC, id DESC, src DESC) AS rn '
+        'FROM keyed WHERE pid IS NOT NULL) WHERE rn=1) '
+        'SELECT a.driver_key, a.score, a.max_pid, a.uid, '
+        "COALESCE(ln.name, '') AS last_name, lp.pid AS last_pid "
+        'FROM agg a LEFT JOIN lname ln ON ln.driver_key=a.driver_key '
+        'LEFT JOIN lpid lp ON lp.driver_key=a.driver_key')
+    rows_to_insert = {}
+    for row in conn.execute(query, (season_id, season_id)):
+        key = row['driver_key']
+        uid = row['uid'] or ''
+        score = core._number(row['score'], 0) or 0
+        last_pid = core._number(row['last_pid'], None, True)
+        max_pid = core._number(row['max_pid'], None, True)
+        if key.startswith('legacy:'):
+            pid = max_pid if max_pid is not None else last_pid
+        else:
+            pid = last_pid
+        name = row['last_name'] or (str(pid) if pid is not None else '')
+        carry = existing.get(key, {}).get('carry', 0)
+        rows_to_insert[key] = {
+            'uid': uid,
+            'pid': pid,
+            'name': name,
+            'points': score + carry,
+            'carry': carry,
+        }
+    # Keep migrated points whose source rows are no longer present.
+    for key, old in existing.items():
+        if key in rows_to_insert or old['carry'] <= 0:
+            continue
+        pid = old['pid']
+        uid = old['uid'] if old['uid'] and old['uid'] == key else ''
+        if key.startswith('legacy:') and uid:
+            uid = ''
+        rows_to_insert[key] = {
+            'uid': uid,
+            'pid': pid,
+            'name': old['name'] or (str(pid) if pid is not None else ''),
+            'points': old['carry'],
+            'carry': old['carry'],
+        }
+
     conn.execute('DELETE FROM season_points WHERE season_id=?', (season_id,))
-    conn.execute('''INSERT INTO season_points(season_id,pid,name,points)
-        SELECT ?,MAX(pid),name,COALESCE(SUM(score),0) FROM (
-            SELECT COALESCE(NULLIF(TRIM(rr.name),''),CAST(rr.pid AS TEXT)) AS name,
-                   rr.pid AS pid,rr.score AS score
-              FROM race_results rr JOIN races r ON r.id=rr.race_id
-             WHERE r.season_id=? AND rr.pid IS NOT NULL
-            UNION ALL
-            SELECT COALESCE(NULLIF(TRIM(mr.name),''),CAST(mr.pid AS TEXT)) AS name,
-                   mr.pid AS pid,mr.score AS score
-              FROM mission_results mr
-             WHERE mr.season_id=? AND mr.pid IS NOT NULL
-        ) GROUP BY name''', (season_id, season_id, season_id))
+    conn.executemany('''INSERT INTO season_points(
+            season_id,driver_key,driver_uid,pid,name,points,legacy_carry)
+        VALUES(?,?,?,?,?,?,?)''',
+        [(season_id, key, item['uid'], item['pid'], item['name'],
+          item['points'], item['carry'])
+         for key, item in rows_to_insert.items()])
 
 
 def _touch_player(conn, pid, name, ts):
@@ -183,9 +325,18 @@ def _process_event(conn, event):
                     pid = core._pid(participant.get('pid'))
                     if pid is not None:
                         _touch_player(conn, pid, participant.get('name'), ts)
-                        conn.execute('''INSERT INTO race_participants(race_id,pid,name) VALUES(?,?,?)
-                            ON CONFLICT(race_id,pid) DO UPDATE SET name=excluded.name''',
-                            (race_id, pid, core._name(participant.get('name'), str(pid))))
+                        participant_uid = _sanitize_driver_uid(
+                            participant.get('uid'), pid)
+                        conn.execute('''INSERT INTO race_participants(
+                                race_id,pid,name,driver_uid) VALUES(?,?,?,?)
+                            ON CONFLICT(race_id,pid) DO UPDATE SET
+                            name=excluded.name,
+                            driver_uid=CASE WHEN excluded.driver_uid<>''
+                                THEN excluded.driver_uid
+                                ELSE race_participants.driver_uid END''',
+                            (race_id, pid,
+                             core._name(participant.get('name'), str(pid)),
+                             participant_uid))
     elif kind == 'race_finish':
         race_id = core._name(data.get('race_id'))
         if not race_id:
@@ -279,12 +430,14 @@ def _process_event(conn, event):
         active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
         season_id = active['id'] if active else None
         penalties = _sanitize_mission_penalties(data.get('penalties'))
+        uid = _sanitize_driver_uid(data.get('uid'), pid)
         conn.execute('''INSERT INTO mission_results(pid,name,format,tariff,score,stars,
-                distance,time,reason,ts,season_id,penalties) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
+                distance,time,reason,ts,season_id,penalties,driver_uid)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (pid, core._name(data.get('name'), str(pid)),
              core._name(data.get('format')), core._name(data.get('tariff')),
              score, stars, distance, duration,
-             core._name(data.get('reason')), ts, season_id, penalties))
+             core._name(data.get('reason')), ts, season_id, penalties, uid))
         _touch_player(conn, pid, data.get('name'), ts)
         if season_id is not None:
             _rebuild_season_points(conn, season_id)
@@ -292,6 +445,121 @@ def _process_event(conn, event):
         pid = core._pid(data.get('pid'))
         if pid is not None:
             _touch_player(conn, pid, data.get('name'), ts)
+
+
+def _mission_select_sql(columns):
+    penalties = ("COALESCE(penalties, '')"
+                 if 'penalties' in columns else "''")
+    uid = ("COALESCE(driver_uid, '')"
+           if 'driver_uid' in columns else "''")
+    return ("SELECT id, ts, pid, name, format, tariff, score, stars, distance, time, "
+            "reason, season_id, " + penalties + " AS penalties, " + uid +
+            " AS driver_uid FROM mission_results")
+
+
+def _mission_output(row):
+    item = {
+        'id': row['id'], 'ts': row['ts'], 'pid': row['pid'], 'name': row['name'],
+        'format': row['format'], 'tariff': row['tariff'], 'score': row['score'],
+        'stars': row['stars'], 'distance': row['distance'], 'time': row['time'],
+        'reason': row['reason'], 'season_id': row['season_id'],
+        'penalties': _sanitize_mission_penalties(row.get('penalties')),
+        'uid': _sanitize_driver_uid(row.get('driver_uid'), row.get('pid')),
+    }
+    return item
+
+
+def _mission_stats(rows):
+    total = len(rows)
+    completed = 0
+    earned = 0
+    stars_values = []
+    distance_values = []
+    for row in rows:
+        if (row.get('reason') or '') == 'completed':
+            completed += 1
+        earned += core._number(row.get('score'), 0) or 0
+        stars = core._number(row.get('stars'), None)
+        if stars is not None:
+            stars_values.append(stars)
+        distance = core._number(row.get('distance'), None)
+        if distance is not None:
+            distance_values.append(distance)
+    avg_stars = sum(stars_values) / len(stars_values) if stars_values else 0
+    avg_distance = sum(distance_values) / len(distance_values) if distance_values else 0
+    return {
+        'total': total,
+        'completed': completed,
+        'failed': total - completed,
+        'earned': int(round(float(earned))),
+        'avg_stars': round(float(avg_stars), 1),
+        'avg_distance': round(float(avg_distance), 1),
+    }
+
+
+def _all_time_leaderboard(conn):
+    tables = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    selects = []
+    if 'race_results' in tables:
+        race_cols = _table_columns(conn, 'race_results')
+        race_uid = ('rr.driver_uid' if 'driver_uid' in race_cols else "''")
+        selects.append(
+            'SELECT COALESCE(rr.score, 0) AS score, rr.pid AS pid, '
+            'rr.name AS name, ' + _history_uid_sql(race_uid) + ' AS uid, '
+            'COALESCE(r.ended_at, r.started_at, 0) AS ts, rr.id AS id, '
+            '0 AS src FROM race_results rr '
+            'LEFT JOIN races r ON r.id=rr.race_id')
+    if 'mission_results' in tables:
+        mission_cols = _table_columns(conn, 'mission_results')
+        mission_uid = ('driver_uid' if 'driver_uid' in mission_cols else "''")
+        selects.append(
+            'SELECT COALESCE(score, 0) AS score, pid AS pid, name AS name, '
+            + _history_uid_sql(mission_uid) + ' AS uid, '
+            'COALESCE(ts, 0) AS ts, id AS id, 1 AS src '
+            'FROM mission_results')
+    if not selects:
+        return []
+    key_sql = _history_key_sql('uid', 'name', 'pid')
+    query = (
+        'WITH unified AS (' + ' UNION ALL '.join(selects) + '), '
+        'keyed AS (SELECT score, pid, name, ts, id, src, uid, '
+        + key_sql + " AS driver_key FROM unified WHERE uid <> '' "
+        "OR TRIM(COALESCE(name, '')) <> '' OR pid IS NOT NULL), "
+        'agg AS (SELECT driver_key, SUM(COALESCE(score, 0)) AS score, '
+        'MAX(pid) AS max_pid, MAX(uid) AS uid '
+        'FROM keyed GROUP BY driver_key), '
+        'lname AS (SELECT driver_key, TRIM(name) AS name FROM ('
+        'SELECT driver_key, name, ROW_NUMBER() OVER (PARTITION BY driver_key '
+        'ORDER BY ts DESC, id DESC, src DESC) AS rn '
+        "FROM keyed WHERE TRIM(COALESCE(name, '')) <> '') WHERE rn=1), "
+        'lpid AS (SELECT driver_key, pid FROM ('
+        'SELECT driver_key, pid, ROW_NUMBER() OVER (PARTITION BY driver_key '
+        'ORDER BY ts DESC, id DESC, src DESC) AS rn '
+        'FROM keyed WHERE pid IS NOT NULL) WHERE rn=1), '
+        'result AS (SELECT a.driver_key, a.score, a.uid, '
+        "COALESCE(CAST(CASE WHEN a.uid <> '' THEN lp.pid "
+        'WHEN a.max_pid IS NOT NULL THEN a.max_pid ELSE lp.pid END AS TEXT), \'\') '
+        'AS pid_text, '
+        'CASE WHEN a.uid <> \'\' THEN lp.pid '
+        'WHEN a.max_pid IS NOT NULL THEN a.max_pid ELSE lp.pid END AS pid, '
+        "COALESCE(ln.name, '') AS latest_name "
+        'FROM agg a LEFT JOIN lname ln ON ln.driver_key=a.driver_key '
+        'LEFT JOIN lpid lp ON lp.driver_key=a.driver_key), '
+        'named AS (SELECT driver_key, score, uid, pid, '
+        "CASE WHEN latest_name <> '' THEN latest_name "
+        "ELSE pid_text END AS name FROM result) "
+        'SELECT driver_key, score, uid, pid, name FROM named '
+        'ORDER BY score DESC, LOWER(name) ASC, driver_key ASC LIMIT 500')
+    leaderboard = []
+    for row in conn.execute(query):
+        leaderboard.append({
+            'uid': row['uid'] or '',
+            'pid': row['pid'],
+            'name': row['name'] or '',
+            'points': int(round(float(core._number(row['score'], 0) or 0))),
+        })
+    return leaderboard
 
 
 def _missions_module_enabled(runtime):
@@ -372,60 +640,88 @@ def register_history_routes(app, runtime):
             table = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mission_results'").fetchone()
             if table:
+                mission_cols = _table_columns(conn, 'mission_results')
                 where = ''
                 params = []
                 if season_id is not None:
                     where = ' WHERE season_id=?'
                     params = [season_id]
-                row = conn.execute(
-                    "SELECT COUNT(*) AS total, "
-                    "SUM(CASE WHEN COALESCE(reason,'')='completed' THEN 1 ELSE 0 END) AS completed, "
-                    "SUM(CASE WHEN COALESCE(reason,'')='completed' THEN 0 ELSE 1 END) AS failed, "
-                    "COALESCE(SUM(score), 0) AS earned, "
-                    # Average across all recorded missions (including failed),
-                    # matching the driver profile in /api/p0/leaderboard.
-                    "COALESCE(AVG(stars), 0) AS avg_stars, "
-                    "COALESCE(AVG(distance), 0) AS avg_distance, "
-                    "COUNT(DISTINCT COALESCE(NULLIF(TRIM(name),''),CAST(pid AS TEXT))) AS drivers "
-                    "FROM mission_results" + where, params).fetchone()
-                summary = {
-                    'total': int(row['total'] or 0),
-                    'completed': int(row['completed'] or 0),
-                    'failed': int(row['failed'] or 0),
-                    'earned': int(round(float(row['earned'] or 0))),
-                    'avg_stars': round(float(row['avg_stars'] or 0), 1),
-                    'avg_distance': round(float(row['avg_distance'] or 0), 1),
-                    'drivers': int(row['drivers'] or 0),
-                }
-                mission_cols = {row['name'] for row in conn.execute(
-                    'PRAGMA table_info(mission_results)')}
-                penalties_sql = ("COALESCE(penalties, '')"
-                                 if 'penalties' in mission_cols else "''")
-                if summary['total']:
-                    for item in conn.execute(
-                            "SELECT MAX(pid) AS pid, "
-                            "COALESCE(NULLIF(TRIM(name),''),CAST(pid AS TEXT)) AS driver_name, "
-                            "COUNT(*) AS missions, COALESCE(SUM(score), 0) AS score, "
-                            "COALESCE(AVG(stars), 0) AS avg_stars "
-                            "FROM mission_results m" + where +
-                            " GROUP BY COALESCE(NULLIF(TRIM(name),''),CAST(pid AS TEXT)) "
-                            "ORDER BY SUM(score) DESC, COUNT(*) DESC, driver_name COLLATE NOCASE ASC "
-                            "LIMIT 10", params):
+                uid_raw = ('driver_uid' if 'driver_uid' in mission_cols else "''")
+                uid_expr = _history_uid_sql(uid_raw)
+                key_sql = _history_key_sql('uid', 'name', 'pid')
+                summary_row = conn.execute(
+                    'WITH base AS (SELECT COALESCE(score, 0) AS score, '
+                    'stars, distance, reason, pid, name, ' + uid_expr +
+                    ' AS uid FROM mission_results' + where + '), '
+                    'keyed AS (SELECT *, ' + key_sql + ' AS driver_key FROM base) '
+                    'SELECT COUNT(*) AS total, '
+                    "COALESCE(SUM(CASE WHEN COALESCE(reason, '')='completed' "
+                    'THEN 1 ELSE 0 END), 0) AS completed, '
+                    'COALESCE(SUM(score), 0) AS score, '
+                    'AVG(stars) AS avg_stars, AVG(distance) AS avg_distance, '
+                    'COUNT(DISTINCT driver_key) AS drivers FROM keyed',
+                    params).fetchone()
+                total = int(summary_row['total'] or 0)
+                completed = int(summary_row['completed'] or 0)
+                summary.update({
+                    'total': total,
+                    'completed': completed,
+                    'failed': total - completed,
+                    'earned': int(round(float(summary_row['score'] or 0))),
+                    'avg_stars': round(float(summary_row['avg_stars'] or 0), 1),
+                    'avg_distance': round(float(summary_row['avg_distance'] or 0), 1),
+                    'drivers': int(summary_row['drivers'] or 0),
+                })
+                if total:
+                    top_rows = conn.execute(
+                        'WITH base AS (SELECT id, ts, pid, name, '
+                        'COALESCE(score, 0) AS score, stars, ' + uid_expr +
+                        ' AS uid FROM mission_results' + where + '), '
+                        'keyed AS (SELECT id, ts, pid, name, score, stars, uid, '
+                        + key_sql + ' AS driver_key FROM base), '
+                        'agg AS (SELECT driver_key, COUNT(*) AS missions, '
+                        'SUM(score) AS score, AVG(stars) AS avg_stars, '
+                        'MAX(pid) AS max_pid, MAX(uid) AS uid '
+                        'FROM keyed GROUP BY driver_key), '
+                        'lname AS (SELECT driver_key, TRIM(name) AS name FROM ('
+                        'SELECT driver_key, name, ROW_NUMBER() OVER ('
+                        'PARTITION BY driver_key ORDER BY ts DESC, id DESC) AS rn '
+                        "FROM keyed WHERE TRIM(COALESCE(name, '')) <> '') "
+                        'WHERE rn=1), '
+                        'lpid AS (SELECT driver_key, pid FROM ('
+                        'SELECT driver_key, pid, ROW_NUMBER() OVER ('
+                        'PARTITION BY driver_key ORDER BY ts DESC, id DESC) AS rn '
+                        'FROM keyed WHERE pid IS NOT NULL) WHERE rn=1), '
+                        'merged AS (SELECT a.driver_key, a.missions, a.score, '
+                        'COALESCE(a.avg_stars, 0) AS avg_stars, a.uid, '
+                        "CASE WHEN a.uid <> '' THEN lp.pid "
+                        'WHEN a.max_pid IS NOT NULL THEN a.max_pid ELSE lp.pid END AS pid, '
+                        "COALESCE(ln.name, '') AS latest_name "
+                        'FROM agg a LEFT JOIN lname ln ON ln.driver_key=a.driver_key '
+                        'LEFT JOIN lpid lp ON lp.driver_key=a.driver_key), '
+                        'named AS (SELECT driver_key, missions, score, avg_stars, '
+                        'uid, pid, '
+                        "CASE WHEN latest_name <> '' THEN latest_name "
+                        "ELSE COALESCE(CAST(pid AS TEXT), '') END AS name "
+                        'FROM merged) '
+                        'SELECT driver_key, missions, score, avg_stars, uid, pid, name '
+                        'FROM named ORDER BY score DESC, missions DESC, '
+                        'LOWER(name) ASC, driver_key ASC LIMIT 10',
+                        params).fetchall()
+                    for row in top_rows:
                         top_drivers.append({
-                            'pid': item['pid'],
-                            'name': item['driver_name'] or str(item['pid']),
-                            'missions': int(item['missions'] or 0),
-                            'score': int(round(float(item['score'] or 0))),
-                            'avg_stars': round(float(item['avg_stars'] or 0), 1),
+                            'pid': row['pid'],
+                            'name': row['name'] or '',
+                            'missions': int(row['missions']),
+                            'score': int(round(float(row['score'] or 0))),
+                            'avg_stars': round(float(row['avg_stars'] or 0), 1),
+                            'uid': row['uid'] or '',
                         })
-                    missions = [dict(item) for item in conn.execute(
-                        "SELECT id, ts, pid, name, format, tariff, score, stars, distance, time, reason, season_id, "
-                        + penalties_sql + " AS penalties "
-                        "FROM mission_results" + where + " ORDER BY ts DESC, id DESC LIMIT ?",
-                        params + [limit])]
-                    for mission in missions:
-                        mission['penalties'] = _sanitize_mission_penalties(
-                            mission.get('penalties'))
+                    mission_rows = conn.execute(
+                        _mission_select_sql(mission_cols) + where +
+                        ' ORDER BY ts DESC, id DESC LIMIT ?',
+                        params + [limit]).fetchall()
+                    missions = [_mission_output(dict(item)) for item in mission_rows]
         return jsonify({'success': True,
                         'module_enabled': _missions_module_enabled(runtime),
                         'pending_restart': _missions_pending_restart(db_path),
@@ -494,6 +790,168 @@ def register_history_routes(app, runtime):
                 'SELECT * FROM incidents WHERE pid=? OR other_pid=? ORDER BY ts DESC LIMIT 100', (pid, pid))]
         return jsonify({'success': True, 'player': dict(player), 'results': results, 'incidents': incidents})
 
+    @app.get('/api/p0/players/uid/<uid>')
+    @runtime.p0_endpoint(requires_history=True)
+    def p0_player_uid(uid):
+        clean_uid = _sanitize_driver_uid(uid)
+        if not clean_uid:
+            return core._response_error('Invalid driver UID', 400)
+        with core._connect(db_path) as conn:
+            tables = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            mission_cols = (_table_columns(conn, 'mission_results')
+                            if 'mission_results' in tables else set())
+            race_cols = (_table_columns(conn, 'race_results')
+                         if 'race_results' in tables else set())
+            participant_cols = (_table_columns(conn, 'race_participants')
+                                if 'race_participants' in tables else set())
+            mission_ok = 'driver_uid' in mission_cols
+            race_ok = 'driver_uid' in race_cols
+            participant_ok = 'driver_uid' in participant_cols
+
+            mission_total = 0
+            mission_completed = 0
+            mission_score = 0
+            avg_stars = 0
+            avg_distance = 0
+            missions = []
+            name_candidates = []
+            pid_candidates = []
+            timestamps = []
+
+            if mission_ok:
+                agg = conn.execute('''
+                    SELECT COUNT(*) AS total,
+                           COALESCE(SUM(CASE WHEN COALESCE(reason,'')='completed'
+                                THEN 1 ELSE 0 END), 0) AS completed,
+                           COALESCE(SUM(COALESCE(score, 0)), 0) AS score,
+                           AVG(stars) AS avg_stars,
+                           AVG(distance) AS avg_distance
+                      FROM mission_results WHERE driver_uid=?''',
+                    (clean_uid,)).fetchone()
+                mission_total = int(agg['total'] or 0)
+                mission_completed = int(agg['completed'] or 0)
+                mission_score = int(round(float(agg['score'] or 0)))
+                avg_stars = round(float(agg['avg_stars'] or 0), 1)
+                avg_distance = round(float(agg['avg_distance'] or 0), 1)
+                mission_rows = conn.execute(
+                    _mission_select_sql(mission_cols) +
+                    ' WHERE driver_uid=? ORDER BY ts DESC, id DESC LIMIT 50',
+                    (clean_uid,)).fetchall()
+                missions = [_mission_output(dict(item)) for item in mission_rows]
+                if mission_total:
+                    last_ts = conn.execute(
+                        'SELECT COALESCE(MAX(ts), 0) FROM mission_results '
+                        'WHERE driver_uid=?', (clean_uid,)).fetchone()[0]
+                    timestamps.append(int(last_ts or 0))
+                latest_name = conn.execute(
+                    "SELECT TRIM(name) AS name, ts, id FROM mission_results "
+                    "WHERE driver_uid=? AND TRIM(COALESCE(name, '')) <> '' "
+                    "ORDER BY ts DESC, id DESC LIMIT 1",
+                    (clean_uid,)).fetchone()
+                if latest_name:
+                    name_candidates.append((
+                        core._number(latest_name['ts'], 0, True) or 0,
+                        core._number(latest_name['id'], 0, True) or 0,
+                        1, latest_name['name']))
+                latest_pid = conn.execute(
+                    'SELECT pid, ts, id FROM mission_results '
+                    'WHERE driver_uid=? AND pid IS NOT NULL '
+                    'ORDER BY ts DESC, id DESC LIMIT 1',
+                    (clean_uid,)).fetchone()
+                if latest_pid:
+                    pid_candidates.append((
+                        core._number(latest_pid['ts'], 0, True) or 0,
+                        core._number(latest_pid['id'], 0, True) or 0,
+                        1, core._number(latest_pid['pid'], None, True)))
+
+            races = 0
+            race_score = 0
+            if race_ok:
+                agg = conn.execute(
+                    'SELECT COUNT(*) AS races, '
+                    'COALESCE(SUM(COALESCE(rr.score, 0)), 0) AS race_score '
+                    'FROM race_results rr WHERE rr.driver_uid=?',
+                    (clean_uid,)).fetchone()
+                races = int(agg['races'] or 0)
+                race_score = int(round(float(agg['race_score'] or 0)))
+                if races:
+                    last_ts = conn.execute(
+                        'SELECT COALESCE(MAX(COALESCE(r.ended_at, r.started_at, 0)), 0) '
+                        'FROM race_results rr LEFT JOIN races r ON r.id=rr.race_id '
+                        'WHERE rr.driver_uid=?', (clean_uid,)).fetchone()[0]
+                    timestamps.append(int(last_ts or 0))
+                latest_name = conn.execute(
+                    'SELECT TRIM(rr.name) AS name, '
+                    'COALESCE(r.ended_at, r.started_at, 0) AS ts, rr.id AS id '
+                    'FROM race_results rr LEFT JOIN races r ON r.id=rr.race_id '
+                    "WHERE rr.driver_uid=? AND TRIM(COALESCE(rr.name, '')) <> '' "
+                    'ORDER BY ts DESC, rr.id DESC LIMIT 1',
+                    (clean_uid,)).fetchone()
+                if latest_name:
+                    name_candidates.append((
+                        core._number(latest_name['ts'], 0, True) or 0,
+                        core._number(latest_name['id'], 0, True) or 0,
+                        0, latest_name['name']))
+                latest_pid = conn.execute(
+                    'SELECT rr.pid AS pid, '
+                    'COALESCE(r.ended_at, r.started_at, 0) AS ts, rr.id AS id '
+                    'FROM race_results rr LEFT JOIN races r ON r.id=rr.race_id '
+                    'WHERE rr.driver_uid=? AND rr.pid IS NOT NULL '
+                    'ORDER BY ts DESC, rr.id DESC LIMIT 1',
+                    (clean_uid,)).fetchone()
+                if latest_pid:
+                    pid_candidates.append((
+                        core._number(latest_pid['ts'], 0, True) or 0,
+                        core._number(latest_pid['id'], 0, True) or 0,
+                        0, core._number(latest_pid['pid'], None, True)))
+
+            participant_found = False
+            if participant_ok and not mission_total and not races:
+                row = conn.execute(
+                    'SELECT rp.pid AS pid, TRIM(rp.name) AS name, '
+                    'COALESCE(r.ended_at, r.started_at, 0) AS ts '
+                    'FROM race_participants rp '
+                    'LEFT JOIN races r ON r.id=rp.race_id '
+                    'WHERE rp.driver_uid=? ORDER BY ts DESC, rp.pid DESC LIMIT 1',
+                    (clean_uid,)).fetchone()
+                if row:
+                    participant_found = True
+                    ts = core._number(row['ts'], 0, True) or 0
+                    timestamps.append(int(ts))
+                    pid = core._number(row['pid'], None, True)
+                    if pid is not None:
+                        pid_candidates.append((int(ts), 0, 0, pid))
+                    if row['name']:
+                        name_candidates.append((int(ts), 0, 0, row['name']))
+
+            if not mission_total and not races and not participant_found:
+                return core._response_error('Driver not found', 404)
+
+            name = ''
+            if name_candidates:
+                name = max(name_candidates, key=lambda item: item[:3])[3] or ''
+            last_pid = None
+            if pid_candidates:
+                last_pid = max(pid_candidates, key=lambda item: item[:3])[3]
+            last_seen = max(timestamps) if timestamps else 0
+            player = {
+                'name': name or (str(last_pid) if last_pid is not None else ''),
+                'pid': last_pid,
+                'uid': clean_uid,
+                'last_seen': last_seen,
+                'missions': mission_total,
+                'completed': mission_completed,
+                'failures': mission_total - mission_completed,
+                'score': mission_score,
+                'avg_stars': avg_stars,
+                'avg_distance': avg_distance,
+                'races': races,
+                'race_score': race_score,
+            }
+        return jsonify({'success': True, 'uid': clean_uid,
+                        'player': player, 'missions': missions})
+
     @app.get('/api/p0/leaderboard')
     @runtime.p0_endpoint(requires_history=True)
     def p0_leaderboard():
@@ -505,22 +963,23 @@ def register_history_routes(app, runtime):
                 active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
                 season_id = active['id'] if active else None
             if season_id is None:
-                rows = conn.execute('''SELECT p.pid,p.name,SUM(s.score) AS points
-                    FROM players p JOIN (
-                        SELECT pid,SUM(score) AS score FROM race_results
-                         WHERE pid IS NOT NULL GROUP BY pid
-                        UNION ALL
-                        SELECT pid,SUM(score) AS score FROM mission_results
-                         WHERE pid IS NOT NULL GROUP BY pid
-                    ) s ON s.pid=p.pid
-                    GROUP BY p.pid,p.name ORDER BY points DESC LIMIT 500''')
+                leaderboard = _all_time_leaderboard(conn)
             else:
-                rows = conn.execute('''SELECT sp.pid,
-                    COALESCE(NULLIF(TRIM(sp.name),''),p.name,CAST(sp.pid AS TEXT)) AS name,
-                    sp.points FROM season_points sp
-                    LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=?
-                    ORDER BY sp.points DESC,name LIMIT 500''', (season_id,))
-            leaderboard = [dict(row) for row in rows]
+                sp_cols = _table_columns(conn, 'season_points')
+                uid_sql = ('COALESCE(sp.driver_uid, \'\')'
+                           if 'driver_uid' in sp_cols else "''")
+                rows = conn.execute(
+                    'SELECT sp.pid, ' + uid_sql + ' AS uid, '
+                    "COALESCE(NULLIF(TRIM(sp.name),''),p.name,CAST(sp.pid AS TEXT)) AS name, "
+                    'sp.points FROM season_points sp '
+                    'LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=? '
+                    'ORDER BY sp.points DESC,name LIMIT 500', (season_id,))
+                leaderboard = [{
+                    'uid': _sanitize_driver_uid(row['uid'], row['pid']),
+                    'pid': row['pid'],
+                    'name': row['name'] or '',
+                    'points': row['points'],
+                } for row in rows]
         return jsonify({'success': True, 'season_id': season_id, 'leaderboard': leaderboard})
 
     @app.get('/api/p0/seasons')
