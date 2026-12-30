@@ -1626,7 +1626,6 @@
   "Таймер погрузки/выгрузки, сек": "Loading/unloading timer, sec",
   "Доп. время на маршрут, сек": "Extra trip time, sec",
   "Окно рейтинга, миссий": "Rating window, missions",
-  "Дедлайн подачи, сек": "Pickup deadline, sec",
   "Удержание за опоздание, %": "Late pickup fee, %",
   "Бесплатное ожидание, сек": "Free waiting, sec",
   "Плата за ожидание, ₽/сек": "Waiting fee, ₽/sec",
@@ -1645,5 +1644,10 @@
   "Урон": "Damage",
   "Резкое вождение": "Harsh driving",
   "Нет штрафов": "No penalties",
-  "Опоздание к подаче": "Late pickup"
+  "Опоздание к подаче": "Late pickup",
+  "Дополнительное время на подачу (grace), сек": "Pickup grace period, sec",
+  "Время на погрузку/выгрузку истекло": "Loading time expired",
+  "Есть несохранённые изменения — сначала сохраните настройки.": "There are unsaved changes — save the settings first.",
+  "Действует при включённом переключателе «Редкие события».": "Applies when the “Rare events” toggle is on.",
+  "Действует при включённом переключателе «Мульти-стопы».": "Applies when the “Multi-stops” toggle is on."
 }

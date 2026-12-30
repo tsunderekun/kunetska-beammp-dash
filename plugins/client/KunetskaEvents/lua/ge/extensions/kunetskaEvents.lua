@@ -10254,12 +10254,12 @@ M._emitMissionHud = function()
             timerKind = "wait"
             timeLeft = math.max(0, (m.waitSoftDeadline or m.waitDeadline) - now)
         end
-    elseif m.tripDeadline and (m.stage == "to_dropoff" or m.stage == "unloading") then
-        timerKind = "trip"
-        timeLeft = math.max(0, m.tripDeadline - now)
     elseif m.loadDeadline and (m.stage == "loading" or m.stage == "unloading") then
         timerKind = "load"
         timeLeft = math.max(0, m.loadDeadline - now)
+    elseif m.tripDeadline and (m.stage == "to_dropoff" or m.stage == "unloading") then
+        timerKind = "trip"
+        timeLeft = math.max(0, m.tripDeadline - now)
     end
     m.timerKind = timerKind
     m.timeLeft = timeLeft

@@ -1104,18 +1104,18 @@ do
   fakeClock = 136
   M.onMission("prompt|wait_loading")
   local unloadHud = lastGui("KunetskaMission")
-  local tripPriority = M._mission.stage == "unloading"
-    and M._mission.loadDeadline ~= nil
-    and unloadHud and unloadHud.timer_kind == "trip"
-    and unloadHud.timer_left > 65 and unloadHud.timer_left <= 66
+  local loadPriority = M._mission.stage == "unloading"
+    and M._mission.loadDeadline ~= nil and M._mission.tripDeadline ~= nil
+    and unloadHud and unloadHud.timer_kind == "load"
+    and unloadHud.timer_left > 29 and unloadHud.timer_left <= 30
   M.onMission("end|150|5|1200|60|completed")
   local endClearsLoad = M._mission.loadDeadline == nil
   report("loading_timeout_load_timer_and_trip_priority",
     loadFieldOk and loadStartOk and loadTickOk and loadedClearsLoad and loadedTripOk
-      and tripPriority and endClearsLoad,
+      and loadPriority and endClearsLoad,
     tostring(loadFieldOk) .. "/" .. tostring(loadStartOk) .. "/" .. tostring(loadTickOk)
       .. "/" .. tostring(loadedClearsLoad) .. "/" .. tostring(loadedTripOk)
-      .. "/" .. tostring(tripPriority) .. "/" .. tostring(endClearsLoad))
+      .. "/" .. tostring(loadPriority) .. "/" .. tostring(endClearsLoad))
 
   resetState()
   fakeClock = 200

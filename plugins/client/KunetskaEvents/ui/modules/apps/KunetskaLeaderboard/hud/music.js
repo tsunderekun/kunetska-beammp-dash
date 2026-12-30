@@ -285,8 +285,10 @@ function onMusicGesture() {
 }
 
 function onMusicPlaying() {
-  // The element confirms audible playback: the gesture hint is obsolete.
+  // The element confirms audible playback: the gesture hint is obsolete and
+  // the failed-track streak is broken only once a track actually plays.
   musicNeedsGesture = false
+  musicFailStreak = 0
   setMusicHint(false)
   if (radioMode) radioPlaying.value = true
 }
@@ -390,7 +392,6 @@ function disarmMusicGesture() {
 
 function attachMusicBuffer(buffer, path) {
   if (!musicPlayer) return
-  musicFailStreak = 0
   musicNeedsGesture = false
   musicSkippedSrc = ''
   const previous = musicBlobUrl

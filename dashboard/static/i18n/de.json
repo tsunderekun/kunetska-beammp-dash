@@ -1626,7 +1626,6 @@
   "Таймер погрузки/выгрузки, сек": "Timer für Be- und Entladen, Sek.",
   "Доп. время на маршрут, сек": "Zusätzliche Fahrzeit, Sek.",
   "Окно рейтинга, миссий": "Bewertungsfenster, Missionen",
-  "Дедлайн подачи, сек": "Abholfrist, Sek.",
   "Удержание за опоздание, %": "Nachzahlung bei Verspätung, %",
   "Бесплатное ожидание, сек": "Kostenloses Warten, Sek.",
   "Плата за ожидание, ₽/сек": "Wartegebühr, ₽/Sek.",
@@ -1645,5 +1644,10 @@
   "Урон": "Schaden",
   "Резкое вождение": "Ruckartige Fahrweise",
   "Нет штрафов": "Keine Strafen",
-  "Опоздание к подаче": "Verspätete Abholung"
+  "Опоздание к подаче": "Verspätete Abholung",
+  "Дополнительное время на подачу (grace), сек": "Zusätzliche Abholzeit (Grace), Sek.",
+  "Время на погрузку/выгрузку истекло": "Ladezeit abgelaufen",
+  "Есть несохранённые изменения — сначала сохраните настройки.": "Es gibt ungespeicherte Änderungen — speichern Sie zuerst die Einstellungen.",
+  "Действует при включённом переключателе «Редкие события».": "Gilt bei eingeschaltetem Schalter „Seltene Ereignisse“.",
+  "Действует при включённом переключателе «Мульти-стопы».": "Gilt bei eingeschaltetem Schalter „Multistopps“."
 }

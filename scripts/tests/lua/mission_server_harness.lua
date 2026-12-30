@@ -55,12 +55,14 @@ Util = { JsonDecode = function() return false, "no json" end }
 local printed = {}
 print = function(msg) printed[#printed + 1] = tostring(msg) end
 local real_open, real_rename = io.open, os.rename
+local renameFailNext = false
 io.open = function(path, ...)
   if path:match("^/tmp/kunetska_") then return nil end
   return real_open(path, ...)
 end
 os.rename = function(source, target)
   if source:match("^/tmp/kunetska_") then return nil end
+  if renameFailNext then renameFailNext = false; return nil, "mock rename failure" end
   if source:match("%.tmp%-%d+%-%d+$") then os.remove(target) end
   return real_rename(source, target)
 end
@@ -501,7 +503,7 @@ report("fast_taxi_completes_with_positive_score",
 -- Slow trip: lateness reduces score and satisfaction rating.
 events = {}
 local slowStart = start_and_accept(1, "taxi", 150, "covet", { eta = 60, px = 300, py = 400, dx = 900, dy = 400 })
-local slowEnd = drive_accepted_to_end(1, slowStart, function() end, function()
+local slowEnd = drive_accepted_to_end(1, slowStart, function()
   advance((slowStart and slowStart.trip_limit or 60) + 30)
 end)
 local slowParts = split_payload(slowEnd)
@@ -2049,7 +2051,7 @@ do
   local msEta = math.max(10, math.min(1800, math.floor(msTotalDist / 12 + 0.5)))
   local msTrip = math.max(20, math.ceil(msEta * (m and m.urgent and 0.7 or 1)))
   local viaOk = loaded ~= nil and lp[2] == "500.0" and lp[3] == "200.0"
-    and lp[4] == "5.0" and lp[5] == "ViaP" and tonumber(lp[6]) == msTrip
+    and lp[4] == "5.0" and lp[5] == "Intermediate stop: ViaP" and tonumber(lp[6]) == msTrip
     and m ~= nil and m.stage == "to_dropoff" and type(m.legs) == "table"
     and #m.legs == 2 and m.leg_index == 1
     and m.legs[1].label == "ViaP" and m.legs[2].label == "D1"
@@ -2734,7 +2736,7 @@ do
   local expectedTrip = math.max(20, math.ceil(expectedEta * ((m and m.urgent) and 0.7 or 1)))
   report("multi_stop_minimal_detour_and_trip_limit",
     sp ~= nil and loaded ~= nil and lp[2] == "700.0" and lp[3] == "300.0"
-      and lp[5] == "BestVia" and tonumber(lp[6]) == expectedTrip
+      and lp[5] == "Intermediate stop: BestVia" and tonumber(lp[6]) == expectedTrip
       and m ~= nil and type(m.legs) == "table" and #m.legs == 2
       and m.legs[1].label == "BestVia" and m.legs[2].label == "D1"
       and m.eta == expectedEta and m.trip_limit == expectedTrip
@@ -2960,6 +2962,338 @@ do
       .. " cleared=" .. tostring(cleared) .. " released=" .. tostring(released))
   os.remove(configPath)
   KE.mission.loadConfig()
+end
+
+-- =====================================================================
+-- 8. REVIEW FIXES: EVENT-ORDER DEADLINES, DUEL BLOCK, CHAINED SHOWN,
+--    ATOMIC FILES, MULTI-STOP PREFIX
+-- =====================================================================
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("offer_timeout=10\n")
+  events = {}
+  local KE = ke_module()
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local offer = parse_offer_list(last_event_for(0, "offers|")).offers[1]
+  local profBefore = make_profile_snapshot(0)
+  advance(11)
+  events = {}
+  ke_onMissionAccept(0, tostring(offer and offer.id or ""))
+  local abandoned = last_event_for(0, "abandoned|browse_timeout") ~= nil
+  local noStart = last_event_for(0, "start|") == nil
+  local cleared = state_ref().missions[0] == nil
+  local profAfter = make_profile_snapshot(0)
+  report("accept_after_browse_timeout_aborts",
+    offer ~= nil and abandoned and noStart and cleared
+      and profAfter.total == profBefore.total and profAfter.failures == profBefore.failures,
+    "offer=" .. tostring(offer ~= nil) .. " abandoned=" .. tostring(abandoned)
+      .. " noStart=" .. tostring(noStart) .. " cleared=" .. tostring(cleared)
+      .. " total=" .. tostring(profBefore.total) .. "->" .. tostring(profAfter.total))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local m0, o2, reserved, KE = chain_scene_to_unloading("chaining_enabled=1\noffer_timeout=10\n")
+  events = {}
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local bM = state_ref().missions[0]
+  local inBrowsing = bM ~= nil and bM.stage == "browsing" and bM.chained_order_id == o2.id
+  advance(11)
+  events = {}
+  ke_onMissionAccept(0, tostring(o2.id))
+  local abandoned = last_event_for(0, "abandoned|browse_timeout") ~= nil
+  local noStart = last_event_for(0, "start|") == nil
+  local cleared = state_ref().missions[0] == nil
+  local order = state_ref().mission_orders[o2.id]
+  local released = order ~= nil and order.reserved_by == nil
+  report("accept_after_browse_timeout_releases_chained_reservation",
+    m0 ~= nil and reserved and inBrowsing and abandoned and noStart and cleared and released,
+    "reserved=" .. tostring(reserved) .. " browsing=" .. tostring(inBrowsing)
+      .. " abandoned=" .. tostring(abandoned) .. " noStart=" .. tostring(noStart)
+      .. " cleared=" .. tostring(cleared) .. " released=" .. tostring(released))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("loading_timeout=20\nwaiting_free_seconds=10\nwaiting_pay_per_sec=2\nactive_timeout=1200\n")
+  events = {}
+  local KE = ke_module()
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  advance(21)
+  events = {}
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local abandonEv = last_event_for(0, "abandoned|load_timeout")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local noStateBonus = last_event_for(0, "state|") == nil
+  local noLoaded = last_event_for(0, "loaded|") == nil
+  local cleared = state_ref().missions[0] == nil
+  report("door_after_load_deadline_times_out_without_bonus",
+    sp ~= nil and abandonEv ~= nil and endEv ~= nil and ep[6] == "load_timeout"
+      and ep[2] == "0" and ep[3] == "0" and noStateBonus and noLoaded and cleared,
+    "abandoned=" .. tostring(abandonEv ~= nil) .. " end=" .. tostring(endEv and endEv.data)
+      .. " state=" .. tostring(not noStateBonus) .. " loaded=" .. tostring(not noLoaded)
+      .. " cleared=" .. tostring(cleared))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  write_mission_config("active_timeout=60\nloading_timeout=120\nwaiting_free_seconds=10\nwaiting_pay_per_sec=2\n")
+  events = {}
+  local KE = ke_module()
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  ke_onMissionDoor(0, "open")
+  advance(61)
+  events = {}
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local cleared = state_ref().missions[0] == nil
+  report("door_after_active_timeout_times_out",
+    sp ~= nil and endEv ~= nil and ep[6] == "timeout"
+      and ep[2] == "0" and ep[3] == "0" and cleared,
+    "end=" .. tostring(endEv and endEv.data) .. " cleared=" .. tostring(cleared))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}
+  local KE = ke_module()
+  local st = state_ref()
+  local oldPhase, oldParticipants, oldDuelFlag = st.phase, st.participants, st.duel_active
+  st.phase = "idle"
+  st.participants = {}
+  KE.duelState.active = true
+  KE.duelState.phase = "countdown"
+  KE.duelState.p1 = 0
+  KE.duelState.p2 = 1
+  st.duel_active = true
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local blocked = last_event_for(0, "request_route|") == nil and st.missions[0] == nil
+  local chatHasDuel = false
+  for _, msg in ipairs(sent) do
+    if tostring(msg):find("duel", 1, true) then chatHasDuel = true end
+  end
+  KE.duelState.active = false
+  st.duel_active = false
+  set_vehicle(0, 100, 200, 5)
+  set_vehicle(1, 300, 400, 5)
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  ke_onMissionStart(1, "taxi|150|covet")
+  local startedBoth = st.missions[0] ~= nil and st.missions[1] ~= nil
+  local profBefore0 = make_profile_snapshot(0)
+  local profBefore1 = make_profile_snapshot(1)
+  st.duel_active = true
+  KE.duelState.active = true
+  KE.duelState.phase = "countdown"
+  KE.duelState.p1 = 0
+  KE.duelState.p2 = 1
+  events = {}
+  ke_onTick()
+  local cancel0 = last_event_for(0, "abandoned|abandoned") ~= nil
+  local cancel1 = last_event_for(1, "abandoned|abandoned") ~= nil
+  local noEnd0 = last_event_for(0, "end|") == nil
+  local noEnd1 = last_event_for(1, "end|") == nil
+  local cleared = st.missions[0] == nil and st.missions[1] == nil
+  local profAfter0 = make_profile_snapshot(0)
+  local profAfter1 = make_profile_snapshot(1)
+  local noFailure = profAfter0.total == profBefore0.total
+    and profAfter0.failures == profBefore0.failures
+    and profAfter1.total == profBefore1.total
+    and profAfter1.failures == profBefore1.failures
+  KE.duelState.active = false
+  KE.duelState.phase = "idle"
+  KE.duelState.p1 = nil
+  KE.duelState.p2 = nil
+  st.duel_active = oldDuelFlag
+  st.phase = oldPhase
+  st.participants = oldParticipants or {}
+  report("duel_blocks_solo_missions_and_cancels",
+    blocked and chatHasDuel and startedBoth and cancel0 and cancel1
+      and noEnd0 and noEnd1 and cleared and noFailure,
+    "blocked=" .. tostring(blocked) .. " chat=" .. tostring(chatHasDuel)
+      .. " started=" .. tostring(startedBoth) .. " cancel=" .. tostring(cancel0) .. "/" .. tostring(cancel1)
+      .. " noEnd=" .. tostring(noEnd0) .. "/" .. tostring(noEnd1)
+      .. " cleared=" .. tostring(cleared) .. " noFailure=" .. tostring(noFailure))
+end
+
+do
+  local m0, o2, reserved, KE = chain_scene_to_unloading("chaining_enabled=1\n")
+  local st = state_ref().mission_stats["Driver0"]
+  local shownBefore = st and tonumber(st.offers_shown) or -1
+  local acceptedBefore = st and tonumber(st.offers_accepted) or -1
+  events = {}
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  st = state_ref().mission_stats["Driver0"]
+  local shownAfterFinish = st and tonumber(st.offers_shown) or -1
+  local acceptedAfterFinish = st and tonumber(st.offers_accepted) or -1
+  local dirtyDeferred = state_ref().mission_stats_dirty == true
+    and (tonumber(state_ref().mission_stats_flush_at) or 0) > os.time()
+  ke_onMissionAccept(0, tostring(o2.id))
+  st = state_ref().mission_stats["Driver0"]
+  local shownFinal = st and tonumber(st.offers_shown) or -1
+  local acceptedFinal = st and tonumber(st.offers_accepted) or -1
+  report("chaining_offer_counts_as_shown",
+    m0 ~= nil and reserved and shownBefore == 1 and acceptedBefore == 1
+      and shownAfterFinish == 2 and acceptedAfterFinish == 1 and dirtyDeferred
+      and shownFinal == 2 and acceptedFinal == 2,
+    "reserved=" .. tostring(reserved) .. " before=" .. tostring(shownBefore) .. "/" .. tostring(acceptedBefore)
+      .. " finish=" .. tostring(shownAfterFinish) .. "/" .. tostring(acceptedAfterFinish)
+      .. " deferred=" .. tostring(dirtyDeferred)
+      .. " final=" .. tostring(shownFinal) .. "/" .. tostring(acceptedFinal))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  local st = state_ref()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  local oldStats = '{"records":[\n'
+    .. '{"name":"Old","total":1,"score":0,"stars_sum":5,"best_streak":1,"streak":0,"failures":0,"tariff":"econom","recent":"","offers_shown":0,"offers_accepted":0,"cancel_driver":0,"cancel_client":0}\n'
+    .. ']}\n'
+  local wf = io.open(statsFile, "w")
+  if wf then wf:write(oldStats); wf:close() end
+  st.mission_stats = { Driver0 = {
+    total = 2, score = 100, stars_sum = 9, best_streak = 1, streak = 1, failures = 0,
+    tariff = "econom", recent = {}, offers_shown = 1, offers_accepted = 1,
+    cancel_driver = 0, cancel_client = 0,
+  } }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  renameFailNext = true
+  local renameResult = KE.mission.persistStats()
+  local renameKeptOld = renameResult == false and read_file(statsFile) == oldStats
+  local dirtyAfterRename = st.mission_stats_dirty == true
+  local retryOk = KE.mission.persistStats()
+  local newStats = read_file(statsFile)
+  local retryGood = retryOk == true and newStats:find('"name":"Driver0"', 1, true) ~= nil
+    and st.mission_stats_dirty == false
+  wf = io.open(statsFile, "w")
+  if wf then wf:write(oldStats); wf:close() end
+  st.mission_stats_dirty = false
+  local savedOpen = io.open
+  local fakeClosed = false
+  io.open = function(path, mode, ...)
+    if tostring(path):match("mission_stats%.json%.tmp%-") and mode == "w" then
+      return {
+        write = function() return nil, "disk full" end,
+        close = function() fakeClosed = true; return true end,
+      }
+    end
+    return savedOpen(path, mode, ...)
+  end
+  local writeResult = KE.mission.persistStats()
+  io.open = savedOpen
+  local writeKeptOld = writeResult == false and fakeClosed
+    and read_file(statsFile) == oldStats and st.mission_stats_dirty == true
+  local afterWriteFix = KE.mission.persistStats()
+  wf = io.open(statsFile, "w")
+  if wf then wf:write(oldStats); wf:close() end
+  st.mission_stats_dirty = false
+  local closeCalled = false
+  io.open = function(path, mode, ...)
+    if tostring(path):match("mission_stats%.json%.tmp%-") and mode == "w" then
+      return {
+        write = function() return true end,
+        close = function() closeCalled = true; return nil, "close failed" end,
+      }
+    end
+    return savedOpen(path, mode, ...)
+  end
+  local closeResult = KE.mission.persistStats()
+  io.open = savedOpen
+  local closeKeptOld = closeResult == false and closeCalled
+    and read_file(statsFile) == oldStats and st.mission_stats_dirty == true
+  KE.mission.persistStats()
+  reset_market()
+  local mapKey = KE.mission.currentMapKey()
+  KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "OldP",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "OldD",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  local routesTarget = runtime .. "mission_routes.txt"
+  local oldRoutes = read_file(routesTarget)
+  renameFailNext = true
+  KE.mission.addRoute({
+    pickup = { x = 300, y = 400, z = 5 }, pickup_label = "NewP",
+    dropoff = { x = 900, y = 400, z = 5 }, destination = "NewD",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  local routesKeptOld = read_file(routesTarget) == oldRoutes
+  local routesRetry = KE.mission.persistRoutes()
+  local newRoutes = read_file(routesTarget)
+  local routesRetryGood = routesRetry == true and newRoutes:find("NewP", 1, true) ~= nil
+  local savedOpen2 = io.open
+  io.open = function(path, mode, ...)
+    if tostring(path):match("mission_routes%.txt%.tmp%-") and mode == "w" then
+      return {
+        write = function() return nil, "disk full" end,
+        close = function() return true end,
+      }
+    end
+    return savedOpen2(path, mode, ...)
+  end
+  local oldRoutes2 = read_file(routesTarget)
+  KE.mission.addRoute({
+    pickup = { x = 500, y = 600, z = 5 }, pickup_label = "FailP",
+    dropoff = { x = 1100, y = 600, z = 5 }, destination = "FailD",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  io.open = savedOpen2
+  local routesWriteKeptOld = read_file(routesTarget) == oldRoutes2
+  KE.mission.persistRoutes()
+  report("mission_files_atomic_write_keeps_old_on_failure",
+    renameKeptOld and dirtyAfterRename and retryGood and writeKeptOld and afterWriteFix
+      and closeKeptOld and routesKeptOld and routesRetryGood and routesWriteKeptOld,
+    "statsRename=" .. tostring(renameKeptOld) .. " dirty=" .. tostring(dirtyAfterRename)
+      .. " retry=" .. tostring(retryGood) .. " write=" .. tostring(writeKeptOld)
+      .. " fix=" .. tostring(afterWriteFix) .. " close=" .. tostring(closeKeptOld)
+      .. " routesRename=" .. tostring(routesKeptOld) .. " routesRetry=" .. tostring(routesRetryGood)
+      .. " routesWrite=" .. tostring(routesWriteKeptOld))
 end
 
 -- Module flag gates every handler and tick.

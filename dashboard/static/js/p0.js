@@ -63,6 +63,7 @@
     missionsClasses: [],
     missionsModVehicles: [],
     missionsConfigLimits: null,
+    missionsConfigDirty: false,
     missionsModScanError: false,
     modulePresets: [],
     racePresets: [],
@@ -221,7 +222,7 @@
     return (n / (1024 * 1024 * 1024)).toFixed(2) + (ru ? ' ГБ' : ' GB');
   }
 
-  function p0SetNote(id, text, kind) {
+  function p0SetNote(id, text, kind, keepRole) {
     var el = $(id);
     if (!el) return;
     el.textContent = text || '';
@@ -229,7 +230,9 @@
     el.hidden = !text;
     // Persistent error notes (backups, bundle, presets, ...) announce as alerts
     // once and keep their role until cleared by the next successful action.
-    if (text && kind === 'error') {
+    // `keepRole` keeps the shared note as a polite status (mission form fields
+    // are linked to the note explicitly with aria-describedby).
+    if (text && kind === 'error' && !keepRole) {
       if (el.dataset.p0PrevRole === undefined) {
         el.dataset.p0PrevRole = el.getAttribute('role') || '';
         el.dataset.p0PrevLive = el.getAttribute('aria-live') || '';
@@ -1299,6 +1302,7 @@
 
   function p0MissionReasonLabel(reason) {
     var label = ({ completed: 'Завершена', timeout: 'Таймаут', abandoned: 'Прервана',
+      load_timeout: 'Время на погрузку/выгрузку истекло',
       wait_timeout: 'Клиент не дождался',
       passenger_left: 'Пассажир ушёл', cargo_destroyed: 'Груз уничтожен' })[reason];
     return label ? p0T(label) : p0T('Нет данных');
@@ -3353,6 +3357,16 @@
     }
   }
 
+  function p0SetMissionsKpisEmpty(empty) {
+    var kpis = $('p0-missions-kpis');
+    if (!kpis) return;
+    if (kpis.classList && typeof kpis.classList.toggle === 'function') {
+      kpis.classList.toggle('is-empty', !!empty);
+    } else {
+      kpis.className = 'hero-stats-grid' + (empty ? ' is-empty' : '');
+    }
+  }
+
   function p0RenderMissions() {
     var setText = function (id, value) {
       var el = $(id);
@@ -3366,6 +3380,7 @@
         'p0-missions-avg-stars', 'p0-missions-drivers', 'p0-missions-avg-distance'].forEach(function (id) {
         setText(id, '—');
       });
+      p0SetMissionsKpisEmpty(false);
       if (body) body.innerHTML = '<tr class="p0-empty"><td colspan="10"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
       if (topBody) topBody.innerHTML = '<tr class="p0-empty"><td colspan="4"><span>' + p0Esc(p0T('Не удалось загрузить миссии.')) + '</span> ' + retry + '</td></tr>';
       p0RenderMissionsModuleState();
@@ -3374,6 +3389,7 @@
     var summary = state.missionsSummary || {};
     var total = p0Num(summary.total, 0);
     var empty = total === 0;
+    p0SetMissionsKpisEmpty(empty);
     setText('p0-missions-total', total);
     setText('p0-missions-completed', p0Num(summary.completed, 0));
     setText('p0-missions-failed', p0Num(summary.failed, 0));
@@ -3424,40 +3440,182 @@
     }
   }
 
+  var P0_MISSIONS_CONFIG_NOTE = 'p0-missions-config-note';
+  var P0_MISSIONS_NUMBER_FIELDS = [
+    ['p0-missions-tariff-scale', 'tariff_scale', 1],
+    ['p0-missions-taxi-damage-limit', 'taxi_damage_limit', 50],
+    ['p0-missions-harsh-cooldown', 'harsh_cooldown', 2],
+    ['p0-missions-loading-timeout', 'loading_timeout', 45],
+    ['p0-missions-trip-extra-time', 'trip_extra_time', 0],
+    ['p0-missions-rating-window', 'rating_window', 100],
+    ['p0-missions-pickup-grace', 'pickup_grace', 30],
+    ['p0-missions-pickup-late-fee', 'pickup_late_fee', 15],
+    ['p0-missions-waiting-free-seconds', 'waiting_free_seconds', 10],
+    ['p0-missions-waiting-pay-per-sec', 'waiting_pay_per_sec', 2],
+    ['p0-missions-rating-bonus-max', 'rating_bonus_max', 10],
+    ['p0-missions-cargo-weight-bonus-max', 'cargo_weight_bonus_max', 10],
+    ['p0-missions-no-show-chance', 'no_show_chance', 10],
+    ['p0-missions-address-change-chance', 'address_change_chance', 15],
+    ['p0-missions-multi-stop-chance', 'multi_stop_chance', 25]
+  ];
+  var P0_MISSIONS_FLAG_FIELDS = [
+    ['p0-missions-events-enabled', 'events_enabled'],
+    ['p0-missions-multi-stop-enabled', 'multi_stop_enabled'],
+    ['p0-missions-chaining-enabled', 'chaining_enabled']
+  ];
+
+  function p0MissionsEditable() {
+    return !!(state.roleKnown && p0Can('operator'));
+  }
+
+  function p0MissionsConfigNote(text, kind) {
+    p0SetNote(P0_MISSIONS_CONFIG_NOTE, text, kind, true);
+  }
+
+  function p0MissionsClearFieldError(el) {
+    if (!el) return;
+    el.removeAttribute('aria-invalid');
+    var ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)
+      .filter(function (id) { return id !== P0_MISSIONS_CONFIG_NOTE; });
+    if (ids.length) el.setAttribute('aria-describedby', ids.join(' '));
+    else el.removeAttribute('aria-describedby');
+  }
+
+  function p0MissionsMarkFieldError(el) {
+    if (!el) return;
+    el.setAttribute('aria-invalid', 'true');
+    var ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    if (ids.indexOf(P0_MISSIONS_CONFIG_NOTE) === -1) ids.push(P0_MISSIONS_CONFIG_NOTE);
+    el.setAttribute('aria-describedby', ids.join(' '));
+  }
+
+  function p0MissionsChanceOff(field, flags) {
+    if (field === 'no_show_chance' || field === 'address_change_chance') {
+      return !(flags && flags.eventsOn);
+    }
+    if (field === 'multi_stop_chance') return !(flags && flags.multiOn);
+    return false;
+  }
+
+  function p0MissionsChanceFlagsFromDom() {
+    var events = $('p0-missions-events-enabled');
+    var multi = $('p0-missions-multi-stop-enabled');
+    return { eventsOn: !!(events && events.checked), multiOn: !!(multi && multi.checked) };
+  }
+
+  // Update disabled/readonly state without touching field values or checks.
+  // Used while the save POST is in flight, after a failed save, and while a
+  // dirty draft is preserved on a role/refresh change.
+  function p0SyncMissionsConfigDisabled(extraBlocked) {
+    var cfg = state.missionsConfig;
+    var busy = extraBlocked === true || state.busy['missions-config'] === true;
+    var editable = p0MissionsEditable();
+    var roleKnown = state.roleKnown === true;
+    var flags = p0MissionsChanceFlagsFromDom();
+    var saveBtn = $('p0-missions-config-save');
+    if (saveBtn) {
+      saveBtn.disabled = !cfg || !editable || busy;
+      if (busy) saveBtn.setAttribute('aria-busy', 'true');
+      else saveBtn.removeAttribute('aria-busy');
+    }
+    var retryBtn = $('p0-missions-config-retry');
+    if (retryBtn) retryBtn.hidden = !!cfg || busy;
+    var readonly = $('p0-missions-config-readonly');
+    if (readonly) readonly.hidden = editable;
+    var settingsCard = $('p0-missions-settings');
+    if (settingsCard) {
+      if (busy) settingsCard.setAttribute('aria-busy', 'true');
+      else settingsCard.removeAttribute('aria-busy');
+    }
+    P0_MISSIONS_NUMBER_FIELDS.forEach(function (spec) {
+      var input = $(spec[0]);
+      if (!input) return;
+      input.readOnly = !editable;
+      input.disabled = !cfg || busy || !roleKnown || p0MissionsChanceOff(spec[1], flags);
+    });
+    P0_MISSIONS_FLAG_FIELDS.forEach(function (spec) {
+      var input = $(spec[0]);
+      if (input) input.disabled = !cfg || busy || !editable;
+    });
+    var offer = $('p0-missions-offer-timeout');
+    if (offer) offer.disabled = !cfg || !editable || busy;
+    var active = $('p0-missions-active-timeout');
+    if (active) active.disabled = !cfg || !editable || busy;
+    if (typeof document.querySelectorAll === 'function') {
+      Array.prototype.slice.call(document.querySelectorAll('.p0-missions-class-chk')).forEach(function (chk) {
+        chk.disabled = !cfg || busy || !editable;
+        var chip = chk.parentElement;
+        if (chip && chip.classList) chip.classList.toggle('is-on', !!chk.checked);
+      });
+      Array.prototype.slice.call(document.querySelectorAll('.p0-missions-mod-select')).forEach(function (sel) {
+        sel.disabled = !cfg || busy || !editable;
+      });
+    }
+  }
+
+  // Input/change handler for the Work settings form. Marks a dirty draft,
+  // clears stale field-error links and keeps chance inputs locked to their
+  // toggle switches without overwriting typed values.
+  function p0OnMissionsConfigInput(ev) {
+    var target = ev && ev.target;
+    if (!target) return;
+    if (target.closest && !target.closest('.p0-missions-config')) return;
+    if (String(target.tagName || '').toUpperCase() === 'BUTTON') return;
+    if (state.missionsConfig) state.missionsConfigDirty = true;
+    p0MissionsClearFieldError(target);
+    var chip = target.closest ? target.closest('.p0-missions-chip') : null;
+    if (chip && chip.classList && ev && ev.type === 'change') {
+      chip.classList.toggle('is-on', !!target.checked);
+    }
+    if (target.classList && typeof target.classList.contains === 'function' &&
+        target.classList.contains('p0-missions-class-chk')) {
+      var group = target.closest ? target.closest('.p0-missions-chips') : null;
+      if (group) {
+        p0MissionsClearFieldError(group);
+        if (typeof group.querySelectorAll === 'function') {
+          Array.prototype.slice.call(group.querySelectorAll('input')).forEach(p0MissionsClearFieldError);
+        }
+      }
+    }
+    if (ev && ev.type === 'change' && (target.id === 'p0-missions-events-enabled' ||
+        target.id === 'p0-missions-multi-stop-enabled')) {
+      p0SyncMissionsConfigDisabled();
+    }
+  }
+
   function p0RenderMissionsConfig() {
     var cfg = state.missionsConfig;
-    var editable = !(state.roleKnown && !p0Can('operator'));
-    var ready = !!cfg && editable;
+    var editable = p0MissionsEditable();
+    if (state.missionsConfigDirty && cfg) {
+      p0SyncMissionsConfigDisabled();
+      return;
+    }
+    var configBusy = state.busy['missions-config'] === true;
+    var flags = {
+      eventsOn: !!cfg && p0Num(cfg.events_enabled, 0) === 1,
+      multiOn: !!cfg && p0Num(cfg.multi_stop_enabled, 0) === 1
+    };
     var saveBtn = $('p0-missions-config-save');
-    if (saveBtn) saveBtn.disabled = !ready || state.busy['missions-config'] === true;
+    if (saveBtn) {
+      saveBtn.disabled = !cfg || !editable || configBusy;
+      if (configBusy) saveBtn.setAttribute('aria-busy', 'true');
+      else saveBtn.removeAttribute('aria-busy');
+    }
     var retryBtn = $('p0-missions-config-retry');
-    if (retryBtn) retryBtn.hidden = !!cfg || state.busy['missions-config'] === true;
+    if (retryBtn) retryBtn.hidden = !!cfg || configBusy;
     var readonly = $('p0-missions-config-readonly');
-    if (readonly) readonly.hidden = !(state.roleKnown && !p0Can('operator'));
+    if (readonly) readonly.hidden = editable;
+    var settingsCard = $('p0-missions-settings');
+    if (settingsCard) {
+      if (configBusy) settingsCard.setAttribute('aria-busy', 'true');
+      else settingsCard.removeAttribute('aria-busy');
+    }
     var taxi = $('p0-missions-taxi-classes');
     var delivery = $('p0-missions-delivery-classes');
     var modBox = $('p0-missions-mod-classes');
     var offer = $('p0-missions-offer-timeout');
     var active = $('p0-missions-active-timeout');
-    var configBusy = state.busy['missions-config'] === true;
-    var missionNumberFields = [
-      ['p0-missions-tariff-scale', 'tariff_scale', 1],
-      ['p0-missions-taxi-damage-limit', 'taxi_damage_limit', 50],
-      ['p0-missions-harsh-cooldown', 'harsh_cooldown', 2],
-      ['p0-missions-loading-timeout', 'loading_timeout', 45],
-      ['p0-missions-trip-extra-time', 'trip_extra_time', 0],
-      ['p0-missions-rating-window', 'rating_window', 100],
-      ['p0-missions-pickup-grace', 'pickup_grace', 30],
-      ['p0-missions-pickup-late-fee', 'pickup_late_fee', 15],
-      ['p0-missions-waiting-free-seconds', 'waiting_free_seconds', 10],
-      ['p0-missions-waiting-pay-per-sec', 'waiting_pay_per_sec', 2],
-      ['p0-missions-rating-bonus-max', 'rating_bonus_max', 10],
-      ['p0-missions-cargo-weight-bonus-max', 'cargo_weight_bonus_max', 10],
-      ['p0-missions-no-show-chance', 'no_show_chance', 10],
-      ['p0-missions-address-change-chance', 'address_change_chance', 15],
-      ['p0-missions-multi-stop-chance', 'multi_stop_chance', 25]
-    ];
-    missionNumberFields.forEach(function (spec) {
+    P0_MISSIONS_NUMBER_FIELDS.forEach(function (spec) {
       var input = $(spec[0]);
       if (!input) return;
       var limits = (state.missionsConfigLimits && state.missionsConfigLimits[spec[1]]) || {};
@@ -3465,22 +3623,18 @@
       if (limits.max !== undefined && limits.max !== null) input.max = String(limits.max);
       if (limits.step !== undefined && limits.step !== null) input.step = String(limits.step);
       input.readOnly = !editable;
-      input.disabled = !cfg || configBusy;
-      input.removeAttribute('aria-invalid');
+      input.disabled = !cfg || configBusy || !state.roleKnown ||
+        p0MissionsChanceOff(spec[1], flags);
+      p0MissionsClearFieldError(input);
       if (!cfg) return;
       var raw = cfg[spec[1]];
       input.value = String(raw === undefined || raw === null || raw === '' ? spec[2] : p0Num(raw, spec[2]));
     });
-    var missionFlagFields = [
-      ['p0-missions-events-enabled', 'events_enabled'],
-      ['p0-missions-multi-stop-enabled', 'multi_stop_enabled'],
-      ['p0-missions-chaining-enabled', 'chaining_enabled']
-    ];
-    missionFlagFields.forEach(function (spec) {
+    P0_MISSIONS_FLAG_FIELDS.forEach(function (spec) {
       var input = $(spec[0]);
       if (!input) return;
       input.disabled = !cfg || configBusy || !editable;
-      input.removeAttribute('aria-invalid');
+      p0MissionsClearFieldError(input);
       var chip = input.parentElement;
       if (!cfg) {
         input.checked = false;
@@ -3492,13 +3646,16 @@
       if (chip && chip.classList) chip.classList.toggle('is-on', on);
     });
     if (!cfg) {
-      if (taxi) taxi.innerHTML = '';
-      if (delivery) delivery.innerHTML = '';
+      if (taxi) { taxi.innerHTML = ''; p0MissionsClearFieldError(taxi); }
+      if (delivery) { delivery.innerHTML = ''; p0MissionsClearFieldError(delivery); }
       if (modBox) modBox.innerHTML = '';
-      if (offer) offer.disabled = true;
-      if (active) active.disabled = true;
+      if (offer) { offer.disabled = true; p0MissionsClearFieldError(offer); }
+      if (active) { active.disabled = true; p0MissionsClearFieldError(active); }
+      p0SyncMissionsConfigDisabled();
       return;
     }
+    if (taxi) p0MissionsClearFieldError(taxi);
+    if (delivery) p0MissionsClearFieldError(delivery);
     var classes = Array.isArray(state.missionsClasses) ? state.missionsClasses : [];
     var taxiSet = {};
     (cfg.taxi_classes || []).forEach(function (key) { taxiSet[key] = true; });
@@ -3513,8 +3670,16 @@
     };
     if (taxi) taxi.innerHTML = classes.map(function (item) { return chipHtml(item, 'taxi', !!taxiSet[item.id]); }).join('');
     if (delivery) delivery.innerHTML = classes.map(function (item) { return chipHtml(item, 'delivery', !!deliverySet[item.id]); }).join('');
-    if (offer) { offer.value = String(p0Num(cfg.offer_timeout, 90)); offer.disabled = !editable || configBusy; offer.removeAttribute('aria-invalid'); }
-    if (active) { active.value = String(p0Num(cfg.active_timeout, 1200)); active.disabled = !editable || configBusy; active.removeAttribute('aria-invalid'); }
+    if (offer) {
+      offer.value = String(p0Num(cfg.offer_timeout, 90));
+      offer.disabled = !editable || configBusy;
+      p0MissionsClearFieldError(offer);
+    }
+    if (active) {
+      active.value = String(p0Num(cfg.active_timeout, 1200));
+      active.disabled = !editable || configBusy;
+      p0MissionsClearFieldError(active);
+    }
     var mods = Array.isArray(state.missionsModVehicles) ? state.missionsModVehicles : [];
     if (modBox) {
       if (!mods.length) {
@@ -3537,9 +3702,15 @@
         }).join('');
       }
     }
+    p0SyncMissionsConfigDisabled();
   }
 
   function p0LoadMissionsConfig() {
+    if (state.missionsConfigDirty) {
+      p0MissionsConfigNote(
+        p0T('Есть несохранённые изменения — сначала сохраните настройки.'), 'warn');
+      return Promise.resolve(null);
+    }
     return p0Guard('missions-config', function () {
       p0RenderMissionsConfig();
       return p0Api('/api/p0/missions/config').then(function (data) {
@@ -3548,11 +3719,14 @@
         state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
         state.missionsConfigLimits = (data && data.limits) || null;
         state.missionsModScanError = !!(data && data.mod_scan_error);
-        p0SetNote('p0-missions-config-note', '', '');
+        state.missionsConfigDirty = false;
+        p0MissionsConfigNote('', '');
       }).catch(function (err) {
         state.missionsConfig = null;
+        state.missionsConfigDirty = false;
         state.missionsModScanError = false;
-        p0SetNote('p0-missions-config-note', p0T('Не удалось загрузить настройки работы.') + ' ' + p0Error(err), 'error');
+        p0MissionsConfigNote(
+          p0T('Не удалось загрузить настройки работы.') + ' ' + p0Error(err), 'error');
       });
     }).then(function (result) {
       // Render after the guard clears state.busy['missions-config'] so the
@@ -3565,9 +3739,9 @@
   function p0SaveMissionsConfig(btn) {
     if (!state.missionsConfig) return Promise.resolve(null);
     if (state.busy['missions-config'] === true) return Promise.resolve(null);
-    if (state.roleKnown && !p0Can('operator')) {
+    if (!p0MissionsEditable()) {
       p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
-      return;
+      return Promise.resolve(null);
     }
     var selected = function (group) {
       return Array.prototype.slice.call(document.querySelectorAll(
@@ -3579,23 +3753,39 @@
     var deliveryClasses = selected('delivery');
     var taxiBoxEl = $('p0-missions-taxi-classes');
     var deliveryBoxEl = $('p0-missions-delivery-classes');
-    if (taxiBoxEl) taxiBoxEl.removeAttribute('aria-invalid');
-    if (deliveryBoxEl) deliveryBoxEl.removeAttribute('aria-invalid');
+    p0MissionsClearFieldError(taxiBoxEl);
+    p0MissionsClearFieldError(deliveryBoxEl);
     if (!taxiClasses.length) {
-      p0SetNote('p0-missions-config-note', p0T('Выберите хотя бы один класс для такси.'), 'error');
-      p0Toast(p0T('Выберите хотя бы один класс для такси.'), 'error');
-      if (taxiBoxEl) { taxiBoxEl.setAttribute('aria-invalid', 'true'); var firstChip = taxiBoxEl.querySelector('input'); if (firstChip) firstChip.focus(); }
-      return;
+      var taxiMsg = p0T('Выберите хотя бы один класс для такси.');
+      p0MissionsConfigNote(taxiMsg, 'error');
+      p0Toast(taxiMsg, 'error');
+      if (taxiBoxEl) {
+        p0MissionsMarkFieldError(taxiBoxEl);
+        var firstChip = taxiBoxEl.querySelector('input');
+        if (firstChip) {
+          p0MissionsMarkFieldError(firstChip);
+          if (firstChip.focus) firstChip.focus();
+        }
+      }
+      return Promise.resolve(null);
     }
     if (!deliveryClasses.length) {
-      p0SetNote('p0-missions-config-note', p0T('Выберите хотя бы один класс для доставки.'), 'error');
-      p0Toast(p0T('Выберите хотя бы один класс для доставки.'), 'error');
-      if (deliveryBoxEl) { deliveryBoxEl.setAttribute('aria-invalid', 'true'); var firstDeliveryChip = deliveryBoxEl.querySelector('input'); if (firstDeliveryChip) firstDeliveryChip.focus(); }
-      return;
+      var deliveryMsg = p0T('Выберите хотя бы один класс для доставки.');
+      p0MissionsConfigNote(deliveryMsg, 'error');
+      p0Toast(deliveryMsg, 'error');
+      if (deliveryBoxEl) {
+        p0MissionsMarkFieldError(deliveryBoxEl);
+        var firstDeliveryChip = deliveryBoxEl.querySelector('input');
+        if (firstDeliveryChip) {
+          p0MissionsMarkFieldError(firstDeliveryChip);
+          if (firstDeliveryChip.focus) firstDeliveryChip.focus();
+        }
+      }
+      return Promise.resolve(null);
     }
     var offerEl = $('p0-missions-offer-timeout');
     var activeEl = $('p0-missions-active-timeout');
-    if (!offerEl || !activeEl) return;
+    if (!offerEl || !activeEl) return Promise.resolve(null);
     var numericSpecs = [
       [$('p0-missions-tariff-scale'), 'tariff_scale', false],
       [$('p0-missions-taxi-damage-limit'), 'taxi_damage_limit', true],
@@ -3613,20 +3803,31 @@
       [$('p0-missions-address-change-chance'), 'address_change_chance', true],
       [$('p0-missions-multi-stop-chance'), 'multi_stop_chance', true]
     ];
+    p0MissionsClearFieldError(offerEl);
+    p0MissionsClearFieldError(activeEl);
     numericSpecs.forEach(function (spec) {
-      if (spec[0]) spec[0].removeAttribute('aria-invalid');
+      p0MissionsClearFieldError(spec[0]);
+    });
+    P0_MISSIONS_FLAG_FIELDS.forEach(function (spec) {
+      p0MissionsClearFieldError($(spec[0]));
     });
     var timeoutError = function (field) {
       var message = p0T('Проверьте таймауты: целое число в допустимых пределах.');
-      p0SetNote('p0-missions-config-note', message, 'error');
+      p0MissionsConfigNote(message, 'error');
       p0Toast(message, 'error');
-      if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); }
+      if (field) {
+        p0MissionsMarkFieldError(field);
+        if (field.focus) field.focus();
+      }
     };
     var numericError = function (field) {
       var message = p0T('Проверьте числовые настройки: значения в допустимых пределах.');
-      p0SetNote('p0-missions-config-note', message, 'error');
+      p0MissionsConfigNote(message, 'error');
       p0Toast(message, 'error');
-      if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); }
+      if (field) {
+        p0MissionsMarkFieldError(field);
+        if (field.focus) field.focus();
+      }
     };
     var isWhole = function (el) {
       if (!String(el.value).trim() || !el.checkValidity()) return false;
@@ -3638,15 +3839,15 @@
       var value = Number(el.value);
       return Number.isFinite(value);
     };
-    if (!isWhole(offerEl)) { timeoutError(offerEl); return; }
-    if (!isWhole(activeEl)) { timeoutError(activeEl); return; }
+    if (!isWhole(offerEl)) { timeoutError(offerEl); return Promise.resolve(null); }
+    if (!isWhole(activeEl)) { timeoutError(activeEl); return Promise.resolve(null); }
     var numericValues = {};
     for (var i = 0; i < numericSpecs.length; i++) {
       var spec = numericSpecs[i];
       var field = spec[0];
-      if (!field) return;
+      if (!field) return Promise.resolve(null);
       var valid = spec[2] ? isWhole(field) : isFiniteNumber(field);
-      if (!valid) { numericError(field); return; }
+      if (!valid) { numericError(field); return Promise.resolve(null); }
       numericValues[spec[1]] = Number(field.value);
     }
     var flagSpecs = [
@@ -3657,7 +3858,7 @@
     var flagValues = {};
     for (var j = 0; j < flagSpecs.length; j++) {
       var flagField = flagSpecs[j][0];
-      if (!flagField) return;
+      if (!flagField) return Promise.resolve(null);
       flagValues[flagSpecs[j][1]] = flagField.checked ? 1 : 0;
     }
     var offer = Number(offerEl.value);
@@ -3675,6 +3876,7 @@
       if (sel.value) overrides[key] = sel.value;
       else delete overrides[key];
     });
+    var saved = false;
     var pending = p0Guard('missions-config', function () {
       return p0Api('/api/p0/missions/config', p0JsonBody({
         taxi_classes: taxiClasses,
@@ -3706,14 +3908,20 @@
         state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
         state.missionsConfigLimits = (data && data.limits) || state.missionsConfigLimits;
         state.missionsModScanError = !!(data && data.mod_scan_error);
-        p0SetNote('p0-missions-config-note', p0T('Настройки сохранены.'), 'ok');
+        state.missionsConfigDirty = false;
+        saved = true;
+        p0MissionsConfigNote(p0T('Настройки сохранены.'), 'ok');
       }).catch(function (err) {
-        p0SetNote('p0-missions-config-note', p0T('Не удалось сохранить настройки работы.') + ' ' + p0Error(err), 'error');
+        state.missionsConfigDirty = true;
+        p0MissionsConfigNote(
+          p0T('Не удалось сохранить настройки работы.') + ' ' + p0Error(err), 'error');
       });
     });
-    p0RenderMissionsConfig();
+    // Block controls during the POST without touching the current values.
+    p0SyncMissionsConfigDisabled(true);
     return pending.then(function (result) {
-      p0RenderMissionsConfig();
+      if (saved) p0RenderMissionsConfig();
+      else p0SyncMissionsConfigDisabled(false);
       return result;
     });
   }
@@ -5375,11 +5583,15 @@
     }
     var missionsSettingsPane = $('pane-mission-settings');
     if (missionsSettingsPane) {
-      missionsSettingsPane.addEventListener('change', function (ev) {
-        var chip = ev.target && ev.target.closest ? ev.target.closest('.p0-missions-chip') : null;
-        if (chip) chip.classList.toggle('is-on', !!(ev.target.checked));
-      });
+      missionsSettingsPane.addEventListener('input', p0OnMissionsConfigInput);
+      missionsSettingsPane.addEventListener('change', p0OnMissionsConfigInput);
     }
+    window.addEventListener('beforeunload', function (event) {
+      if (!state.missionsConfigDirty) return;
+      event.preventDefault();
+      event.returnValue = '';
+      return '';
+    });
 
     var analyticsDays = $('p0-analytics-days');
     if (analyticsDays) {

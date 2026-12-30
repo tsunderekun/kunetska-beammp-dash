@@ -66,6 +66,7 @@ NEW_KEYS = (
     'Груз',
     'Завершена',
     'Прервана',
+    'Время на погрузку/выгрузку истекло',
     'Пассажир ушёл',
     'Груз уничтожен',
     'м',
@@ -79,7 +80,7 @@ NEW_KEYS = (
     'Таймер погрузки/выгрузки, сек',
     'Доп. время на маршрут, сек',
     'Окно рейтинга, миссий',
-    'Дедлайн подачи, сек',
+    'Дополнительное время на подачу (grace), сек',
     'Удержание за опоздание, %',
     'Бесплатное ожидание, сек',
     'Плата за ожидание, ₽/сек',
@@ -92,6 +93,9 @@ NEW_KEYS = (
     'Шанс неявки, %',
     'Шанс смены адреса, %',
     'Шанс мульти-стопа, %',
+    'Действует при включённом переключателе «Редкие события».',
+    'Действует при включённом переключателе «Мульти-стопы».',
+    'Есть несохранённые изменения — сначала сохраните настройки.',
     'Проверьте числовые настройки: значения в допустимых пределах.',
     'Штрафы',
     'Штрафы:',
@@ -211,13 +215,20 @@ class MissionsApiTests(unittest.TestCase):
             conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
                          ('modules_pending_restart', '1'))
         self.assertIs(True, self._missions()['pending_restart'])
-        for query in ('?season_id=abc', '?season_id=0', '?season_id=-1', '?season_id=1.5', '?season_id='):
+        for query in ('?season_id=abc', '?season_id=0', '?season_id=-1', '?season_id=1.5',
+                      '?season_id=', '?season_id=9223372036854775808',
+                      '?season_id=999999999999999999999999'):
             with self.subTest(query=query):
                 response = self.client.get('/api/p0/missions' + query)
                 self.assertEqual(400, response.status_code, response.get_json())
                 body = response.get_json()
                 self.assertIs(False, body['success'])
                 self.assertTrue(body['error'])
+        response = self.client.get('/api/p0/missions?season_id=9223372036854775807')
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(9223372036854775807, response.get_json()['season_id'])
+        response = self.client.get('/api/p0/leaderboard?season_id=9223372036854775808')
+        self.assertEqual(400, response.status_code, response.get_json())
 
     def test_anonymous_gets_401_and_viewer_gets_200(self):
         anonymous = dashboard.app.test_client()
@@ -436,6 +447,88 @@ class MissionsApiTests(unittest.TestCase):
             'total': 1, 'completed': 1, 'failed': 0, 'earned': 0,
             'avg_stars': 4.0, 'avg_distance': 800.0, 'drivers': 1,
         }, payload['summary'])
+
+    def test_top_drivers_group_by_name_when_pid_is_reused(self):
+        self._write_runtime(True)
+        with p0_core._connect(self.db) as conn:
+            conn.executemany(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    (5, 'Alice', 'taxi', 'econom', 100, 4, 1000, 60, 'completed', 1000, 1),
+                    (5, 'Bob', 'taxi', 'econom', 200, 5, 1000, 60, 'completed', 2000, 1),
+                    (9, None, 'taxi', 'econom', 40, 3, 1000, 60, 'completed', 3000, 1),
+                ))
+        payload = self._missions('?season_id=1')
+        self.assertEqual(3, payload['summary']['total'])
+        self.assertEqual(3, payload['summary']['drivers'])
+        self.assertEqual({'Alice': 100, 'Bob': 200, '9': 40},
+                         {row['name']: row['score'] for row in payload['top_drivers']})
+        self.assertEqual(3, len(payload['top_drivers']))
+        self.assertEqual({'Alice': 5, 'Bob': 5, '9': 9},
+                         {row['name']: row['pid'] for row in payload['top_drivers']})
+
+    def test_season_points_group_by_name_and_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'seasons.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.execute("INSERT INTO seasons(id,name,active) VALUES(1,'S1',1)")
+                conn.execute(
+                    "INSERT INTO races(id,format,track,started_at,ended_at,season_id) "
+                    "VALUES('r1','sprint','Test',100,200,1)")
+                conn.execute(
+                    "INSERT INTO race_results(race_id,pid,name,place,score) "
+                    "VALUES('r1',7,'Alice',1,50)")
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        (5, 'Alice', 'taxi', 'econom', 100, 4, 1000, 60, 'completed', 1000, 1),
+                        (5, 'Bob', 'taxi', 'econom', 200, 5, 1000, 60, 'completed', 2000, 1),
+                        (9, None, 'taxi', 'econom', 40, 3, 1000, 60, 'completed', 3000, 1),
+                    ))
+                p0_history._rebuild_season_points(conn, 1)
+                rows = {row['name']: [row['pid'], row['points']] for row in conn.execute(
+                    'SELECT pid,name,points FROM season_points WHERE season_id=1')}
+            self.assertEqual({'Alice': [7, 150], 'Bob': [5, 200], '9': [9, 40]}, rows)
+            app = Flask(__name__)
+            p0_history.register_history_routes(app, _Runtime(db))
+            client = app.test_client()
+            board = client.get('/api/p0/leaderboard?season_id=1').get_json()
+            self.assertEqual({'Alice': 150, 'Bob': 200, '9': 40},
+                             {row['name']: row['points'] for row in board['leaderboard']})
+            missions = client.get('/api/p0/missions?season_id=1').get_json()
+            self.assertEqual({'Alice': 100, 'Bob': 200, '9': 40},
+                             {row['name']: row['score'] for row in missions['top_drivers']})
+            self.assertEqual(3, missions['summary']['drivers'])
+
+    def test_old_season_points_schema_migrates_to_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'old_seasons.db')
+            with p0_core._connect(db) as conn:
+                conn.execute('''CREATE TABLE mission_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, name TEXT,
+                    format TEXT, tariff TEXT, score INTEGER DEFAULT 0, stars INTEGER DEFAULT 0,
+                    distance REAL DEFAULT 0, time REAL, reason TEXT, ts INTEGER,
+                    season_id INTEGER)''')
+                conn.execute(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (5, 'OldName', 'taxi', 'econom', 100, 5, 1000.0, 60, 'completed', 1000, 1))
+                conn.execute('''CREATE TABLE season_points (
+                    season_id INTEGER, pid INTEGER, points INTEGER DEFAULT 0,
+                    PRIMARY KEY (season_id, pid))''')
+                conn.execute('INSERT INTO season_points(season_id,pid,points) VALUES(1,5,42)')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                columns = {row['name'] for row in conn.execute(
+                    'PRAGMA table_info(season_points)')}
+                row = conn.execute(
+                    'SELECT season_id,pid,name,points FROM season_points').fetchone()
+            self.assertIn('name', columns)
+            self.assertEqual((1, 5, 'OldName', 42),
+                             (row['season_id'], row['pid'], row['name'], row['points']))
 
     def test_summary_top_drivers_and_latest_missions(self):
         self._write_runtime(True)
@@ -691,6 +784,14 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('data-i18n="Тарифы, штрафы и таймеры"', self.settings_pane)
         self.assertIn('data-i18n="Редкие события и цепочки"', self.settings_pane)
         self.assertIn('data-i18n="Настройки работы"', self.settings_pane)
+        self.assertIn('data-i18n="Дополнительное время на подачу (grace), сек"', self.settings_pane)
+        self.assertNotIn('Дедлайн подачи, сек', self.html)
+        self.assertIn('title="Действует при включённом переключателе «Редкие события»."',
+                      self.settings_pane)
+        self.assertIn('title="Действует при включённом переключателе «Мульти-стопы»."',
+                      self.settings_pane)
+        self.assertIn('id="p0-missions-config-save"', self.settings_pane)
+        self.assertIn('p0-missions-events-enabled', self.settings_pane)
         for element_id, attrs in (
             ('p0-missions-tariff-scale', 'min="0.5" max="2" step="0.01"'),
             ('p0-missions-taxi-damage-limit', 'min="20" max="90" step="1"'),
@@ -796,6 +897,9 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('if (state.missionsConfig) p0RenderMissionsConfig();', self.p0)
         self.assertNotIn('#pane-mission-settings tbody[data-p0-mobile]', self.css)
         self.assertIn('#pane-mission-settings', self.css)
+        self.assertIn('p0SetMissionsKpisEmpty', self.p0)
+        self.assertIn('#p0-missions-kpis.is-empty', self.css)
+        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr));', self.css)
         retry_start = self.p0.index("} else if (action === 'missions-retry') {")
         retry_block = self.p0[retry_start:retry_start + 160]
         self.assertIn('p0LoadMissions();', retry_block)
@@ -928,8 +1032,10 @@ const P0 = window.P0
         source = self.p0.replace(
             'window.P0 = {',
             'window.P0 = {\n    _renderMissions: p0RenderMissions,\n'
-            '    _renderMissionsModuleState: p0RenderMissionsModuleState,', 1)
+            '    _renderMissionsModuleState: p0RenderMissionsModuleState,\n'
+            '    _missionReasonLabel: p0MissionReasonLabel,', 1)
         self.assertIn('_renderMissions: p0RenderMissions', source)
+        self.assertIn('_missionReasonLabel: p0MissionReasonLabel', source)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'p0.js').write_text(source, encoding='utf-8')
@@ -1016,6 +1122,15 @@ P0._renderMissionsModuleState()
 assert.strictEqual(banner.hidden, true)
 assert.strictEqual(pending.hidden, true)
 assert.strictEqual(saved.hidden, true)
+assert.strictEqual(P0._missionReasonLabel('load_timeout'),
+  'Время на погрузку/выгрузку истекло')
+assert.ok(!String(el('p0-missions-kpis').className || '').includes('is-empty'))
+state.missionsSummary = { total: 0, completed: 0, failed: 0, earned: 0,
+  avg_stars: 0, avg_distance: 0, drivers: 0 }
+state.missions = []
+state.missionsTop = []
+P0._renderMissions()
+assert.ok(String(el('p0-missions-kpis').className || '').includes('is-empty'))
 """, encoding='utf-8')
             result = subprocess.run(
                 ['node', str(root / 'run.js'), str(root / 'p0.js')],
@@ -1033,12 +1148,22 @@ assert.strictEqual(saved.hidden, true)
             'delete overrides[key]',
             'el.checkValidity()',
             'Math.floor(value) === value',
-            'if (taxiBoxEl) taxiBoxEl.removeAttribute(\'aria-invalid\');',
-            "setAttribute('aria-invalid', 'true')",
+            'p0MissionsClearFieldError(taxiBoxEl);',
+            'p0MissionsMarkFieldError(taxiBoxEl);',
+            'p0MissionsMarkFieldError(firstChip);',
+            'p0MissionsMarkFieldError(field);',
             "'Не удалось прочитать список модов — ручные классы сохранены.'",
         ):
             with self.subTest(line=line):
                 self.assertIn(line, self.p0 if line.startswith("'Не удалось") else block)
+        for helper_line in (
+            "el.setAttribute('aria-invalid', 'true');",
+            "ids.push(P0_MISSIONS_CONFIG_NOTE);",
+            "el.setAttribute('aria-describedby', ids.join(' '));",
+            "el.removeAttribute('aria-invalid');",
+        ):
+            with self.subTest(helper_line=helper_line):
+                self.assertIn(helper_line, self.p0)
         self.assertIn("state.missionsModScanError = !!(data && data.mod_scan_error);", self.p0)
         self.assertIn("else if (action === 'missions-config-retry')", self.p0)
         self.assertIn('id="p0-missions-config-readonly"', self.settings_pane)
@@ -1048,6 +1173,9 @@ assert.strictEqual(saved.hidden, true)
                          self.pane)
         render_start = self.p0.index('function p0RenderMissionsConfig(')
         render_block = self.p0[render_start:start]
+        fields_start = self.p0.index('var P0_MISSIONS_NUMBER_FIELDS = [')
+        fields_end = self.p0.index('function p0MissionsEditable()', fields_start)
+        fields_block = self.p0[fields_start:fields_end]
         for marker in (
             "['p0-missions-tariff-scale', 'tariff_scale', 1]",
             "['p0-missions-taxi-damage-limit', 'taxi_damage_limit', 50]",
@@ -1067,15 +1195,24 @@ assert.strictEqual(saved.hidden, true)
             "['p0-missions-events-enabled', 'events_enabled']",
             "['p0-missions-multi-stop-enabled', 'multi_stop_enabled']",
             "['p0-missions-chaining-enabled', 'chaining_enabled']",
+        ):
+            with self.subTest(field_marker=marker):
+                self.assertIn(marker, fields_block)
+        for marker in (
             'state.missionsConfigLimits',
             'limits.min',
             'limits.max',
             'limits.step',
             'input.readOnly = !editable;',
-            'input.disabled = !cfg || configBusy;',
+            'input.disabled = !cfg || configBusy || !state.roleKnown ||',
+            'p0MissionsChanceOff(spec[1], flags);',
             "(editable && !configBusy ? '' : ' disabled')",
             'offer.disabled = !editable || configBusy;',
             'active.disabled = !editable || configBusy;',
+            'if (state.missionsConfigDirty && cfg)',
+            'p0MissionsChanceOff(spec[1], flags)',
+            'p0MissionsClearFieldError(input);',
+            'readonly.hidden = editable;',
         ):
             with self.subTest(render_marker=marker):
                 self.assertIn(marker, render_block)
@@ -1103,18 +1240,34 @@ assert.strictEqual(saved.hidden, true)
             'Number.isFinite(value)',
             'spec[2] ? isWhole(field) : isFiniteNumber(field)',
             "if (state.busy['missions-config'] === true) return Promise.resolve(null);",
+            "if (!p0MissionsEditable()) {",
             "var pending = p0Guard('missions-config', function () {",
+            'p0SyncMissionsConfigDisabled(true);',
+            'state.missionsConfigDirty = false;',
+            'state.missionsConfigDirty = true;',
+            'if (saved) p0RenderMissionsConfig();',
             'p0RenderMissionsConfig();',
+            'else p0SyncMissionsConfigDisabled(false);',
         ):
             with self.subTest(save_marker=marker):
                 self.assertIn(marker, block)
+        self.assertIn("state.missionsConfigDirty && cfg", self.p0)
+        self.assertIn("if (state.missionsConfigDirty) {", self.p0)
+        self.assertIn("window.addEventListener('beforeunload'", self.p0)
+        self.assertIn("missionsSettingsPane.addEventListener('input', p0OnMissionsConfigInput);", self.p0)
+        self.assertIn("missionsSettingsPane.addEventListener('change', p0OnMissionsConfigInput);", self.p0)
+        self.assertIn("p0SetNote(P0_MISSIONS_CONFIG_NOTE, text, kind, true);", self.p0)
+        self.assertIn("p0MissionsMarkFieldError(field);", self.p0)
+        self.assertIn("P0_MISSIONS_CONFIG_NOTE", self.p0)
 
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_missions_config_render_applies_limits_readonly_and_disabled(self):
         source = self.p0.replace(
             'window.P0 = {',
-            'window.P0 = {\n    _renderMissionsConfig: p0RenderMissionsConfig,', 1)
+            'window.P0 = {\n    _renderMissionsConfig: p0RenderMissionsConfig,\n'
+            '    _onMissionsConfigInput: p0OnMissionsConfigInput,', 1)
         self.assertIn('_renderMissionsConfig: p0RenderMissionsConfig', source)
+        self.assertIn('_onMissionsConfigInput: p0OnMissionsConfigInput', source)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'p0.js').write_text(source, encoding='utf-8')
@@ -1257,25 +1410,63 @@ Object.keys(numbers).forEach(function (k) {
 assert.strictEqual(el(flags.events).checked, true)
 assert.strictEqual(el(flags.multi).checked, false)
 assert.strictEqual(el(flags.chain).checked, true)
+assert.strictEqual(el('p0-missions-config-save').disabled, false)
 Object.keys(ids).forEach(function (k) {
   const node = el(ids[k])
-  assert.strictEqual(node.disabled, false, k + ' enabled')
+  const expectedDisabled = k === 'multiChance'
+  assert.strictEqual(node.disabled, expectedDisabled, k + ' toggle-locked chance')
   assert.strictEqual(node.readOnly, false, k + ' editable')
 })
 Object.keys(flags).forEach(function (k) {
   assert.strictEqual(el(flags[k]).disabled, false, k + ' enabled')
 })
+// Chance inputs follow their switches without losing typed values.
+state.missionsConfig.events_enabled = 0
+state.missionsConfig.multi_stop_enabled = 1
+render()
+assert.strictEqual(el(ids.noShow).disabled, true, 'no-show locked with events off')
+assert.strictEqual(el(ids.address).disabled, true, 'address change locked with events off')
+assert.strictEqual(el(ids.multiChance).disabled, false, 'multi stop unlocked with toggle on')
+assert.strictEqual(el(ids.noShow).value, '20')
+el(flags.events).checked = true
+el(flags.multi).checked = false
+P0._onMissionsConfigInput({ type: 'change', target: el(flags.events) })
+assert.strictEqual(el(ids.noShow).disabled, false, 'events toggle unlocks chance inputs')
+assert.strictEqual(el(ids.noShow).value, '20', 'toggle keeps chance value')
+el(flags.multi).checked = true
+P0._onMissionsConfigInput({ type: 'change', target: el(flags.multi) })
+assert.strictEqual(el(ids.multiChance).disabled, false, 'multi toggle unlocks chance input')
+assert.strictEqual(el(ids.multiChance).value, '30', 'multi toggle keeps chance value')
+assert.strictEqual(state.missionsConfigDirty, true, 'toggle marks draft dirty')
+state.missionsConfig.events_enabled = 1
+state.missionsConfig.multi_stop_enabled = 0
+state.missionsConfigDirty = false
 state.role = 'viewer'
 render()
 assert.strictEqual(el('p0-missions-config-readonly').hidden, false, 'viewer sees readonly banner')
 Object.keys(ids).forEach(function (k) {
   const node = el(ids[k])
-  assert.strictEqual(node.disabled, false, k + ' not disabled for viewer')
+  const expectedDisabled = k === 'multiChance'
+  assert.strictEqual(node.disabled, expectedDisabled, k + ' chance visibility for viewer')
   assert.strictEqual(node.readOnly, true, k + ' readonly for viewer')
 })
 Object.keys(flags).forEach(function (k) {
   assert.strictEqual(el(flags[k]).disabled, true, k + ' disabled for viewer')
 })
+state.roleKnown = false
+state.role = 'viewer'
+render()
+assert.strictEqual(el('p0-missions-config-readonly').hidden, false, 'unknown role sees readonly banner')
+assert.strictEqual(el('p0-missions-config-save').disabled, true, 'unknown role cannot save')
+Object.keys(ids).forEach(function (k) {
+  const node = el(ids[k])
+  assert.strictEqual(node.disabled, true, k + ' disabled for unknown role')
+  assert.strictEqual(node.readOnly, true, k + ' readonly for unknown role')
+})
+Object.keys(flags).forEach(function (k) {
+  assert.strictEqual(el(flags[k]).disabled, true, k + ' disabled for unknown role')
+})
+state.roleKnown = true
 state.role = 'admin'
 state.busy = { 'missions-config': true }
 render()
@@ -1413,6 +1604,9 @@ setTimeout(function () {
   setTimeout(function () {
     assert.strictEqual(calls.length, 1)
     assert.strictEqual(el('p0-missions-pickup-grace').getAttribute('aria-invalid'), 'true')
+    assert.strictEqual(el('p0-missions-pickup-grace').getAttribute('aria-describedby'),
+      'p0-missions-config-note')
+    assert.strictEqual(el('p0-missions-config-note').getAttribute('role'), null)
   }, 10)
 }, 10)
 """, encoding='utf-8')
@@ -1457,12 +1651,20 @@ const selected = {
   taxi: [{ getAttribute: function () { return 'passenger' } }],
   delivery: [{ getAttribute: function () { return 'pickup_van' } }]
 }
+const chip = {
+  disabled: false, checked: true, parentElement: {
+    classList: { toggle: function () {} }
+  }
+}
+const modSel = { disabled: false }
 global.document = {
   readyState: 'loading',
   documentElement: { lang: 'ru' },
   addEventListener: function () {},
   getElementById: el,
   querySelectorAll: function (sel) {
+    if (sel === '.p0-missions-class-chk') return [chip]
+    if (sel === '.p0-missions-mod-select') return [modSel]
     if (sel.indexOf('data-group="taxi"') !== -1) return selected.taxi
     if (sel.indexOf('data-group="delivery"') !== -1) return selected.delivery
     return []
@@ -1525,9 +1727,13 @@ const btn = el('p0-missions-config-save')
   const p1 = P0._saveMissionsConfig(btn)
   assert.strictEqual(state.busy['missions-config'], true, 'busy flag set')
   assert.strictEqual(btn.disabled, true, 'save button disabled')
+  assert.strictEqual(btn.getAttribute('aria-busy'), 'true', 'save button busy')
+  assert.strictEqual(el('p0-missions-settings').getAttribute('aria-busy'), 'true',
+    'settings card busy during POST')
   Object.keys(values).forEach(function (id) {
     assert.strictEqual(el(id).disabled, true, id + ' disabled during POST')
   })
+  assert.strictEqual(el('p0-missions-pickup-grace').value, '40', 'values unchanged during POST')
   Object.keys(values).forEach(function (id) {
     assert.strictEqual(el(id).readOnly, false, id + ' stays editable after POST')
   })
@@ -1537,18 +1743,14 @@ const btn = el('p0-missions-config-save')
   ].forEach(function (id) {
     assert.strictEqual(el(id).disabled, true, id + ' disabled during POST')
   })
-  assert.ok(el('p0-missions-taxi-classes').innerHTML.includes(' disabled'),
-    'class chips disabled during POST')
-  assert.ok(el('p0-missions-delivery-classes').innerHTML.includes(' disabled'),
-    'delivery chips disabled during POST')
-  assert.ok(el('p0-missions-mod-classes').innerHTML.includes(' disabled'),
-    'mod override disabled during POST')
+  assert.strictEqual(chip.disabled, true, 'class chips disabled during POST')
+  assert.strictEqual(modSel.disabled, true, 'mod override disabled during POST')
   const p2 = P0._saveMissionsConfig(btn)
   await p2
   assert.strictEqual(calls.length, 1, 'repeat click ignored; one POST started')
   assert.strictEqual(state.busy['missions-config'], true, 'first POST still busy')
   resolveApi({
-    config: Object.assign({}, state.missionsConfig),
+    config: Object.assign({}, state.missionsConfig, { pickup_grace: 45 }),
     classes: state.missionsClasses,
     mod_vehicles: state.missionsModVehicles,
     limits: state.missionsConfigLimits
@@ -1557,20 +1759,207 @@ const btn = el('p0-missions-config-save')
   assert.strictEqual(calls.length, 1)
   assert.strictEqual(state.busy['missions-config'], undefined, 'busy flag cleared')
   assert.strictEqual(btn.disabled, false, 'save button enabled again')
+  assert.strictEqual(btn.getAttribute('aria-busy'), null, 'save button not busy')
+  assert.strictEqual(el('p0-missions-settings').getAttribute('aria-busy'), null,
+    'settings card not busy after POST')
   Object.keys(values).forEach(function (id) {
-    assert.strictEqual(el(id).disabled, false, id + ' enabled after POST')
+    const expectedDisabled = id === 'p0-missions-multi-stop-chance'
+    assert.strictEqual(el(id).disabled, expectedDisabled, id + ' enabled after POST')
   })
   Object.keys(values).forEach(function (id) {
     assert.strictEqual(el(id).readOnly, false, id + ' remains editable')
   })
+  assert.strictEqual(el('p0-missions-pickup-grace').value, '45',
+    'successful save renders server values')
+  assert.strictEqual(state.missionsConfigDirty, false, 'successful save clears dirty')
   ;[
     'p0-missions-events-enabled', 'p0-missions-multi-stop-enabled',
     'p0-missions-chaining-enabled'
   ].forEach(function (id) {
     assert.strictEqual(el(id).disabled, false, id + ' enabled after POST')
   })
-  assert.ok(!el('p0-missions-taxi-classes').innerHTML.includes(' disabled'),
-    'class chips enabled after POST')
+  assert.strictEqual(chip.disabled, false, 'class chips enabled after POST')
+  assert.strictEqual(modSel.disabled, false, 'mod override enabled after POST')
+  assert.strictEqual(el('p0-missions-config-note').textContent, 'Настройки сохранены.')
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_config_error_preserves_draft_dirty_reopen_and_success(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _saveMissionsConfig: p0SaveMissionsConfig,\n'
+            '    _onMissionsConfigInput: p0OnMissionsConfigInput,', 1)
+        self.assertIn('_saveMissionsConfig: p0SaveMissionsConfig', source)
+        self.assertIn('_onMissionsConfigInput: p0OnMissionsConfigInput', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '',
+      step: '', className: '', attrs: {}, dataset: {}, parentElement: null,
+      focused: false,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      focus: function () { this.focused = true }
+    }
+  }
+  return elements[id]
+}
+const taxiItem = { getAttribute: function () { return 'passenger' } }
+let taxiSel = [taxiItem]
+const deliverySel = [{ getAttribute: function () { return 'pickup_van' } }]
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el,
+  querySelectorAll: function (sel) {
+    if (sel.indexOf('data-group="taxi"') !== -1) return taxiSel
+    if (sel.indexOf('data-group="delivery"') !== -1) return deliverySel
+    return []
+  }
+}
+global.window = {}
+const baseConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+  offer_timeout: 90, active_timeout: 1200, tariff_scale: 1,
+  taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+  trip_extra_time: 0, rating_window: 100, pickup_grace: 40,
+  pickup_late_fee: 20, waiting_free_seconds: 15, waiting_pay_per_sec: 4,
+  rating_bonus_max: 12, cargo_weight_bonus_max: 9, events_enabled: 1,
+  no_show_chance: 18, address_change_chance: 22, multi_stop_enabled: 0,
+  multi_stop_chance: 33, chaining_enabled: 1, class_overrides: {}
+}
+const calls = []
+let lastPost = null
+let failPost = true
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  if (path === '/api/p0/missions/config') {
+    if (options && options.method === 'POST') {
+      const body = JSON.parse(options.body)
+      lastPost = body
+      if (failPost) return Promise.reject(new Error('boom'))
+      return Promise.resolve({
+        config: Object.assign({}, baseConfig, body, { pickup_grace: 60 }),
+        classes: [], mod_vehicles: [], limits: {}
+      })
+    }
+    return Promise.resolve({
+      config: Object.assign({}, baseConfig), classes: [], mod_vehicles: [], limits: {}
+    })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+;(async function () {
+  state.roleKnown = true
+  state.role = 'admin'
+  state.busy = {}
+  state.missionsClasses = []
+  state.missionsModVehicles = []
+  state.missionsConfigLimits = {}
+  state.missionsConfig = null
+  state.missionsConfigDirty = false
+  await P0.onShowMissionSettings()
+  assert.strictEqual(calls.length, 1)
+  assert.strictEqual(el('p0-missions-pickup-grace').value, '40')
+
+  // Class validation links the group and focus target to the shared note.
+  taxiSel = []
+  const taxiBox = el('p0-missions-taxi-classes')
+  let focusedChip = false
+  taxiBox.querySelector = function () {
+    return {
+      attrs: {},
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) { return this.attrs[k] === undefined ? null : this.attrs[k] },
+      focus: function () { focusedChip = true }
+    }
+  }
+  await P0._saveMissionsConfig(el('p0-missions-config-save'))
+  assert.strictEqual(calls.length, 1, 'class validation does not POST')
+  assert.strictEqual(taxiBox.getAttribute('aria-invalid'), 'true')
+  assert.strictEqual(taxiBox.getAttribute('aria-describedby'), 'p0-missions-config-note')
+  assert.strictEqual(focusedChip, true)
+  taxiSel = [taxiItem]
+
+  // Timeout validation links the exact input, then typing clears the link.
+  const offer = el('p0-missions-offer-timeout')
+  offer.value = '10.5'
+  await P0._saveMissionsConfig(el('p0-missions-config-save'))
+  assert.strictEqual(calls.length, 1, 'timeout validation does not POST')
+  assert.strictEqual(offer.getAttribute('aria-invalid'), 'true')
+  assert.strictEqual(offer.getAttribute('aria-describedby'), 'p0-missions-config-note')
+  assert.strictEqual(offer.focused, true)
+  offer.value = '90'
+  P0._onMissionsConfigInput({ type: 'input', target: offer })
+  assert.strictEqual(offer.getAttribute('aria-invalid'), null)
+  assert.strictEqual(offer.getAttribute('aria-describedby'), null)
+  assert.strictEqual(state.missionsConfigDirty, true)
+
+  // Failed POST keeps the typed value and dirty draft, and unlocks again.
+  const grace = el('p0-missions-pickup-grace')
+  grace.value = '55'
+  P0._onMissionsConfigInput({ type: 'input', target: grace })
+  const btn = el('p0-missions-config-save')
+  const failing = P0._saveMissionsConfig(btn)
+  assert.strictEqual(state.busy['missions-config'], true)
+  assert.strictEqual(grace.disabled, true)
+  assert.strictEqual(grace.value, '55', 'POST does not overwrite values')
+  await failing
+  assert.strictEqual(lastPost.pickup_grace, 55)
+  assert.strictEqual(grace.value, '55', 'failed POST keeps typed value')
+  assert.strictEqual(state.missionsConfig.pickup_grace, 40, 'failed POST keeps old state')
+  assert.strictEqual(state.missionsConfigDirty, true, 'failed POST keeps draft dirty')
+  assert.strictEqual(grace.disabled, false, 'failed POST unlocks fields')
+  assert.strictEqual(grace.readOnly, false)
+  assert.strictEqual(btn.disabled, false)
+  assert.strictEqual(el('p0-missions-settings').getAttribute('aria-busy'), null)
+  assert.ok(el('p0-missions-config-note').textContent.includes('Не удалось сохранить настройки работы.'))
+  assert.strictEqual(el('p0-missions-config-note').getAttribute('role'), null,
+    'shared note stays role=status')
+
+  // Reopening the tab/refreshing must not replace the dirty draft.
+  const before = calls.length
+  await P0.onShowMissionSettings()
+  assert.strictEqual(calls.length, before, 'dirty config is not reloaded')
+  assert.strictEqual(grace.value, '55', 'draft survives reopen')
+  assert.strictEqual(state.missionsConfigDirty, true)
+  assert.ok(el('p0-missions-config-note').textContent.includes('Есть несохранённые изменения'))
+
+  // A successful save clears dirty and renders the server response.
+  failPost = false
+  await P0._saveMissionsConfig(btn)
+  assert.strictEqual(calls.length, before + 1)
+  assert.strictEqual(lastPost.pickup_grace, 55)
+  assert.strictEqual(state.missionsConfig.pickup_grace, 60, 'state updates from server')
+  assert.strictEqual(grace.value, '60', 'successful save updates the form')
+  assert.strictEqual(state.missionsConfigDirty, false, 'successful save clears dirty')
   assert.strictEqual(el('p0-missions-config-note').textContent, 'Настройки сохранены.')
 })().catch(function (err) {
   console.error(err)
@@ -1592,9 +1981,21 @@ const btn = el('p0-missions-config-save')
                 with self.subTest(locale=code, key=key):
                     self.assertIn(key, dictionaries[code])
                     self.assertTrue(dictionaries[code][key].strip())
+        self.assertEqual('Pickup grace period, sec',
+                         dictionaries['en']['Дополнительное время на подачу (grace), сек'])
+        self.assertEqual('Loading time expired',
+                         dictionaries['en']['Время на погрузку/выгрузку истекло'])
         for code in LOCALES:
             with self.subTest(locale=code):
                 self.assertNotIn('Соло-миссии (такси и доставка)', dictionaries[code])
+                self.assertNotIn('Дедлайн подачи, сек', dictionaries[code])
+                self.assertIn('Дополнительное время на подачу (grace), сек', dictionaries[code])
+                self.assertIn('Есть несохранённые изменения — сначала сохраните настройки.',
+                              dictionaries[code])
+                self.assertIn('Действует при включённом переключателе «Редкие события».',
+                              dictionaries[code])
+                self.assertIn('Действует при включённом переключателе «Мульти-стопы».',
+                              dictionaries[code])
 
 
 if __name__ == '__main__':

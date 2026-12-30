@@ -139,6 +139,7 @@
         <button type="button" class="km-radio-btn" :aria-label="t('Следующий трек', 'Next track')" :title="t('Следующий трек', 'Next track')" @click="radioStep(1)">›</button>
         <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span>
       </div>
+      <p v-if="missionActionError" class="km-action-error" role="status">{{ missionActionError }}</p>
       <div class="kl-work-content">
         <template v-if="modulesMissions && offersOpen && offersList.length > 0">
           <section class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
@@ -147,8 +148,8 @@
               <span class="km-title">{{ t('Выберите заказ', 'Choose an order') }}</span>
             </header>
             <div class="km-offers-list">
-              <button v-for="offer in offersList" :key="offer.index" type="button"
-                class="km-offer-card" :class="{ 'km-offer-card--urgent': offer.urgent }" :disabled="acceptBusy" :aria-busy="acceptBusy"
+              <button v-for="offer in offersList" :key="offer.orderId || offer.index" type="button"
+                class="km-offer-card" :class="{ 'km-offer-card--urgent': offer.urgent }" :disabled="acceptBusy || cancelBusy" :aria-busy="acceptBusy"
                 @click="acceptOffer(offer.orderId || offer.index)">
                 <span class="km-offer-top">
                   <span class="km-offer-name" :title="offer.passenger">{{ offer.passenger }}</span>
@@ -159,7 +160,7 @@
                 <span class="km-offer-bottom"><span>ETA {{ formatOfferEta(offer.eta) }}</span><span v-if="missionFormat === 'delivery' && offer.weightKg > 0" class="km-offer-weight">{{ offer.weightKg }} {{ t('кг', 'kg') }}</span><span class="km-offer-fare">{{ offer.fare }} ₽</span></span>
               </button>
             </div>
-            <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
+            <button type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
           </section>
         </template>
         <template v-else-if="modulesMissions && missionActive">
@@ -184,7 +185,7 @@
             </div>
             <ul v-if="missionPenalties.length" class="km-penalties" :aria-label="t('Штрафы', 'Penalties')"><li v-for="(p, i) in missionPenaltyItems" :key="i" class="km-penalty">{{ p }}</li></ul>
             <div class="km-prompt" role="status" aria-live="polite">{{ promptLabel }}</div>
-            <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
+            <button type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
           </section>
         </template>
         <template v-else>
@@ -211,16 +212,18 @@
               <div v-if="profileHistory.length" class="km-history" role="group" :aria-label="t('Последние оценки', 'Recent ratings')">
                 <p class="km-history-title">{{ t('Последние оценки', 'Recent ratings') }}</p>
                 <ul class="km-history-list">
-                  <li v-for="(h, i) in profileHistory" :key="i" class="km-history-row"><span class="km-history-reason">{{ h.label }}</span><span class="km-history-stars" aria-hidden="true">{{ h.stars }}/5 ★</span><span class="km-history-score">{{ h.score }}</span></li>
+                  <li v-for="(h, i) in profileHistory" :key="i" class="km-history-row"><span class="km-history-reason">{{ h.label }}</span><span class="km-history-stars" role="img" :aria-label="t(`${h.stars} из 5 звёзд`, `${h.stars} of 5 stars`)"><span aria-hidden="true">{{ h.stars }}/5 ★</span></span><span class="km-history-score">{{ h.score }}</span></li>
                 </ul>
               </div>
               <p v-if="profileError" class="km-profile-msg km-profile-err" role="status">{{ t('Не удалось обновить профиль', 'Could not refresh profile') }}</p>
             </template>
           </section>
           <div v-if="!(modulesMissions && profileOpen)" class="kl-work-idle">
-            <p class="km-result" role="status">{{ missionResultLabel }}</p>
-            <p class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
-            <div v-if="modulesMissions" class="kl-work-actions">
+            <p v-if="missionResultLabel || missionResultSummary" class="km-result" role="status">{{ missionResultLabel }}<span v-if="missionResultSummary" class="km-result-sum">{{ missionResultLabel ? ' · ' : '' }}{{ missionResultSummary }}</span></p>
+            <p v-if="modulesMissions && missionBrowsing" class="km-browse-status" role="status">{{ t('Поиск заказа…', 'Searching for an order…') }}</p>
+            <p v-else class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
+            <button v-if="modulesMissions && missionBrowsing" type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
+            <div v-if="modulesMissions && !missionBrowsing" class="kl-work-actions">
               <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
                 <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M5 16v-3l1.8-4.2A2 2 0 0 1 8.6 7.5h6.8a2 2 0 0 1 1.8 1.3L19 13v3M5 16h14v2h-2v-1.2H7V18H5v-2zM7.5 13h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M9.5 4.8h5M10 4.8v1.6M14 4.8v1.6M8.6 10.2h1.2v1.2H8.6zM10.8 10.2H12v1.2h-1.2zM13 10.2h1.2v1.2H13zM15.2 10.2h1.2v1.2h-1.2z" fill="currentColor" stroke="none"/></svg></span>
                 <span class="kl-work-tile-label">{{ t('Такси', 'Taxi') }}</span>
@@ -1079,14 +1082,11 @@ const { RingClock, ElapsedClock } = createClocks()
 const ringClockSource = { time: ringTimeValue, fmt: fmtLapTime }
 const elapsedSource = { time: elapsed, fmt: fmtTime }
 const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
-const { missionActive, missionFormat, missionTariff, missionStage,
-  missionPassenger, missionDestination, missionStars, missionScore,
-  missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-  missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
-  missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
-  missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-  missionResultLabel, missionPenaltyItems, profileHistory, profileRatesLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel,
-  applyMission, applyMissionOffers, applyMissionProfile,
+const { missionActive, missionFormat, missionTariff, missionStage, missionPassenger, missionDestination,
+  missionStars, missionScore, missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData, missionBrowsing, missionActionError,
+  missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat, missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
+  missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel, missionResultLabel, missionResultSummary, missionPenaltyItems, profileHistory, profileRatesLabel,
+  estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel, applyMission, applyMissionOffers, applyMissionProfile,
   startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission, clearMissionUi } = missions
 // Auto-switch screens: joining a race flips to the leaderboard, starting a
 // solo mission flips to the work panel, so the relevant content is always

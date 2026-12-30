@@ -1626,7 +1626,6 @@
   "Таймер погрузки/выгрузки, сек": "Minuterie de chargement/déchargement, s",
   "Доп. время на маршрут, сек": "Temps supplémentaire de trajet, s",
   "Окно рейтинга, миссий": "Fenêtre d'évaluation, missions",
-  "Дедлайн подачи, сек": "Délai de prise en charge, s",
   "Удержание за опоздание, %": "Retenue pour retard, %",
   "Бесплатное ожидание, сек": "Attente gratuite, s",
   "Плата за ожидание, ₽/сек": "Tarif d'attente, ₽/s",
@@ -1645,5 +1644,10 @@
   "Урон": "Dégâts",
   "Резкое вождение": "Conduite brusque",
   "Нет штрафов": "Aucune pénalité",
-  "Опоздание к подаче": "Prise en charge tardive"
+  "Опоздание к подаче": "Prise en charge tardive",
+  "Дополнительное время на подачу (grace), сек": "Délai supplémentaire de prise en charge (grace), s",
+  "Время на погрузку/выгрузку истекло": "Délai de chargement expiré",
+  "Есть несохранённые изменения — сначала сохраните настройки.": "Des modifications ne sont pas enregistrées — enregistrez d'abord les paramètres.",
+  "Действует при включённом переключателе «Редкие события».": "S'applique lorsque l'interrupteur « Événements rares » est activé.",
+  "Действует при включённом переключателе «Мульти-стопы».": "S'applique lorsque l'interrupteur « Arrêts multiples » est activé."
 }

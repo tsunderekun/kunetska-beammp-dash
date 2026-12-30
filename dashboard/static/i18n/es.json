@@ -1626,7 +1626,6 @@
   "Таймер погрузки/выгрузки, сек": "Temporizador de carga/descarga, s",
   "Доп. время на маршрут, сек": "Tiempo extra de ruta, s",
   "Окно рейтинга, миссий": "Ventana de calificación, misiones",
-  "Дедлайн подачи, сек": "Plazo de recogida, s",
   "Удержание за опоздание, %": "Retención por retraso, %",
   "Бесплатное ожидание, сек": "Espera gratuita, s",
   "Плата за ожидание, ₽/сек": "Tarifa de espera, ₽/s",
@@ -1645,5 +1644,10 @@
   "Урон": "Daño",
   "Резкое вождение": "Conducción brusca",
   "Нет штрафов": "Sin penalizaciones",
-  "Опоздание к подаче": "Recogida tardía"
+  "Опоздание к подаче": "Recogida tardía",
+  "Дополнительное время на подачу (grace), сек": "Tiempo adicional de recogida (grace), s",
+  "Время на погрузку/выгрузку истекло": "Tiempo de carga agotado",
+  "Есть несохранённые изменения — сначала сохраните настройки.": "Hay cambios sin guardar: guarda la configuración primero.",
+  "Действует при включённом переключателе «Редкие события».": "Se aplica con el interruptor «Eventos raros» activado.",
+  "Действует при включённом переключателе «Мульти-стопы».": "Se aplica con el interruptor «Multiparadas» activado."
 }

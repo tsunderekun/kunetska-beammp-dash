@@ -3035,3 +3035,14 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   .p0-missions-chip input { width: 16px; height: 16px; }
   .p0-missions-fields .input-field { min-height: 44px; }
 }
+@media (max-width: 600px) {
+  #p0-missions-kpis.is-empty {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  #p0-missions-kpis.is-empty .stat-card { padding: 8px 10px; }
+  #p0-missions-kpis.is-empty .stat-label { margin-bottom: 2px; }
+  #p0-missions-kpis.is-empty .stat-val { font-size: 16px; }
+  #p0-missions-kpis.is-empty .stat-sub { display: none; }
+}

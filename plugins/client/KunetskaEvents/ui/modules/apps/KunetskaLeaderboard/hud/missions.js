@@ -36,17 +36,28 @@ export function createMissions(core) {
   const profileError = ref(false)
   const pendingFormat = ref('')
   const pendingAcceptId = ref('')
+  const missionActionError = ref('')
+  const missionBrowsing = ref(false)
+  const missionResultScore = ref(0)
+  const missionResultStars = ref(0)
+  const missionResultPenalties = ref([])
+  const missionResultRecorded = ref(false)
 
   const busyFlags = { start: missionBusy, accept: acceptBusy, cancel: cancelBusy, profile: profileBusy }
   const busyTimers = {}
 
   function armBusy(key) {
+    if (key !== 'profile') missionActionError.value = ''
     busyFlags[key].value = true
     clearTimeout(busyTimers[key])
     busyTimers[key] = setTimeout(() => {
       busyTimers[key] = null
       busyFlags[key].value = false
-      if (key === 'profile') profileError.value = true
+      if (key === 'profile') {
+        profileError.value = true
+      } else {
+        missionActionError.value = t('Сервер не ответил — повторите действие', 'Server did not respond — try again')
+      }
       if (key === 'start') pendingFormat.value = ''
       if (key === 'accept') pendingAcceptId.value = ''
     }, 4000)
@@ -204,6 +215,21 @@ export function createMissions(core) {
     return t(e[0], e[1])
   })
 
+  function clearMissionResult() {
+    missionResultRecorded.value = false
+    missionResultScore.value = 0
+    missionResultStars.value = 0
+    missionResultPenalties.value = []
+  }
+
+  const missionResultSummary = computed(() => {
+    if (!missionResultRecorded.value) return ''
+    const base = `${missionResultScore.value} ₽ · ${missionResultStars.value}★`
+    const penalties = missionResultPenalties.value.map(formatPenaltyToken).filter(Boolean)
+    if (!penalties.length) return base
+    return `${base} · ${t('штрафы', 'penalties')}: ${penalties.join(', ')}`
+  })
+
   const PROFILE_REASON_LABELS = Object.assign({
     completed: ['Выполнено', 'Completed'],
     legacy: ['Старые данные', 'Older data'],
@@ -265,14 +291,21 @@ export function createMissions(core) {
 
   function applyMission(payload) {
     if (!payload || typeof payload !== 'object') return
+    missionBrowsing.value = false
+    missionActionError.value = ''
     missionActive.value = payload.active === true && !payload.abandoned && !payload.ended
     if (missionActive.value) {
       missionResult.value = ''
+      clearMissionResult()
     } else if (payload.ended || payload.abandoned) {
       const reason = String(payload.reason || '')
       missionResult.value = reason === 'completed'
         ? ''
         : (MISSION_RESULT_LABELS[reason] ? reason : 'failed')
+      missionResultRecorded.value = true
+      missionResultScore.value = Math.max(0, Math.round(toNumber(payload.score, 0)))
+      missionResultStars.value = Math.max(0, Math.min(5, Math.round(toNumber(payload.stars, 0))))
+      missionResultPenalties.value = parsePenaltyTokens(payload.penalties ?? payload.penalties_list)
     }
     missionFormat.value = String(payload.format || '')
     missionTariff.value = String(payload.tariff || '')
@@ -317,6 +350,10 @@ export function createMissions(core) {
   function applyMissionOffers(payload) {
     if (moduleDisabled()) return
     if (!payload || !Array.isArray(payload.offers)) return
+    missionBrowsing.value = true
+    missionActionError.value = ''
+    missionResult.value = ''
+    clearMissionResult()
     missionPenalties.value = []
     missionWeightKg.value = 0
     missionWaitBonus.value = 0
@@ -348,21 +385,19 @@ export function createMissions(core) {
     if (offersOpen.value) {
       missionActive.value = false
       profileOpen.value = false
-      missionResult.value = ''
     }
   }
 
   function acceptOffer(orderId) {
-    if (moduleDisabled() || acceptBusy.value) return
+    if (moduleDisabled() || acceptBusy.value || cancelBusy.value) return
     pendingAcceptId.value = String(orderId == null ? '' : orderId)
     armBusy('accept')
     engineLua(`ke_mission_accept('${orderId}')`)
   }
 
   function declineOffers() {
-    if (moduleDisabled()) return
-    offersOpen.value = false
-    offersList.value = []
+    if (moduleDisabled() || acceptBusy.value || cancelBusy.value) return
+    // Keep the cards and browsing state until the server confirms the cancel.
     cancelMission()
   }
 
@@ -420,7 +455,9 @@ export function createMissions(core) {
   function startMission(format) {
     if (moduleDisabled() || missionBusy.value) return
     profileOpen.value = false
+    missionBrowsing.value = true
     missionResult.value = ''
+    clearMissionResult()
     missionPenalties.value = []
     missionWeightKg.value = 0
     missionWaitBonus.value = 0
@@ -438,7 +475,7 @@ export function createMissions(core) {
   }
 
   function cancelMission() {
-    if (moduleDisabled() || cancelBusy.value) return
+    if (moduleDisabled() || cancelBusy.value || acceptBusy.value) return
     armBusy('cancel')
     engineLua('ke_mission_cancel()')
   }
@@ -451,9 +488,12 @@ export function createMissions(core) {
     releaseBusy()
     pendingAcceptId.value = ''
     missionActive.value = false
+    missionBrowsing.value = false
+    missionActionError.value = ''
     missionPrompt.value = ''
     missionFare.value = null
     missionResult.value = ''
+    clearMissionResult()
     missionPenalties.value = []
     missionWeightKg.value = 0
     missionWaitBonus.value = 0
@@ -468,9 +508,10 @@ export function createMissions(core) {
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
     missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat, pendingAcceptId,
+    missionActionError, missionBrowsing, missionResultScore, missionResultStars, missionResultPenalties,
     missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-    missionResultLabel, missionPenaltyItems, profileHistory, profileRatesLabel, formatPenaltyToken,
+    missionResultLabel, missionResultSummary, missionPenaltyItems, profileHistory, profileRatesLabel, formatPenaltyToken,
     estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
     formatOfferEta, timerTitle, timerLabel,
     applyMission, applyMissionOffers, applyMissionProfile,

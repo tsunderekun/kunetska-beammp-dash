@@ -123,7 +123,7 @@ class LiveRegionTests(unittest.TestCase):
         self.assertIn("panelInlineError('config'", self.logs)
         self.assertIn("clearInlineError('config')", self.logs)
         p0 = read(JS_DIR / 'p0.js')
-        self.assertIn("if (text && kind === 'error')", p0)
+        self.assertIn("if (text && kind === 'error' && !keepRole)", p0)
         self.assertIn("el.setAttribute('aria-live', 'assertive')", p0)
 
 

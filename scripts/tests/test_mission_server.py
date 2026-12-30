@@ -106,6 +106,13 @@ REQUIRED_PASSES = (
     'chaining_cancel_browsing_releases_reservation',
     'chaining_browse_timeout_releases_reservation',
     'chaining_disconnect_releases_browsing_reservation',
+    'accept_after_browse_timeout_aborts',
+    'accept_after_browse_timeout_releases_chained_reservation',
+    'door_after_load_deadline_times_out_without_bonus',
+    'door_after_active_timeout_times_out',
+    'duel_blocks_solo_missions_and_cancels',
+    'chaining_offer_counts_as_shown',
+    'mission_files_atomic_write_keeps_old_on_failure',
 )
 
 

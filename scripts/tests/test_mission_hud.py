@@ -433,6 +433,9 @@ assert.equal(m.acceptBusy.value, true)
 assert.equal(m.offersOpen.value, true)
 m.acceptOffer('7')
 assert.equal(commands.filter(c => c.startsWith('ke_mission_accept')).length, 1)
+// Decline is ignored while an accept is pending.
+m.declineOffers()
+assert.equal(commands.some(c => c === 'ke_mission_cancel()'), false)
 // A routine refresh that still contains our order keeps the accept lock.
 m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [
   { order_id: 7, passenger: 'A', distance: 100 },
@@ -455,16 +458,23 @@ assert.equal(m.acceptBusy.value, true)
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
 assert.equal(m.acceptBusy.value, false)
 assert.equal(m.offersOpen.value, false)
-m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 100 }] })
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: '1', passenger: 'A', distance: 100 }] })
 m.declineOffers()
-assert.equal(m.offersOpen.value, false)
-assert.deepEqual(m.offersList.value, [])
+// Decline sends the cancel but keeps offers clickable-blocked until the server answers.
+assert.equal(m.offersOpen.value, true)
+assert.equal(m.offersList.value.length, 1)
 assert.equal(commands.at(-1), 'ke_mission_cancel()')
+assert.equal(m.cancelBusy.value, true)
+const acceptsBeforeCancel = commands.filter(c => c.startsWith('ke_mission_accept')).length
+m.acceptOffer('1')
+assert.equal(commands.filter(c => c.startsWith('ke_mission_accept')).length, acceptsBeforeCancel)
+m.declineOffers()
 m.cancelMission()
 assert.equal(commands.filter(c => c === 'ke_mission_cancel()').length, 1)
-assert.equal(m.cancelBusy.value, true)
 m.applyMission({ active: false, abandoned: true })
 assert.equal(m.cancelBusy.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
 m.requestProfile()
 assert.equal(commands.at(-1), 'ke_mission_profile()')
 assert.equal(m.profileBusy.value, true)
@@ -479,6 +489,77 @@ assert.equal(m.profileData.value.total, 1)
 m.profileOpen.value = true
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
 assert.equal(m.profileOpen.value, false)
+
+// Action timeout: 4 s unlocks, sets localized error; new action/event clears it.
+m.clearMissionUi()
+const realSetTimeout = globalThis.setTimeout
+const realClearTimeout = globalThis.clearTimeout
+let timeoutFn = null
+let timeoutMs = 0
+globalThis.setTimeout = (fn, ms) => { timeoutFn = fn; timeoutMs = ms; return 123 }
+globalThis.clearTimeout = () => {}
+lang = 'en'
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: '9', passenger: 'A', distance: 100 }] })
+m.acceptOffer('9')
+assert.equal(timeoutMs, 4000)
+timeoutFn()
+assert.equal(m.acceptBusy.value, false)
+assert.equal(m.pendingAcceptId.value, '')
+assert.equal(m.missionActionError.value, 'Server did not respond — try again')
+// A server event clears the error.
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: '9', passenger: 'A', distance: 100 }] })
+assert.equal(m.missionActionError.value, '')
+m.declineOffers()
+timeoutFn()
+assert.equal(m.cancelBusy.value, false)
+assert.equal(m.missionActionError.value, 'Server did not respond — try again')
+lang = 'ru'
+m.startMission('taxi')
+assert.equal(m.missionActionError.value, '')
+timeoutFn()
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.missionActionError.value, 'Сервер не ответил — повторите действие')
+m.clearMissionUi()
+assert.equal(m.missionActionError.value, '')
+lang = 'en'
+globalThis.setTimeout = realSetTimeout
+globalThis.clearTimeout = realClearTimeout
+
+// Browsing state and completed-trip summary.
+m.clearMissionUi()
+assert.equal(m.missionBrowsing.value, false)
+m.startMission('taxi')
+assert.equal(m.missionBrowsing.value, true)
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [] })
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.offersOpen.value, false)
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+assert.equal(m.missionBrowsing.value, false)
+m.applyMission({ active: false, ended: true, reason: 'completed', score: 128, stars: 5, penalties: 'damage:5;late:1' })
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionResultScore.value, 128)
+assert.equal(m.missionResultStars.value, 5)
+assert.deepEqual(m.missionResultPenalties.value, ['damage:5', 'late:1'])
+assert.equal(m.missionResultLabel.value, '')
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★ · penalties: Damage: 5, Late: 1')
+lang = 'ru'
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★ · штрафы: Урон: 5, Опоздание: 1')
+lang = 'en'
+// New offers/start clear the previous result and resume browsing.
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [] })
+assert.equal(m.missionResultSummary.value, '')
+assert.equal(m.missionBrowsing.value, true)
+m.applyMission({ active: false, abandoned: true, reason: 'timeout' })
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionResultSummary.value, '0 ₽ · 0★')
+m.startMission('taxi')
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.missionResultSummary.value, '')
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [] })
+m.applyMission({ active: false, ended: true, reason: 'failed', score: 0, stars: 0 })
+assert.equal(m.missionResultSummary.value, '0 ₽ · 0★')
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [] })
+assert.equal(m.missionResultSummary.value, '')
 
 // clearMissionUi wipes every mission surface and pending flag.
 m.applyMission({
@@ -503,6 +584,9 @@ assert.equal(m.missionPrompt.value, '')
 assert.deepEqual(m.missionPenalties.value, [])
 assert.equal(m.profileOpen.value, false)
 assert.equal(m.pendingFormat.value, '')
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionActionError.value, '')
+assert.equal(m.missionResultSummary.value, '')
 for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
   assert.equal(m[flag].value, false, flag)
 }
@@ -602,7 +686,8 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
             '{{ passengerLabel }}',
             ':title="offer.passenger"',
             'v-if="fareAvailable"',
-            '<p class="km-result" role="status">{{ missionResultLabel }}</p>',
+            '<p v-if="missionResultLabel || missionResultSummary" class="km-result" role="status">',
+            '{{ missionResultSummary }}',
             "{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★",
             'class="km-urgent"',
             'class="km-sat"',
@@ -629,6 +714,36 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
         self.assertNotIn('v-if="promptLabel"', self.template)
         self.assertNotIn('ВЫБЕРИТЕ ЗАКАЗ', self.vue)
         self.assertNotIn('ПРОФИЛЬ ТАКСИСТА', self.vue)
+
+    def test_browsing_timeout_and_accessibility_markup(self):
+        for marker in (
+            'class="km-action-error" role="status"',
+            "t('Поиск заказа…', 'Searching for an order…')",
+            'class="km-browse-status" role="status"',
+            ':disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission"',
+            ':key="offer.orderId || offer.index"',
+            ':disabled="acceptBusy || cancelBusy"',
+            'class="km-history-stars" role="img"',
+            ':aria-label="t(`${h.stars} из 5 звёзд`, `${h.stars} of 5 stars`)"',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.template)
+        for marker in ('missionBrowsing', 'missionActionError', 'missionResultSummary',
+                       "t('Сервер не ответил — повторите действие', 'Server did not respond — try again')"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.missions_source)
+        for marker in ('.km-action-error', '.km-browse-status', '.km-result-sum'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.style)
+
+    def test_touch_targets_and_wrapped_offer_route(self):
+        radio = self._block(self.style, '.km-radio-btn')
+        self.assertIn('min-width: 44px;', radio)
+        self.assertIn('min-height: 44px;', radio)
+        route = self._block(self.style, '.km-offer-route')
+        self.assertIn('overflow-wrap: anywhere;', route)
+        self.assertIn('-webkit-line-clamp: 2;', route)
+        self.assertNotIn('white-space: nowrap;', route)
 
     def test_apply_modules_and_watch_guard(self):
         start = self.script.index('function applyModules(payload)')

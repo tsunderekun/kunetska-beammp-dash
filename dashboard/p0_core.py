@@ -97,8 +97,9 @@ def _init_db(db_path):
               starts_at INTEGER, ends_at INTEGER, active INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS season_points (
-              season_id INTEGER, pid INTEGER, points INTEGER DEFAULT 0,
-              PRIMARY KEY (season_id, pid)
+              season_id INTEGER, pid INTEGER, name TEXT NOT NULL DEFAULT '',
+              points INTEGER DEFAULT 0,
+              PRIMARY KEY (season_id, name)
             );
             CREATE TABLE IF NOT EXISTS audit (
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, user TEXT,
@@ -160,6 +161,33 @@ def _init_db(db_path):
         mission_cols = {row['name'] for row in conn.execute('PRAGMA table_info(mission_results)')}
         if 'penalties' not in mission_cols:
             conn.execute("ALTER TABLE mission_results ADD COLUMN penalties TEXT DEFAULT ''")
+        season_point_cols = {row['name'] for row in conn.execute(
+            'PRAGMA table_info(season_points)')}
+        if 'name' not in season_point_cols:
+            # Season points are keyed by the stable driver name, not the
+            # reusable BeamMP pid. Migrate legacy pid-keyed rows and keep
+            # their points; fall back to the latest known mission/player name
+            # or the pid string.
+            conn.execute('ALTER TABLE season_points RENAME TO season_points_legacy')
+            conn.execute('''CREATE TABLE season_points (
+                season_id INTEGER, pid INTEGER, name TEXT NOT NULL DEFAULT '',
+                points INTEGER DEFAULT 0,
+                PRIMARY KEY (season_id, name)
+            )''')
+            conn.execute('''INSERT OR REPLACE INTO season_points(season_id,pid,name,points)
+                SELECT sp.season_id, sp.pid,
+                       COALESCE(
+                         NULLIF(TRIM((SELECT mr.name FROM mission_results mr
+                           WHERE mr.pid=sp.pid AND mr.name IS NOT NULL
+                             AND TRIM(mr.name)<>''
+                           ORDER BY mr.ts DESC, mr.id DESC LIMIT 1)), ''),
+                         NULLIF(TRIM((SELECT pl.name FROM players pl
+                           WHERE pl.pid=sp.pid AND pl.name IS NOT NULL
+                             AND TRIM(pl.name)<>'')), ''),
+                         CAST(sp.pid AS TEXT)),
+                       sp.points
+                  FROM season_points_legacy sp''')
+            conn.execute('DROP TABLE season_points_legacy')
         event_cols = {row['name'] for row in conn.execute('PRAGMA table_info(race_events)')}
         if 'kind' not in event_cols:
             conn.execute("ALTER TABLE race_events ADD COLUMN kind TEXT NOT NULL DEFAULT 'race'")

@@ -20,6 +20,7 @@ SUSPICION_MEDIAN_RATIO = 0.5
 SUSPICION_MIN_PARTICIPANTS = 2
 SUSPICION_CUTS = 2
 SUSPICION_RESETS = 10
+MAX_SEASON_ID = 9223372036854775807
 MISSION_PENALTIES_MAX_LENGTH = 200
 MISSION_PENALTY_TOKEN_MAX_LENGTH = 64
 _MISSION_PENALTY_TOKEN_RE = re.compile(r'[a-z][a-z_]*(?::\d+(?:\.\d+)?%?)?')
@@ -130,16 +131,18 @@ def _update_suspicion(conn, race_id):
 
 def _rebuild_season_points(conn, season_id):
     conn.execute('DELETE FROM season_points WHERE season_id=?', (season_id,))
-    conn.execute('''INSERT INTO season_points(season_id,pid,points)
-        SELECT ?,pid,COALESCE(SUM(score),0) FROM (
-            SELECT rr.pid AS pid,rr.score AS score
+    conn.execute('''INSERT INTO season_points(season_id,pid,name,points)
+        SELECT ?,MAX(pid),name,COALESCE(SUM(score),0) FROM (
+            SELECT COALESCE(NULLIF(TRIM(rr.name),''),CAST(rr.pid AS TEXT)) AS name,
+                   rr.pid AS pid,rr.score AS score
               FROM race_results rr JOIN races r ON r.id=rr.race_id
              WHERE r.season_id=? AND rr.pid IS NOT NULL
             UNION ALL
-            SELECT mr.pid AS pid,mr.score AS score
+            SELECT COALESCE(NULLIF(TRIM(mr.name),''),CAST(mr.pid AS TEXT)) AS name,
+                   mr.pid AS pid,mr.score AS score
               FROM mission_results mr
              WHERE mr.season_id=? AND mr.pid IS NOT NULL
-        ) GROUP BY pid''', (season_id, season_id, season_id))
+        ) GROUP BY name''', (season_id, season_id, season_id))
 
 
 def _touch_player(conn, pid, name, ts):
@@ -359,7 +362,7 @@ def register_history_routes(app, runtime):
                 season_id = int(raw_season)
             except (TypeError, ValueError, OverflowError):
                 return core._response_error('season_id must be a positive integer', 400)
-            if season_id < 1:
+            if season_id < 1 or season_id > MAX_SEASON_ID:
                 return core._response_error('season_id must be a positive integer', 400)
         summary = {'total': 0, 'completed': 0, 'failed': 0,
                    'earned': 0, 'avg_stars': 0, 'avg_distance': 0, 'drivers': 0}
@@ -383,7 +386,7 @@ def register_history_routes(app, runtime):
                     # matching the driver profile in /api/p0/leaderboard.
                     "COALESCE(AVG(stars), 0) AS avg_stars, "
                     "COALESCE(AVG(distance), 0) AS avg_distance, "
-                    "COUNT(DISTINCT pid) AS drivers "
+                    "COUNT(DISTINCT COALESCE(NULLIF(TRIM(name),''),CAST(pid AS TEXT))) AS drivers "
                     "FROM mission_results" + where, params).fetchone()
                 summary = {
                     'total': int(row['total'] or 0),
@@ -400,17 +403,17 @@ def register_history_routes(app, runtime):
                                  if 'penalties' in mission_cols else "''")
                 if summary['total']:
                     for item in conn.execute(
-                            "SELECT pid, "
-                            "(SELECT name FROM mission_results latest WHERE latest.pid=m.pid "
-                            "ORDER BY latest.ts DESC, latest.id DESC LIMIT 1) AS name, "
+                            "SELECT MAX(pid) AS pid, "
+                            "COALESCE(NULLIF(TRIM(name),''),CAST(pid AS TEXT)) AS driver_name, "
                             "COUNT(*) AS missions, COALESCE(SUM(score), 0) AS score, "
                             "COALESCE(AVG(stars), 0) AS avg_stars "
                             "FROM mission_results m" + where +
-                            " GROUP BY pid ORDER BY SUM(score) DESC, COUNT(*) DESC, name COLLATE NOCASE ASC "
+                            " GROUP BY COALESCE(NULLIF(TRIM(name),''),CAST(pid AS TEXT)) "
+                            "ORDER BY SUM(score) DESC, COUNT(*) DESC, driver_name COLLATE NOCASE ASC "
                             "LIMIT 10", params):
                         top_drivers.append({
                             'pid': item['pid'],
-                            'name': item['name'] or str(item['pid']),
+                            'name': item['driver_name'] or str(item['pid']),
                             'missions': int(item['missions'] or 0),
                             'score': int(round(float(item['score'] or 0))),
                             'avg_stars': round(float(item['avg_stars'] or 0), 1),
@@ -495,6 +498,8 @@ def register_history_routes(app, runtime):
     @runtime.p0_endpoint(requires_history=True)
     def p0_leaderboard():
         season_id = request.args.get('season_id', type=int)
+        if season_id is not None and (season_id < 1 or season_id > MAX_SEASON_ID):
+            return core._response_error('season_id must be a positive integer', 400)
         with core._connect(db_path) as conn:
             if season_id is None:
                 active = conn.execute('SELECT id FROM seasons WHERE active=1').fetchone()
@@ -510,8 +515,11 @@ def register_history_routes(app, runtime):
                     ) s ON s.pid=p.pid
                     GROUP BY p.pid,p.name ORDER BY points DESC LIMIT 500''')
             else:
-                rows = conn.execute('''SELECT sp.pid,p.name,sp.points FROM season_points sp
-                    LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=? ORDER BY sp.points DESC,p.name LIMIT 500''', (season_id,))
+                rows = conn.execute('''SELECT sp.pid,
+                    COALESCE(NULLIF(TRIM(sp.name),''),p.name,CAST(sp.pid AS TEXT)) AS name,
+                    sp.points FROM season_points sp
+                    LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=?
+                    ORDER BY sp.points DESC,name LIMIT 500''', (season_id,))
             leaderboard = [dict(row) for row in rows]
         return jsonify({'success': True, 'season_id': season_id, 'leaderboard': leaderboard})
 

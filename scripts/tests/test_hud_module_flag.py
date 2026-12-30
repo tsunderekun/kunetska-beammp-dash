@@ -32,7 +32,7 @@ class HudModuleFlagTests(unittest.TestCase):
         self.assertIn("t('Соло-миссии отключены', 'Solo missions are disabled')", template)
         self.assertIn('<template v-if="modulesMissions && offersOpen && offersList.length > 0">', template)
         self.assertIn('<template v-else-if="modulesMissions && missionActive">', template)
-        self.assertIn('<div v-if="modulesMissions" class="kl-work-actions">', template)
+        self.assertIn('<div v-if="modulesMissions && !missionBrowsing" class="kl-work-actions">', template)
 
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_disable_keeps_active_prompts_and_drops_stale_overlays(self):

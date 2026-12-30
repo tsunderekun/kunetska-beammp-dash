@@ -12352,6 +12352,42 @@ function KE.mission.loadRoutes()
     f:close()
 end
 
+function KE.mission.logIoError(stage, err)
+    pcall(function()
+        print("[KunetskaEvents] " .. tostring(stage) .. ": " .. tostring(err))
+    end)
+end
+
+function KE.mission.writeFileAtomic(target, content)
+    local tmp = KE.io.tmpPathFor(target)
+    if not tmp then return false, "tmp path unavailable" end
+    local f = io.open(tmp, "w")
+    if not f then return false, "open failed" end
+    local wok, wrote, werr = pcall(f.write, f, content)
+    if not wok then wrote, werr = nil, wrote end
+    if not wrote then
+        pcall(f.close, f)
+        pcall(os.remove, tmp)
+        KE.mission.logIoError("write " .. tostring(target), werr)
+        return false, werr
+    end
+    local cok, closed, cerr = pcall(f.close, f)
+    if not cok then closed, cerr = nil, closed end
+    if not closed then
+        pcall(os.remove, tmp)
+        KE.mission.logIoError("close " .. tostring(target), cerr)
+        return false, cerr
+    end
+    local rok, renamed, rerr = pcall(os.rename, tmp, target)
+    if not rok then renamed, rerr = nil, renamed end
+    if not renamed then
+        pcall(os.remove, tmp)
+        KE.mission.logIoError("rename " .. tostring(target), rerr)
+        return false, rerr
+    end
+    return true
+end
+
 function KE.mission.persistRoutes()
     local ids = {}
     for id in pairs(state.mission_routes or {}) do ids[#ids + 1] = id end
@@ -12368,20 +12404,9 @@ function KE.mission.persistRoutes()
                 math.floor(r.created_at or 0), tostring(r.map_key or ""):gsub("[|\r\n]", ""))
         end
     end
-    local tmp = KE.io.tmpPathFor(KE.files.MISSION_ROUTES_FILE)
-    if not tmp then return false end
-    local f = io.open(tmp, "w")
-    if not f then return false end
-    f:write(table.concat(rows, "\n") .. (#rows > 0 and "\n" or ""))
-    f:close()
-    if not os.rename(tmp, KE.files.MISSION_ROUTES_FILE) then
-        os.remove(KE.files.MISSION_ROUTES_FILE)
-        if not os.rename(tmp, KE.files.MISSION_ROUTES_FILE) then
-            os.remove(tmp)
-            return false
-        end
-    end
-    return true
+    local content = table.concat(rows, "\n") .. (#rows > 0 and "\n" or "")
+    local ok = KE.mission.writeFileAtomic(KE.files.MISSION_ROUTES_FILE, content)
+    return ok == true
 end
 
 function KE.mission.addRoute(route)
@@ -12944,8 +12969,6 @@ function KE.mission.loadStats()
 end
 
 function KE.mission.persistStats()
-    local tmp = KE.io.tmpPathFor(KE.files.MISSION_STATS_FILE)
-    if not tmp then return false end
     local names = {}
     for name in pairs(state.mission_stats or {}) do names[#names + 1] = name end
     table.sort(names)
@@ -12965,16 +12988,10 @@ function KE.mission.persistStats()
                 math.floor(tonumber(st.cancel_client) or 0))
         end
     end
-    local f = io.open(tmp, "w")
-    if not f then return false end
-    f:write('{"records":[\n' .. table.concat(rows, ",\n") .. '\n]}\n')
-    f:close()
-    if not os.rename(tmp, KE.files.MISSION_STATS_FILE) then
-        os.remove(KE.files.MISSION_STATS_FILE)
-        if not os.rename(tmp, KE.files.MISSION_STATS_FILE) then
-            os.remove(tmp)
-            return false
-        end
+    local content = '{"records":[\n' .. table.concat(rows, ",\n") .. '\n]}\n'
+    if not KE.mission.writeFileAtomic(KE.files.MISSION_STATS_FILE, content) then
+        state.mission_stats_dirty = true
+        return false
     end
     state.mission_stats_dirty = false
     state.mission_stats_flush_at = 0
@@ -13141,6 +13158,43 @@ function KE.mission.sendState(pid, m, now)
         math.floor(tonumber(m.wait_bonus) or 0)))
 end
 
+function KE.mission.checkExpired(pid, m, now)
+    if type(m) ~= "table" then return false end
+    now = tonumber(now) or os.time()
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    if m.stage == "browsing" then
+        local startedAt = tonumber(m.started_at) or now
+        local offerTimeout = tonumber(m.offer_timeout) or tonumber(cfg.offer_timeout)
+            or KE.const.MISSION_OFFER_TIMEOUT or 90
+        if now - startedAt > offerTimeout then
+            KE.mission.releaseReservation(pid, m)
+            state.missions[pid] = nil
+            KE.mission.send(pid, "abandoned|browse_timeout")
+            return true
+        end
+        return false
+    end
+    if m.stage == "to_pickup" and m.wait_deadline and now > m.wait_deadline then
+        KE.mission.send(pid, "abandoned|wait_timeout")
+        KE.mission.finish(pid, "wait_timeout", true)
+        return true
+    end
+    if (m.stage == "loading" or m.stage == "unloading")
+        and m.load_deadline and now > m.load_deadline then
+        KE.mission.send(pid, "abandoned|load_timeout")
+        KE.mission.finish(pid, "load_timeout", true)
+        return true
+    end
+    local startedAt = tonumber(m.accepted_at) or tonumber(m.started_at) or now
+    local activeTimeout = tonumber(m.active_timeout) or tonumber(cfg.active_timeout)
+        or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
+    if now - startedAt > activeTimeout then
+        KE.mission.finish(pid, "timeout", true)
+        return true
+    end
+    return false
+end
+
 function KE.mission.finish(pid, reason, zero)
     local m = state.missions[pid]
     if not m then return end
@@ -13248,6 +13302,7 @@ function KE.mission.finish(pid, reason, zero)
             chained_order_id = chainedOrder.id,
         }
         state.missions[pid] = nextM
+        KE.mission.addStatCounter(KE.mission.playerKey(pid), "offers_shown", 1, false)
         KE.mission.sendOffers(pid, nextM)
     end
 end
@@ -13257,6 +13312,18 @@ function KE.mission.tick()
     if state.mission_stats_dirty
         and os.time() >= (tonumber(state.mission_stats_flush_at) or 0) then
         KE.mission.persistStats()
+    end
+    if KE.duelState and KE.duelState.active then
+        local d1, d2 = KE.duelState.p1, KE.duelState.p2
+        local cancelAll = (d1 == nil and d2 == nil)
+        for pid in pairs(state.missions or {}) do
+            if cancelAll or (d1 ~= nil and pid == d1) or (d2 ~= nil and pid == d2) then
+                KE.mission.releaseReservation(pid, state.missions[pid])
+                state.missions[pid] = nil
+                KE.mission.send(pid, "abandoned|abandoned")
+            end
+        end
+        if not next(state.missions or {}) then return end
     end
     local phase = tostring(state.phase or "")
     if phase == "ready" or phase == "countdown" or phase == "racing" then
@@ -13336,6 +13403,10 @@ end
 function ke_onMissionStart(playerID, data)
     if not moduleFlags.missions then return end
     KE.mission.loadConfig()
+    if KE.duelState and KE.duelState.active then
+        MP.SendChatMessage(playerID, T("Соло-миссии недоступны во время дуэли.", "Solo missions are unavailable during a duel."))
+        return
+    end
     local phase = tostring(state.phase or "")
     if (phase == "ready" or phase == "countdown" or phase == "racing")
         and state.participants and state.participants[playerID] then
@@ -13527,6 +13598,7 @@ function ke_onMissionAccept(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m or m.stage ~= "browsing" then return end
+    if KE.mission.checkExpired(playerID, m) then return end
     local orderId = tonumber(data)
     if not orderId or orderId ~= math.floor(orderId) or orderId <= 0 then return end
     local mapKey = KE.mission.currentMapKey()
@@ -13586,13 +13658,9 @@ function ke_onMissionArrive(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
+    if KE.mission.checkExpired(playerID, m) then return end
     if m.stage ~= "to_pickup" and m.stage ~= "to_dropoff" then return end
     local now = os.time()
-    if m.stage == "to_pickup" and m.wait_deadline and now > m.wait_deadline then
-        KE.mission.send(playerID, "abandoned|wait_timeout")
-        KE.mission.finish(playerID, "wait_timeout", true)
-        return
-    end
     local parts = KE.mission.split(data)
     local x = finiteNum(parts[1], -1e6, 1e6)
     local y = finiteNum(parts[2], -1e6, 1e6)
@@ -13737,6 +13805,7 @@ function ke_onMissionDoor(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
+    if KE.mission.checkExpired(playerID, m) then return end
     local action = tostring(data or ""):lower()
     local inStage = m.stage == "loading" or m.stage == "unloading"
     if action == "open" then
@@ -13810,8 +13879,16 @@ function ke_onMissionDoor(playerID, data)
         local tripSec = math.floor(tonumber(m.trip_limit) or 0)
         if type(m.legs) == "table" and m.legs[1] then
             local leg = m.legs[1]
+            local label = tostring(leg.label or "")
+            if (tonumber(m.leg_index) or 1) < #m.legs then
+                if label == "" then
+                    label = T("Промежуточная остановка", "Intermediate stop")
+                else
+                    label = T("Промежуточная остановка: ", "Intermediate stop: ") .. label
+                end
+            end
             KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
-                leg.x or 0, leg.y or 0, leg.z or 0, tostring(leg.label or ""), tripSec))
+                leg.x or 0, leg.y or 0, leg.z or 0, label, tripSec))
         else
             local targetDrop = m.dropoff or { x = 0, y = 0, z = 0 }
             KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
