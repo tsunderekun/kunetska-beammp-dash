@@ -1645,7 +1645,7 @@
   "Резкое вождение": "Ruckartige Fahrweise",
   "Нет штрафов": "Keine Strafen",
   "Опоздание к подаче": "Verspätete Abholung",
-  "Дополнительное время на подачу (grace), сек": "Zusätzliche Abholzeit (Grace), Sek.",
+  "Grace-период подачи, сек": "Grace-Zeit Abholung, Sek.",
   "Время на погрузку/выгрузку истекло": "Ladezeit abgelaufen",
   "Есть несохранённые изменения — сначала сохраните настройки.": "Es gibt ungespeicherte Änderungen — speichern Sie zuerst die Einstellungen.",
   "Действует при включённом переключателе «Редкие события».": "Gilt bei eingeschaltetem Schalter „Seltene Ereignisse“.",
@@ -1658,5 +1658,14 @@
   "Не удалось загрузить карточку водителя.": "Fahrerkarte konnte nicht geladen werden.",
   "История водителей недоступна: модуль истории выключен или нет доступа.": "Fahrerhistorie ist nicht verfügbar: Das Historienmodul ist deaktiviert oder der Zugriff wurde verweigert.",
   "Нет связи с сервером. Проверьте подключение и повторите.": "Keine Verbindung zum Server. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
-  "Очки гонок": "Rennpunkte"
+  "Очки гонок": "Rennpunkte",
+  "Настройка класса машины": "Fahrzeugklasse einstellen",
+  "Настройка": "Einstellungen",
+  "Настроить класс для работы": "Klasse für Arbeit festlegen",
+  "Закрыть окно настройки класса": "Klasseneinstellungen schließen",
+  "Класс для работы": "Klasse für Arbeit",
+  "Определённый класс": "Erkannte Klasse",
+  "Переопределение класса действует только на соло-миссии.": "Die Klassenüberschreibung gilt nur für Solo-Missionen.",
+  "Авто: {value}": "Automatisch: {value}",
+  "Вручную: {value}": "Manuell: {value}"
 }

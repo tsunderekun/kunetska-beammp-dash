@@ -1274,7 +1274,7 @@ html[data-theme="liquid-glass"] :is(.card, .modal-card, .sidebar, .status-rail, 
   .p0-calendar-card,
   .p0-kpi,
   .p0-card-fact,
-  .p0-missions-mod-row,
+  .p0-missions-mod-card,
   .p0-user-row
 ) {
   background-color: var(--glass-fill-raise);
@@ -1486,7 +1486,7 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
     .ev-info-card,
     .ev-fieldset,
     .p0-missions-fieldset,
-    .p0-missions-mod-row,
+    .p0-missions-mod-card,
     .ev-preset-card,
     .ev-rule,
     .ev-pool-filters,
@@ -3393,7 +3393,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .p0-calendar-empty, .race-preset-empty, .p0-empty-banner) {
   border-radius: var(--radius-panel);
 }
-:where(.time-preset-card, .time-control-block, .ev-info-card, .ev-fieldset, .p0-missions-fieldset, .p0-missions-mod-row, .ev-rule, .ev-secondary,
+:where(.time-preset-card, .time-control-block, .ev-info-card, .ev-fieldset, .p0-missions-fieldset, .p0-missions-mod-card, .ev-rule, .ev-secondary,
   .ev-preset-card, .p0-kpi, .p0-card-fact, .p0-card-note,
   .p0-participant-row, .p0-user-row, .p0-warn, .race-preset-card, .p0-calendar-card,
   .p0-calendar-date, .p0-calendar-error, .filter-tabs, .chat-item, .sidebar-toggle-btn,

@@ -1645,7 +1645,7 @@
   "Резкое вождение": "Conduite brusque",
   "Нет штрафов": "Aucune pénalité",
   "Опоздание к подаче": "Prise en charge tardive",
-  "Дополнительное время на подачу (grace), сек": "Délai supplémentaire de prise en charge (grace), s",
+  "Grace-период подачи, сек": "Délai de grâce, s",
   "Время на погрузку/выгрузку истекло": "Délai de chargement expiré",
   "Есть несохранённые изменения — сначала сохраните настройки.": "Des modifications ne sont pas enregistrées — enregistrez d'abord les paramètres.",
   "Действует при включённом переключателе «Редкие события».": "S'applique lorsque l'interrupteur « Événements rares » est activé.",
@@ -1658,5 +1658,14 @@
   "Не удалось загрузить карточку водителя.": "Impossible de charger la fiche du conducteur.",
   "История водителей недоступна: модуль истории выключен или нет доступа.": "L'historique des conducteurs est indisponible : le module d'historique est désactivé ou l'accès est refusé.",
   "Нет связи с сервером. Проверьте подключение и повторите.": "Aucune connexion au serveur. Vérifiez votre connexion et réessayez.",
-  "Очки гонок": "Points de course"
+  "Очки гонок": "Points de course",
+  "Настройка класса машины": "Réglage de la classe du véhicule",
+  "Настройка": "Réglage",
+  "Настроить класс для работы": "Définir la classe pour le travail",
+  "Закрыть окно настройки класса": "Fermer le réglage de classe",
+  "Класс для работы": "Classe pour le travail",
+  "Определённый класс": "Classe détectée",
+  "Переопределение класса действует только на соло-миссии.": "Le remplacement de classe s'applique uniquement aux missions solo.",
+  "Авто: {value}": "Automatique : {value}",
+  "Вручную: {value}": "Défini manuellement : {value}"
 }

@@ -80,7 +80,16 @@ NEW_KEYS = (
     'Таймер погрузки/выгрузки, сек',
     'Доп. время на маршрут, сек',
     'Окно рейтинга, миссий',
-    'Дополнительное время на подачу (grace), сек',
+    'Grace-период подачи, сек',
+    'Настройка класса машины',
+    'Настройка',
+    'Настроить класс для работы',
+    'Закрыть окно настройки класса',
+    'Класс для работы',
+    'Определённый класс',
+    'Переопределение класса действует только на соло-миссии.',
+    'Авто: {value}',
+    'Вручную: {value}',
     'Удержание за опоздание, %',
     'Бесплатное ожидание, сек',
     'Плата за ожидание, ₽/сек',
@@ -1651,7 +1660,12 @@ class MissionsMarkupTests(unittest.TestCase):
         nav = self.html[nav_start:self.html.index('</nav>', nav_start)]
         self.assertLess(nav.index('id="nav-tab-missions"'),
                         nav.index('id="nav-tab-mission-settings"'))
-        self.assertLess(nav.index('id="nav-tab-mission-settings"'),
+        work_title = nav.index('>Работа</div>')
+        stats_title = nav.index('>Статистика</div>')
+        self.assertLess(work_title, nav.index('id="nav-tab-missions"'))
+        self.assertLess(nav.index('id="nav-tab-mission-settings"'), stats_title)
+        self.assertLess(stats_title, nav.index('id="nav-tab-history"'))
+        self.assertLess(nav.index('id="nav-tab-history"'),
                         nav.index('id="nav-tab-telemetry"'))
         settings_nav = nav[nav.index('id="nav-tab-mission-settings"'):]
         settings_nav = settings_nav[:settings_nav.index('</button>')]
@@ -1694,7 +1708,8 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('data-i18n="Тарифы, штрафы и таймеры"', self.settings_pane)
         self.assertIn('data-i18n="Редкие события и цепочки"', self.settings_pane)
         self.assertIn('data-i18n="Настройки работы"', self.settings_pane)
-        self.assertIn('data-i18n="Дополнительное время на подачу (grace), сек"', self.settings_pane)
+        self.assertIn('data-i18n="Grace-период подачи, сек"', self.settings_pane)
+        self.assertNotIn('Дополнительное время на подачу (grace), сек', self.html)
         self.assertNotIn('Дедлайн подачи, сек', self.html)
         self.assertIn('title="Действует при включённом переключателе «Редкие события»."',
                       self.settings_pane)
@@ -2577,7 +2592,7 @@ global.document = {
   getElementById: el,
   querySelectorAll: function (sel) {
     if (sel === '.p0-missions-class-chk') return [chip]
-    if (sel === '.p0-missions-mod-select') return [modSel]
+    if (sel === '.p0-missions-mod-open') return [modSel]
     if (sel.indexOf('data-group="taxi"') !== -1) return selected.taxi
     if (sel.indexOf('data-group="delivery"') !== -1) return selected.delivery
     return []
@@ -2884,6 +2899,358 @@ const state = P0._state
                 capture_output=True, encoding='utf-8', timeout=15)
             self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_mod_class_cards_modal_and_field_alignment_markup(self):
+        modal_start = self.html.index('id="p0MissionsModModal"')
+        modal = self.html[modal_start:self.html.index('<!-- P0: CONFIRMATION MODAL')]
+        self.assertIn('role="dialog" aria-modal="true" aria-labelledby="p0-missions-mod-title"', modal)
+        self.assertIn('aria-describedby="p0-missions-mod-hint"', modal)
+        for element_id in (
+            'p0-missions-mod-title', 'p0-missions-mod-close', 'p0-missions-mod-preview',
+            'p0-missions-mod-name', 'p0-missions-mod-zip', 'p0-missions-mod-detected',
+            'p0-missions-mod-select', 'p0-missions-mod-hint', 'p0-missions-mod-reset',
+            'p0-missions-mod-cancel', 'p0-missions-mod-apply',
+        ):
+            with self.subTest(modal_id=element_id):
+                self.assertIn('id="%s"' % element_id, modal)
+        for text in (
+            'Настройка класса машины', 'Класс для работы', 'Определённый класс',
+            'Переопределение класса действует только на соло-миссии.',
+            'Сбросить', 'Отмена', 'Применить',
+        ):
+            with self.subTest(modal_i18n=text):
+                self.assertIn('data-i18n="%s"' % text, modal)
+        self.assertIn('data-i18n-aria="Закрыть окно настройки класса"', modal)
+        self.assertIn('role="list" aria-label="Классы модовых машин"', self.settings_pane)
+
+        render_start = self.p0.index('function p0MissionsCardHtml(')
+        render_block = self.p0[render_start:self.p0.index('function p0MissionsSetOverride(', render_start)]
+        for marker in (
+            "'/api/mods/preview?file=' + encodeURIComponent(zip) + '&variant=thumb'",
+            "'/static/img/placeholder-mod.svg'",
+            'class="p0-missions-mod-card"',
+            'role="listitem"',
+            'width="56" height="32"',
+            'data-p0-mission-mod-open="',
+            "p0T('Настроить класс для работы') + ': ' + name",
+            "p0T('Настройка')",
+            "p0T('{value} конф.')",
+            "p0T('Авто: {value}')",
+            "p0T('Вручную: {value}')",
+            'p0Esc(previewSrc)',
+            'p0Esc(model)',
+            'p0Esc(name)',
+            "p0Esc(zip || '—')",
+        ):
+            with self.subTest(card_marker=marker):
+                self.assertIn(marker, render_block)
+        self.assertIn('onerror=', render_block)
+
+        modal_js_start = self.p0.index('function p0MissionsSetOverride(')
+        modal_js = self.p0[modal_js_start:self.p0.index('function p0LoadMissionsConfig(', modal_js_start)]
+        for marker in (
+            "p0T('Авто (определённый класс)') + ': ' + detected",
+            'p0SetModalOpen(modal, true)',
+            'p0InertBackground(modal)',
+            'p0RestoreBackground()',
+            'state.missionsModOverrides[key] = value ? String(value) : \'\'',
+            'p0RefreshMissionsModCards()',
+        ):
+            with self.subTest(modal_js_marker=marker):
+                self.assertIn(marker, modal_js)
+        self.assertIn("var opener = target.closest('[data-p0-mission-mod-open]');", self.p0)
+        self.assertIn("if (missionsModEl && p0ModalIsOpen(missionsModEl)) {", self.p0)
+        self.assertIn("if (event.target === missionsModModalEl) p0CloseMissionsModModal();", self.p0)
+        self.assertIn("event.key !== 'Tab'", self.p0)
+        self.assertIn("var overrides = {};", self.p0)
+        self.assertIn("else delete overrides[key];", self.p0)
+
+        fields_css = self.css[self.css.index('.p0-missions-fields {'):]
+        fields_css = fields_css[:fields_css.index('}')]
+        self.assertIn('align-items: end;', fields_css)
+        field_css = self.css[self.css.index('.p0-missions-fields .p0-field {'):]
+        field_css = field_css[:field_css.index('}')]
+        self.assertIn('justify-content: flex-end;', field_css)
+        list_css = self.css[self.css.index('.p0-missions-mod-list {'):]
+        list_css = list_css[:list_css.index('}')]
+        self.assertIn('minmax(260px, 1fr)', list_css)
+        self.assertIn('max-height: 400px;', list_css)
+        self.assertIn('overflow-y: auto;', list_css)
+        card_css = self.css[self.css.index('.p0-missions-mod-card {'):]
+        card_css = card_css[:card_css.index('}')]
+        self.assertIn('border: 1px solid var(--card-border);', card_css)
+        self.assertIn('background: var(--tint);', card_css)
+        self.assertRegex(self.css, r'\.p0-missions-mod-open \{[^}]*min-height: 44px;')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_mod_cards_modal_and_override_draft_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _renderMissionsConfig: p0RenderMissionsConfig,\n'
+            '    _openMod: p0OpenMissionsModModal,\n'
+            '    _closeMod: p0CloseMissionsModModal,\n'
+            '    _applyMod: p0ApplyMissionsModModal,\n'
+            '    _saveMissionsConfig: p0SaveMissionsConfig,\n', 1)
+        self.assertIn('_openMod: p0OpenMissionsModModal', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '', step: '',
+      className: '', attrs: {}, dataset: {}, parentElement: null, focused: false,
+      classList: {
+        _set: {},
+        add: function (c) { this._set[c] = true },
+        remove: function (c) { delete this._set[c] },
+        contains: function (c) { return !!this._set[c] },
+        toggle: function (c, on) { if (on) this._set[c] = true; else delete this._set[c] }
+      },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      querySelectorAll: function () { return [] },
+      checkValidity: function () { return true },
+      focus: function () { this.focused = true },
+      contains: function () { return false }
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  body: {},
+  activeElement: null,
+  addEventListener: function () {},
+  getElementById: el,
+  contains: function (node) { return !!(node && node._connected) },
+  querySelector: function () { return null },
+  querySelectorAll: function (sel) {
+    if (sel.indexOf('data-group="taxi"') !== -1) {
+      return [{ getAttribute: function () { return 'passenger' } }]
+    }
+    if (sel.indexOf('data-group="delivery"') !== -1) {
+      return [{ getAttribute: function () { return 'pickup_van' } }]
+    }
+    return []
+  }
+}
+function p0ModalIsOpen(node) {
+  return !!(node && node.classList && node.classList.contains('is-open'))
+}
+function p0SetModalOpen(node, open) {
+  if (!node || !node.classList) return
+  if (open) node.classList.add('is-open')
+  else node.classList.remove('is-open')
+}
+global.p0ModalIsOpen = p0ModalIsOpen
+global.p0SetModalOpen = p0SetModalOpen
+global.window = { p0ModalIsOpen: p0ModalIsOpen, p0SetModalOpen: p0SetModalOpen }
+const calls = []
+let serverConfig = null
+window.api = function (path, options) {
+  if (path !== '/api/p0/missions/config') return Promise.reject(new Error('unexpected ' + path))
+  if (options && options.method === 'POST') {
+    const body = JSON.parse(options.body)
+    calls.push({ path: path, body: body })
+    serverConfig = {
+      taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+      offer_timeout: 90, active_timeout: 1200, tariff_scale: 1,
+      taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+      trip_extra_time: 0, rating_window: 100, pickup_grace: 30,
+      pickup_late_fee: 15, waiting_free_seconds: 10, waiting_pay_per_sec: 2,
+      rating_bonus_max: 10, cargo_weight_bonus_max: 10, events_enabled: 0,
+      no_show_chance: 10, address_change_chance: 15, multi_stop_enabled: 0,
+      multi_stop_chance: 25, chaining_enabled: 0,
+      class_overrides: body.class_overrides
+    }
+    return Promise.resolve({
+      config: serverConfig,
+      classes: state.missionsClasses,
+      mod_vehicles: state.missionsModVehicles.map(function (mv) {
+        const next = Object.assign({}, mv)
+        const cls = body.class_overrides[String(mv.model).toLowerCase()] || ''
+        next.override = cls
+        next.effective_class = cls || mv.detected_class
+        next.effective_label = cls === 'truck' ? 'Грузовики' : mv.detected_label
+        return next
+      }),
+      limits: state.missionsConfigLimits
+    })
+  }
+  return Promise.resolve({
+    config: serverConfig, classes: state.missionsClasses,
+    mod_vehicles: state.missionsModVehicles, limits: state.missionsConfigLimits
+  })
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+async function run() {
+  state.roleKnown = true
+  state.role = 'admin'
+  state.busy = {}
+  state.missionsClasses = [
+    { id: 'passenger', label: 'Легковые' },
+    { id: 'pickup_van', label: 'Пикапы/фургоны' },
+    { id: 'truck', label: 'Грузовики' },
+    { id: 'bus', label: 'Автобусы' },
+    { id: 'offroad', label: 'Внедорожники' },
+    { id: 'other', label: 'Прочее' }
+  ]
+  const evilName = '"><img src=x onerror=alert(1)>Van'
+  const evilZip = 'x"><img src=x onerror=alert(2)>.zip'
+  state.missionsModVehicles = [
+    { id: evilZip + '::Mod<Van>', model: 'Mod<Van>', name: evilName, zip: evilZip,
+      detected_class: 'other', detected_label: 'Прочее', override: '',
+      effective_class: 'other', effective_label: 'Прочее',
+      config_count: 2, class_label: 'Прочее', is_heavy: false,
+      power_hp: 220, power_min_hp: 180, power_max_hp: 220,
+      power_source: 'info_config' },
+    { id: 'bus.zip::CityBus', model: 'CityBus', name: 'City Bus', zip: 'bus.zip',
+      detected_class: 'bus', detected_label: 'Автобусы', override: '',
+      effective_class: 'bus', effective_label: 'Автобусы',
+      config_count: 4, class_label: 'Автобусы', is_heavy: true,
+      power_hp: null, power_min_hp: null, power_max_hp: null, power_source: '' }
+  ]
+  state.missionsConfigLimits = {}
+  serverConfig = {
+    taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+    offer_timeout: 90, active_timeout: 1200, tariff_scale: 1,
+    taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+    trip_extra_time: 0, rating_window: 100, pickup_grace: 30,
+    pickup_late_fee: 15, waiting_free_seconds: 10, waiting_pay_per_sec: 2,
+    rating_bonus_max: 10, cargo_weight_bonus_max: 10, events_enabled: 0,
+    no_show_chance: 10, address_change_chance: 15, multi_stop_enabled: 0,
+    multi_stop_chance: 25, chaining_enabled: 0,
+    class_overrides: { HiddenVan: 'pickup_van' }
+  }
+  state.missionsConfig = serverConfig
+  state.missionsConfigDirty = false
+  P0._renderMissionsConfig()
+  let cards = el('p0-missions-mod-classes').innerHTML
+  assert.ok(cards.includes('p0-missions-mod-card'), cards)
+  assert.ok(cards.includes('/api/mods/preview?file=' + encodeURIComponent(evilZip)), cards)
+  assert.ok(cards.includes('variant=thumb'), cards)
+  assert.ok(cards.includes('placeholder-mod.svg'), cards)
+  assert.ok(!cards.includes('<img src=x'), cards)
+  assert.ok(cards.includes('&lt;img src=x onerror=alert(1)&gt;'), cards)
+  assert.ok(cards.includes('data-p0-mission-mod-open="Mod&lt;Van&gt;"'), cards)
+  assert.ok(cards.includes('aria-label="Настроить класс для работы: &quot;&gt;&lt;img'), cards)
+  assert.ok(cards.includes('2 конф.'), cards)
+  assert.ok(cards.includes('180–220 л.с.'), cards)
+  assert.ok(cards.includes('Авто: Прочее'), cards)
+  assert.ok(cards.includes('Авто: Автобусы'), cards)
+  assert.ok(cards.includes('title="City Bus"'), cards)
+
+  // Viewer, unknown role and busy states disable the opener and block the modal.
+  state.role = 'viewer'
+  P0._renderMissionsConfig()
+  cards = el('p0-missions-mod-classes').innerHTML
+  assert.ok(cards.includes('data-p0-mission-mod-open="CityBus"'), cards)
+  assert.ok(cards.includes('title="Настроить класс для работы" disabled>'), cards)
+  assert.ok(el('p0-missions-mod-select').disabled, 'viewer modal select disabled')
+  P0._openMod('CityBus')
+  assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), false, 'viewer cannot open modal')
+
+  state.role = 'admin'
+  state.roleKnown = false
+  P0._renderMissionsConfig()
+  assert.ok(el('p0-missions-mod-classes').innerHTML.includes('disabled>'), 'unknown role disabled')
+  P0._openMod('CityBus')
+  assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), false, 'unknown role blocked')
+  state.roleKnown = true
+
+  state.busy = { 'missions-config': true }
+  P0._renderMissionsConfig()
+  assert.ok(el('p0-missions-mod-classes').innerHTML.includes('disabled>'), 'busy disabled')
+  P0._openMod('CityBus')
+  assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), false, 'busy blocked')
+  state.busy = {}
+
+  P0._renderMissionsConfig()
+  const select = el('p0-missions-mod-select')
+  P0._openMod('CityBus')
+  assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), true)
+  assert.strictEqual(el('p0-missions-mod-name').textContent, 'City Bus')
+  assert.strictEqual(el('p0-missions-mod-zip').textContent, 'bus.zip')
+  assert.strictEqual(el('p0-missions-mod-detected').textContent, 'Автобусы')
+  assert.ok(el('p0-missions-mod-preview').src.indexOf(
+    '/api/mods/preview?file=bus.zip&variant=thumb') === 0)
+  assert.ok(select.innerHTML.indexOf('Авто (определённый класс): Автобусы') !== -1,
+    select.innerHTML)
+  assert.ok(select.innerHTML.indexOf('value="truck"') !== -1, select.innerHTML)
+  assert.strictEqual(select.value, '')
+  assert.strictEqual(select.disabled, false)
+
+  // Apply edits the draft only and updates the card badge without a POST.
+  select.value = 'truck'
+  P0._applyMod(false)
+  assert.strictEqual(state.missionsConfigDirty, true)
+  assert.strictEqual(state.missionsModOverrides.citybus, 'truck')
+  assert.strictEqual(state.missionsModOverrides.hiddenvan, 'pickup_van')
+  assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), false)
+  assert.strictEqual(calls.length, 0, 'apply does not POST')
+  cards = el('p0-missions-mod-classes').innerHTML
+  assert.ok(cards.includes('Вручную: Грузовики'), cards)
+  assert.ok(!cards.includes('Авто: Автобусы'), cards)
+
+  // Reopening shows the draft; cancel leaves it untouched.
+  P0._openMod('CityBus')
+  assert.strictEqual(el('p0-missions-mod-select').value, 'truck')
+  el('p0-missions-mod-select').value = 'passenger'
+  P0._closeMod()
+  assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), false)
+  assert.strictEqual(state.missionsModOverrides.citybus, 'truck')
+
+  // Reset marks the override for deletion and shows the auto badge.
+  P0._openMod('CityBus')
+  P0._applyMod(true)
+  assert.strictEqual(state.missionsModOverrides.citybus, '')
+  cards = el('p0-missions-mod-classes').innerHTML
+  assert.ok(cards.includes('Авто: Автобусы'), cards)
+  assert.ok(!cards.includes('Вручную:'), cards)
+
+  // Save merges hidden overrides with the current draft and renders server state.
+  P0._openMod('CityBus')
+  el('p0-missions-mod-select').value = 'truck'
+  P0._applyMod(false)
+  await P0._saveMissionsConfig(el('p0-missions-config-save'))
+  assert.strictEqual(calls.length, 1)
+  assert.deepStrictEqual(calls[0].body.class_overrides,
+    { hiddenvan: 'pickup_van', citybus: 'truck' })
+  assert.strictEqual(state.missionsModOverrides, null)
+  assert.strictEqual(state.missionsConfigDirty, false)
+  assert.ok(el('p0-missions-mod-classes').innerHTML.includes('Вручную: Грузовики'))
+
+  // Resetting a saved override removes it while hidden overrides survive.
+  P0._openMod('CityBus')
+  P0._applyMod(true)
+  await P0._saveMissionsConfig(el('p0-missions-config-save'))
+  assert.strictEqual(calls.length, 2)
+  assert.deepStrictEqual(calls[1].body.class_overrides, { hiddenvan: 'pickup_van' })
+  assert.ok(el('p0-missions-mod-classes').innerHTML.includes('Авто: Автобусы'))
+}
+run().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
     def test_i18n_keys_present_in_all_locales(self):
         dictionaries = {
             code: json.loads((I18N_DIR / (code + '.json')).read_text(encoding='utf-8'))
@@ -2895,14 +3262,17 @@ const state = P0._state
                     self.assertIn(key, dictionaries[code])
                     self.assertTrue(dictionaries[code][key].strip())
         self.assertEqual('Pickup grace period, sec',
-                         dictionaries['en']['Дополнительное время на подачу (grace), сек'])
+                         dictionaries['en']['Grace-период подачи, сек'])
         self.assertEqual('Loading time expired',
                          dictionaries['en']['Время на погрузку/выгрузку истекло'])
+        self.assertEqual('Auto: {value}', dictionaries['en']['Авто: {value}'])
+        self.assertEqual('Manual: {value}', dictionaries['en']['Вручную: {value}'])
         for code in LOCALES:
             with self.subTest(locale=code):
                 self.assertNotIn('Соло-миссии (такси и доставка)', dictionaries[code])
                 self.assertNotIn('Дедлайн подачи, сек', dictionaries[code])
-                self.assertIn('Дополнительное время на подачу (grace), сек', dictionaries[code])
+                self.assertNotIn('Дополнительное время на подачу (grace), сек', dictionaries[code])
+                self.assertIn('Grace-период подачи, сек', dictionaries[code])
                 self.assertIn('Есть несохранённые изменения — сначала сохраните настройки.',
                               dictionaries[code])
                 self.assertIn('Действует при включённом переключателе «Редкие события».',

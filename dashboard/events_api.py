@@ -1527,6 +1527,19 @@ def save_mission_config(data):
     return cfg
 
 
+def _mission_power_value(value):
+    """Finite numeric power figure from a mod scan item, or None."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return int(number) if number.is_integer() else number
+
+
 def mission_config_payload(cfg=None):
     """Configuration plus class options and mod vehicles for the panel UI."""
     cfg = cfg or load_mission_config()
@@ -1547,20 +1560,40 @@ def mission_config_payload(cfg=None):
         model = _vehicle_classes_safe_model(mv.get('model'))
         if not model:
             continue
+        zip_name = str(mv.get('zip') or '')
         detected = mv.get('vehicle_class')
         if detected not in EVENTS_CLASS_LABELS:
             detected = 'other'
         override = cfg['class_overrides'].get(model.lower(), '')
         effective = override or detected
+        try:
+            config_count = int(mv.get('config_count'))
+        except (TypeError, ValueError, OverflowError):
+            configs = mv.get('configs')
+            config_count = len(configs) if isinstance(configs, (list, tuple)) else 0
+        if config_count < 0:
+            config_count = 0
+        mod_id = str(mv.get('id') or '')
+        if not mod_id:
+            mod_id = f'{zip_name}::{model}' if zip_name else model
+        raw_class_label = str(mv.get('class_label') or '')
         mods.append({
+            'id': mod_id,
             'model': model,
             'name': str(mv.get('name') or model),
-            'zip': str(mv.get('zip') or ''),
+            'zip': zip_name,
             'detected_class': detected,
             'detected_label': _vehicle_class_label(detected),
             'override': override,
             'effective_class': effective,
             'effective_label': _vehicle_class_label(effective),
+            'config_count': config_count,
+            'class_label': raw_class_label or _vehicle_class_label(detected),
+            'is_heavy': bool(mv.get('is_heavy')),
+            'power_hp': _mission_power_value(mv.get('power_hp')),
+            'power_min_hp': _mission_power_value(mv.get('power_min_hp')),
+            'power_max_hp': _mission_power_value(mv.get('power_max_hp')),
+            'power_source': str(mv.get('power_source') or ''),
         })
     mods.sort(key=lambda item: (item['name'].lower(), item['model'].lower()))
     limits = {

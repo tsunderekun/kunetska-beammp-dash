@@ -64,6 +64,7 @@
     missionsModVehicles: [],
     missionsConfigLimits: null,
     missionsConfigDirty: false,
+    missionsModOverrides: null,
     missionsModScanError: false,
     modulePresets: [],
     racePresets: [],
@@ -3451,6 +3452,7 @@
   }
 
   var P0_MISSIONS_CONFIG_NOTE = 'p0-missions-config-note';
+  var P0_MISSIONS_GEAR_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
   var P0_MISSIONS_NUMBER_FIELDS = [
     ['p0-missions-tariff-scale', 'tariff_scale', 1],
     ['p0-missions-taxi-damage-limit', 'taxi_damage_limit', 50],
@@ -3513,6 +3515,251 @@
     return { eventsOn: !!(events && events.checked), multiOn: !!(multi && multi.checked) };
   }
 
+  // Draft class overrides: null means "no local edits yet, use config".
+  // Entries with an empty value mark a persisted override as removed so the
+  // next save deletes it while untouched hidden overrides survive.
+  function p0MissionsOverrideMap() {
+    var source = (state.missionsModOverrides && typeof state.missionsModOverrides === 'object')
+      ? state.missionsModOverrides
+      : ((state.missionsConfig && state.missionsConfig.class_overrides) || {});
+    var map = {};
+    Object.keys(source).forEach(function (key) {
+      var value = source[key];
+      if (value) map[String(key).toLowerCase()] = String(value);
+    });
+    return map;
+  }
+
+  function p0MissionsOverrideFor(mv, map) {
+    if (!mv) return '';
+    var key = String(mv.model || '').toLowerCase();
+    if (state.missionsModOverrides && typeof state.missionsModOverrides === 'object') {
+      return map && map[key] ? String(map[key]) : '';
+    }
+    if (mv.override) return String(mv.override);
+    return map && map[key] ? String(map[key]) : '';
+  }
+
+  function p0MissionsClassLabel(classes, key, fallback) {
+    if (key) {
+      for (var i = 0; i < classes.length; i++) {
+        if (classes[i] && String(classes[i].id) === String(key)) {
+          return p0T(classes[i].label || classes[i].id);
+        }
+      }
+    }
+    return fallback ? p0T(fallback) : p0T('Прочее');
+  }
+
+  function p0MissionsPowerText(mv) {
+    if (!mv || typeof mv !== 'object') return '';
+    var rawMax = (mv.power_max_hp !== undefined && mv.power_max_hp !== null) ? mv.power_max_hp : mv.power_hp;
+    var max = Number(rawMax);
+    if (!isFinite(max) || max <= 0) return '';
+    var min = Number(mv.power_min_hp);
+    if (isFinite(min) && min > 0 && Math.round(min) !== Math.round(max)) {
+      return p0T('{value} л.с.').replace('{value}', Math.round(min) + '–' + Math.round(max));
+    }
+    return p0T('до {value} л.с.').replace('{value}', String(Math.round(max)));
+  }
+
+  function p0MissionsCardHtml(mv, classes, overrideMap, disabled) {
+    if (!mv || typeof mv !== 'object') return '';
+    var model = String(mv.model || '');
+    var name = String(mv.name || model);
+    var zip = String(mv.zip || '');
+    var override = p0MissionsOverrideFor(mv, overrideMap);
+    var detectedLabel = p0MissionsClassLabel(classes, mv.detected_class, mv.detected_label || 'Прочее');
+    var classLabel = override
+      ? p0MissionsClassLabel(classes, override, mv.effective_label)
+      : p0T(mv.class_label || mv.detected_label || 'Прочее');
+    var count = p0Num(mv.config_count, Array.isArray(mv.configs) ? mv.configs.length : 0);
+    var previewSrc = zip
+      ? '/api/mods/preview?file=' + encodeURIComponent(zip) + '&variant=thumb'
+      : '/static/img/placeholder-mod.svg';
+    var power = p0MissionsPowerText(mv);
+    var badge = override
+      ? '<span class="p0-missions-mod-badge is-manual">' +
+        p0Esc(p0T('Вручную: {value}').replace('{value}', classLabel)) + '</span>'
+      : '<span class="p0-missions-mod-badge">' +
+        p0Esc(p0T('Авто: {value}').replace('{value}', detectedLabel)) + '</span>';
+    return '<div class="p0-missions-mod-card" role="listitem" data-p0-mission-mod-card="' + p0Esc(model) + '">' +
+      '<img class="p0-missions-mod-thumb" src="' + p0Esc(previewSrc) + '" alt="" width="56" height="32" loading="lazy" decoding="async" onerror="this.onerror=null; this.src=\'/static/img/placeholder-mod.svg\';">' +
+      '<div class="p0-missions-mod-body">' +
+        '<div class="p0-missions-mod-head">' +
+          '<span class="p0-missions-mod-name" title="' + p0Esc(name) + '">' + p0Esc(name) + '</span>' +
+          '<button type="button" class="btn btn-sm p0-missions-mod-open" data-p0-mission-mod-open="' + p0Esc(model) +
+          '" aria-label="' + p0Esc(p0T('Настроить класс для работы') + ': ' + name) +
+          '" title="' + p0Esc(p0T('Настроить класс для работы')) + '"' + (disabled ? ' disabled' : '') + '>' +
+          P0_MISSIONS_GEAR_ICON + '<span>' + p0Esc(p0T('Настройка')) + '</span></button>' +
+        '</div>' +
+        '<span class="p0-missions-mod-zip">' + p0Esc(zip || '—') + '</span>' +
+        '<div class="p0-missions-mod-meta">' +
+          '<span>' + p0Esc(p0T('{value} конф.').replace('{value}', String(count))) + '</span>' +
+          '<span class="p0-missions-mod-badge">' + p0Esc(classLabel) + '</span>' +
+          (power ? '<span class="p0-missions-mod-badge">' + p0Esc(power) + '</span>' : '') +
+        '</div>' +
+        '<div class="p0-missions-mod-meta">' + badge + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function p0MissionsRenderModCards(modBox, mods, classes, disabled) {
+    if (!modBox) return;
+    if (!mods.length) {
+      var emptyText = state.missionsModScanError
+        ? p0T('Не удалось прочитать список модов — ручные классы сохранены.')
+        : p0T('Отдельных модовых машин не найдено');
+      modBox.innerHTML = '<p class="p0-hint">' + p0Esc(emptyText) + '</p>';
+      return;
+    }
+    var map = p0MissionsOverrideMap();
+    modBox.innerHTML = mods.map(function (mv) {
+      return p0MissionsCardHtml(mv, classes, map, disabled);
+    }).join('');
+  }
+
+  function p0RefreshMissionsModCards() {
+    var modBox = $('p0-missions-mod-classes');
+    if (!modBox || !state.missionsConfig) return;
+    var configBusy = state.busy['missions-config'] === true;
+    var disabled = !state.roleKnown || !p0MissionsEditable() || configBusy;
+    var classes = Array.isArray(state.missionsClasses) ? state.missionsClasses : [];
+    var mods = Array.isArray(state.missionsModVehicles) ? state.missionsModVehicles : [];
+    p0MissionsRenderModCards(modBox, mods, classes, disabled);
+  }
+
+  function p0MissionsSetOverride(model, value) {
+    var cleanModel = String(model || '').trim();
+    if (!cleanModel || !state.missionsConfig) return;
+    var key = String(cleanModel).toLowerCase();
+    if (!state.missionsModOverrides || typeof state.missionsModOverrides !== 'object') {
+      var existing = (state.missionsConfig && state.missionsConfig.class_overrides) || {};
+      var copy = {};
+      Object.keys(existing).forEach(function (name) {
+        if (existing[name]) copy[String(name).toLowerCase()] = String(existing[name]);
+      });
+      state.missionsModOverrides = copy;
+    }
+    state.missionsModOverrides[key] = value ? String(value) : '';
+    state.missionsConfigDirty = true;
+  }
+
+  function p0MissionsFindMod(model) {
+    var wanted = String(model || '');
+    var list = Array.isArray(state.missionsModVehicles) ? state.missionsModVehicles : [];
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && String(list[i].model || '') === wanted) return list[i];
+    }
+    var lower = wanted.toLowerCase();
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && String(list[i].model || '').toLowerCase() === lower) return list[i];
+    }
+    return null;
+  }
+
+  function p0MissionsBuildModOptions(select, mv, classes, currentOverride) {
+    if (!select) return;
+    var detected = p0T((mv && (mv.detected_label || mv.class_label)) || 'Прочее');
+    var options = '<option value="">' + p0Esc(p0T('Авто (определённый класс)') + ': ' + detected) + '</option>';
+    (classes || []).forEach(function (item) {
+      if (!item || item.id === undefined || item.id === null) return;
+      var id = String(item.id);
+      var label = p0T(item.label || id);
+      options += '<option value="' + p0Esc(id) + '"' + (currentOverride === id ? ' selected' : '') + '>' +
+        p0Esc(label) + '</option>';
+    });
+    select.innerHTML = options;
+    select.value = currentOverride || '';
+    if (select.value !== (currentOverride || '')) select.value = '';
+  }
+
+  function p0OpenMissionsModModal(model) {
+    var mv = p0MissionsFindMod(model);
+    var modal = $('p0MissionsModModal');
+    if (!mv || !modal) return;
+    if (!state.missionsConfig || !state.roleKnown || !p0MissionsEditable() ||
+        state.busy['missions-config'] === true) return;
+    var classes = Array.isArray(state.missionsClasses) ? state.missionsClasses : [];
+    var map = p0MissionsOverrideMap();
+    var current = p0MissionsOverrideFor(mv, map);
+    var name = String(mv.name || mv.model || '');
+    var zip = String(mv.zip || '');
+    missionsModModal.model = String(mv.model || '');
+    missionsModModal.returnFocus = document.activeElement || null;
+    var nameEl = $('p0-missions-mod-name');
+    if (nameEl) nameEl.textContent = name;
+    var zipEl = $('p0-missions-mod-zip');
+    if (zipEl) zipEl.textContent = zip || '—';
+    var detectedEl = $('p0-missions-mod-detected');
+    if (detectedEl) detectedEl.textContent = p0T(mv.detected_label || mv.class_label || 'Прочее');
+    var preview = $('p0-missions-mod-preview');
+    if (preview) {
+      preview.onerror = function () { this.onerror = null; this.src = '/static/img/placeholder-mod.svg'; };
+      preview.src = zip
+        ? '/api/mods/preview?file=' + encodeURIComponent(zip) + '&variant=thumb'
+        : '/static/img/placeholder-mod.svg';
+    }
+    var select = $('p0-missions-mod-select');
+    if (select) {
+      p0MissionsBuildModOptions(select, mv, classes, current);
+      select.disabled = false;
+    }
+    var applyBtn = $('p0-missions-mod-apply');
+    if (applyBtn) applyBtn.disabled = false;
+    var resetBtn = $('p0-missions-mod-reset');
+    if (resetBtn) resetBtn.disabled = false;
+    if (typeof p0SetModalOpen === 'function') p0SetModalOpen(modal, true);
+    p0InertBackground(modal);
+    if (select && typeof select.focus === 'function') select.focus();
+    else {
+      var closeBtn = $('p0-missions-mod-close');
+      if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
+    }
+  }
+
+  function p0CloseMissionsModModal() {
+    var modal = $('p0MissionsModModal');
+    var wasOpen = !!(modal && typeof p0ModalIsOpen === 'function' && p0ModalIsOpen(modal));
+    var model = missionsModModal.model;
+    var returnTo = missionsModModal.returnFocus;
+    missionsModModal.model = '';
+    missionsModModal.returnFocus = null;
+    if (!wasOpen) return;
+    if (typeof p0SetModalOpen === 'function') p0SetModalOpen(modal, false);
+    p0RestoreBackground();
+    if (returnTo && document.contains && document.contains(returnTo) &&
+        typeof returnTo.focus === 'function') {
+      returnTo.focus();
+      return;
+    }
+    if (model && typeof document.querySelectorAll === 'function') {
+      var buttons = Array.prototype.slice.call(document.querySelectorAll('[data-p0-mission-mod-open]'));
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i].getAttribute &&
+            buttons[i].getAttribute('data-p0-mission-mod-open') === model &&
+            typeof buttons[i].focus === 'function') {
+          buttons[i].focus();
+          break;
+        }
+      }
+    }
+  }
+
+  function p0ApplyMissionsModModal(reset) {
+    var model = missionsModModal.model;
+    if (!model) return;
+    if (!state.missionsConfig || !state.roleKnown || !p0MissionsEditable() ||
+        state.busy['missions-config'] === true) return;
+    var select = $('p0-missions-mod-select');
+    var value = reset ? '' : (select && select.value ? String(select.value) : '');
+    p0MissionsSetOverride(model, value);
+    p0RefreshMissionsModCards();
+    p0CloseMissionsModModal();
+    p0SyncMissionsConfigDisabled();
+  }
+
   // Update disabled/readonly state without touching field values or checks.
   // Used while the save POST is in flight, after a failed save, and while a
   // dirty draft is preserved on a role/refresh change.
@@ -3557,10 +3804,16 @@
         var chip = chk.parentElement;
         if (chip && chip.classList) chip.classList.toggle('is-on', !!chk.checked);
       });
-      Array.prototype.slice.call(document.querySelectorAll('.p0-missions-mod-select')).forEach(function (sel) {
-        sel.disabled = !cfg || busy || !editable;
+      Array.prototype.slice.call(document.querySelectorAll('.p0-missions-mod-open')).forEach(function (btn) {
+        btn.disabled = !cfg || busy || !roleKnown || !editable;
       });
     }
+    var modSelect = $('p0-missions-mod-select');
+    if (modSelect) modSelect.disabled = !cfg || busy || !roleKnown || !editable;
+    var modApply = $('p0-missions-mod-apply');
+    if (modApply) modApply.disabled = !cfg || busy || !roleKnown || !editable;
+    var modReset = $('p0-missions-mod-reset');
+    if (modReset) modReset.disabled = !cfg || busy || !roleKnown || !editable;
   }
 
   // Input/change handler for the Work settings form. Marks a dirty draft,
@@ -3692,25 +3945,7 @@
     }
     var mods = Array.isArray(state.missionsModVehicles) ? state.missionsModVehicles : [];
     if (modBox) {
-      if (!mods.length) {
-        var emptyText = state.missionsModScanError
-          ? p0T('Не удалось прочитать список модов — ручные классы сохранены.')
-          : p0T('Отдельных модовых машин не найдено');
-        modBox.innerHTML = '<p class="p0-hint">' + p0Esc(emptyText) + '</p>';
-      } else {
-        modBox.innerHTML = mods.map(function (mv) {
-          var options = '<option value="">' + p0Esc(p0T('Авто (определённый класс)') + ': ' + p0T(mv.detected_label || 'Прочее')) + '</option>';
-          classes.forEach(function (item) {
-            options += '<option value="' + p0Esc(item.id) + '"' + (mv.override === item.id ? ' selected' : '') + '>' +
-              p0Esc(p0T(item.label)) + '</option>';
-          });
-          return '<div class="p0-missions-mod-row">' +
-            '<div class="p0-missions-mod-info"><span class="p0-missions-mod-name">' + p0Esc(mv.name || mv.model) + '</span>' +
-            '<span class="p0-missions-mod-meta">' + p0Esc(mv.model + (mv.zip ? ' · ' + mv.zip : '')) + '</span></div>' +
-            '<select class="input-field p0-missions-mod-select" data-p0-mission-mod="' + p0Esc(mv.model) + '" aria-label="' +
-            p0Esc(mv.name || mv.model) + '"' + (editable && !configBusy ? '' : ' disabled') + '>' + options + '</select></div>';
-        }).join('');
-      }
+      p0MissionsRenderModCards(modBox, mods, classes, !editable || !state.roleKnown || configBusy);
     }
     p0SyncMissionsConfigDisabled();
   }
@@ -3730,10 +3965,12 @@
         state.missionsConfigLimits = (data && data.limits) || null;
         state.missionsModScanError = !!(data && data.mod_scan_error);
         state.missionsConfigDirty = false;
+        state.missionsModOverrides = null;
         p0MissionsConfigNote('', '');
       }).catch(function (err) {
         state.missionsConfig = null;
         state.missionsConfigDirty = false;
+        state.missionsModOverrides = null;
         state.missionsModScanError = false;
         p0MissionsConfigNote(
           p0T('Не удалось загрузить настройки работы.') + ' ' + p0Error(err), 'error');
@@ -3874,18 +4111,21 @@
     var offer = Number(offerEl.value);
     var active = Number(activeEl.value);
     // Preserve overrides for models that are not currently listed (mod removed
-    // or scan failed); only rendered selects change their own model. The server
-    // stores keys in lower case, so normalise existing keys and model names.
+    // or scan failed); draft edits in state.missionsModOverrides are merged on
+    // top. The server stores keys in lower case, so normalise existing keys.
     var existing = (state.missionsConfig && state.missionsConfig.class_overrides) || {};
     var overrides = {};
-    Object.keys(existing).forEach(function (key) { overrides[String(key).toLowerCase()] = existing[key]; });
-    Array.prototype.slice.call(document.querySelectorAll('[data-p0-mission-mod]')).forEach(function (sel) {
-      var model = sel.getAttribute('data-p0-mission-mod');
-      if (!model) return;
-      var key = String(model).toLowerCase();
-      if (sel.value) overrides[key] = sel.value;
-      else delete overrides[key];
+    Object.keys(existing).forEach(function (key) {
+      if (existing[key]) overrides[String(key).toLowerCase()] = existing[key];
     });
+    if (state.missionsModOverrides && typeof state.missionsModOverrides === 'object') {
+      Object.keys(state.missionsModOverrides).forEach(function (model) {
+        var key = String(model).toLowerCase();
+        var value = state.missionsModOverrides[model];
+        if (value) overrides[key] = String(value);
+        else delete overrides[key];
+      });
+    }
     var saved = false;
     var pending = p0Guard('missions-config', function () {
       return p0Api('/api/p0/missions/config', p0JsonBody({
@@ -3919,6 +4159,7 @@
         state.missionsConfigLimits = (data && data.limits) || state.missionsConfigLimits;
         state.missionsModScanError = !!(data && data.mod_scan_error);
         state.missionsConfigDirty = false;
+        state.missionsModOverrides = null;
         saved = true;
         p0MissionsConfigNote(p0T('Настройки сохранены.'), 'ok');
       }).catch(function (err) {
@@ -5278,6 +5519,7 @@
   var promptResolver = null;
   var promptReturnFocus = null;
   var promptOptions = null;
+  var missionsModModal = { model: '', returnFocus: null };
   function p0Prompt(options) {
     return new Promise(function (resolve) {
       var modal = $('p0PromptModal');
@@ -6074,6 +6316,46 @@
       });
     }
 
+    var missionsModModalEl = $('p0MissionsModModal');
+    if (missionsModModalEl) {
+      var missionsModClose = $('p0-missions-mod-close');
+      var missionsModCancel = $('p0-missions-mod-cancel');
+      var missionsModApply = $('p0-missions-mod-apply');
+      var missionsModReset = $('p0-missions-mod-reset');
+      if (missionsModClose) missionsModClose.addEventListener('click', function () { p0CloseMissionsModModal(); });
+      if (missionsModCancel) missionsModCancel.addEventListener('click', function () { p0CloseMissionsModModal(); });
+      if (missionsModApply) missionsModApply.addEventListener('click', function () { p0ApplyMissionsModModal(false); });
+      if (missionsModReset) missionsModReset.addEventListener('click', function () { p0ApplyMissionsModModal(true); });
+      missionsModModalEl.addEventListener('click', function (event) {
+        if (event.target === missionsModModalEl) p0CloseMissionsModModal();
+      });
+      missionsModModalEl.addEventListener('keydown', function (event) {
+        if (event.key !== 'Tab') return;
+        var focusables = p0Focusable(missionsModModalEl);
+        if (!focusables.length) return;
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        if (!missionsModModalEl.contains(document.activeElement)) {
+          event.preventDefault();
+          first.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+    document.addEventListener('click', function (event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      var opener = target.closest('[data-p0-mission-mod-open]');
+      if (!opener || opener.disabled) return;
+      event.preventDefault();
+      p0OpenMissionsModModal(opener.getAttribute('data-p0-mission-mod-open'));
+    });
+
     var presetSave = $('race-preset-save');
     if (presetSave) presetSave.addEventListener('click', function () { p0SaveRacePreset(presetSave); });
     var presetNameInput = $('race-preset-name-input');
@@ -6090,6 +6372,11 @@
 
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
+      var missionsModEl = $('p0MissionsModModal');
+      if (missionsModEl && p0ModalIsOpen(missionsModEl)) {
+        p0CloseMissionsModModal();
+        return;
+      }
       var promptEl = $('p0PromptModal');
       if (promptEl && p0ModalIsOpen(promptEl)) {
         p0ClosePrompt(false);

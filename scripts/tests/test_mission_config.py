@@ -116,6 +116,57 @@ class MissionConfigApiTests(unittest.TestCase):
         self.assertEqual('other', mods['ModVan']['detected_class'])
         self.assertEqual('', mods['ModVan']['override'])
         self.assertEqual('other', mods['ModVan']['effective_class'])
+        van = mods['ModVan']
+        self.assertEqual('vanmod.zip::ModVan', van['id'])
+        self.assertEqual('vanmod.zip', van['zip'])
+        self.assertEqual('Mod Cargo Van', van['name'])
+        self.assertEqual(0, van['config_count'])
+        self.assertEqual('Прочее', van['class_label'])
+        self.assertIs(False, van['is_heavy'])
+        self.assertIsNone(van['power_hp'])
+        self.assertIsNone(van['power_min_hp'])
+        self.assertIsNone(van['power_max_hp'])
+        self.assertEqual('', van['power_source'])
+        self.assertEqual('Прочее', van['detected_label'])
+        self.assertEqual('Прочее', van['effective_label'])
+
+    def test_mod_vehicle_payload_exposes_scan_fields_safely(self):
+        rich = [
+            {'id': 'truck.zip::DumpTruck', 'zip': 'truck.zip', 'model': 'DumpTruck',
+             'name': 'Dump Truck', 'vehicle_class': 'truck',
+             'class_label': 'Грузовики', 'config_count': 3, 'is_heavy': True,
+             'power_hp': 540, 'power_min_hp': 400, 'power_max_hp': '540.0',
+             'power_source': 'info_config'},
+            {'zip': 'bad.zip', 'model': 'BadPower', 'name': 'Bad Power',
+             'vehicle_class': 'nope', 'config_count': 'oops',
+             'power_hp': 'NaN', 'power_min_hp': True, 'power_max_hp': 'abc'},
+            {'model': 'ConfigsOnly', 'configs': ['a', 'b', 'c']},
+        ]
+        with mock.patch.object(events_api, 'scan_modded_vehicles', return_value=rich):
+            response = self.client.get('/api/p0/missions/config')
+        self.assertEqual(200, response.status_code, response.get_json())
+        mods = {item['model']: item for item in response.get_json()['mod_vehicles']}
+        truck = mods['DumpTruck']
+        self.assertEqual('truck.zip::DumpTruck', truck['id'])
+        self.assertEqual(3, truck['config_count'])
+        self.assertEqual('Грузовики', truck['class_label'])
+        self.assertIs(True, truck['is_heavy'])
+        self.assertEqual(540, truck['power_hp'])
+        self.assertEqual(400, truck['power_min_hp'])
+        self.assertEqual(540, truck['power_max_hp'])
+        self.assertEqual('info_config', truck['power_source'])
+        bad = mods['BadPower']
+        self.assertEqual('bad.zip::BadPower', bad['id'])
+        self.assertEqual('other', bad['detected_class'])
+        self.assertEqual('Прочее', bad['class_label'])
+        self.assertEqual(0, bad['config_count'])
+        self.assertIsNone(bad['power_hp'])
+        self.assertIsNone(bad['power_min_hp'])
+        self.assertIsNone(bad['power_max_hp'])
+        self.assertEqual('', bad['power_source'])
+        configs_only = mods['ConfigsOnly']
+        self.assertEqual('ConfigsOnly', configs_only['id'])
+        self.assertEqual(3, configs_only['config_count'])
 
     def test_save_writes_file_and_override_is_effective(self):
         response = self.client.post('/api/p0/missions/config', json={

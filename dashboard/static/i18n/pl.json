@@ -1645,7 +1645,7 @@
   "Резкое вождение": "Brawurowa jazda",
   "Нет штрафов": "Brak kar",
   "Опоздание к подаче": "Późny odbiór",
-  "Дополнительное время на подачу (grace), сек": "Dodatkowy czas na odbiór (grace), s",
+  "Grace-период подачи, сек": "Okres karencji odbioru, s",
   "Время на погрузку/выгрузку истекло": "Upłynął czas załadunku",
   "Есть несохранённые изменения — сначала сохраните настройки.": "Są niezapisane zmiany — najpierw zapisz ustawienia.",
   "Действует при включённом переключателе «Редкие события».": "Działa przy włączonym przełączniku „Rzadkie zdarzenia”.",
@@ -1658,5 +1658,14 @@
   "Не удалось загрузить карточку водителя.": "Nie udało się wczytać karty kierowcy.",
   "История водителей недоступна: модуль истории выключен или нет доступа.": "Historia kierowców jest niedostępna: moduł historii jest wyłączony lub brak dostępu.",
   "Нет связи с сервером. Проверьте подключение и повторите.": "Brak połączenia z serwerem. Sprawdź połączenie i spróbuj ponownie.",
-  "Очки гонок": "Punkty wyścigowe"
+  "Очки гонок": "Punkty wyścigowe",
+  "Настройка класса машины": "Ustawienie klasy pojazdu",
+  "Настройка": "Ustawienia",
+  "Настроить класс для работы": "Ustaw klasę dla pracy",
+  "Закрыть окно настройки класса": "Zamknij ustawienia klasy",
+  "Класс для работы": "Klasa dla pracy",
+  "Определённый класс": "Wykryta klasa",
+  "Переопределение класса действует только на соло-миссии.": "Nadpisanie klasy dotyczy tylko misji solo.",
+  "Авто: {value}": "Automatycznie: {value}",
+  "Вручную: {value}": "Ręcznie: {value}"
 }

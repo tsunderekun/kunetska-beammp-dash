@@ -1645,7 +1645,7 @@
   "Резкое вождение": "Harsh driving",
   "Нет штрафов": "No penalties",
   "Опоздание к подаче": "Late pickup",
-  "Дополнительное время на подачу (grace), сек": "Pickup grace period, sec",
+  "Grace-период подачи, сек": "Pickup grace period, sec",
   "Время на погрузку/выгрузку истекло": "Loading time expired",
   "Есть несохранённые изменения — сначала сохраните настройки.": "There are unsaved changes — save the settings first.",
   "Действует при включённом переключателе «Редкие события».": "Applies when the “Rare events” toggle is on.",
@@ -1658,5 +1658,14 @@
   "Не удалось загрузить карточку водителя.": "Could not load the driver card.",
   "История водителей недоступна: модуль истории выключен или нет доступа.": "Driver history is unavailable: the history module is disabled or access is denied.",
   "Нет связи с сервером. Проверьте подключение и повторите.": "No connection to the server. Check your connection and try again.",
-  "Очки гонок": "Race points"
+  "Очки гонок": "Race points",
+  "Настройка класса машины": "Vehicle class settings",
+  "Настройка": "Settings",
+  "Настроить класс для работы": "Set class for work",
+  "Закрыть окно настройки класса": "Close class settings",
+  "Класс для работы": "Class for work",
+  "Определённый класс": "Detected class",
+  "Переопределение класса действует только на соло-миссии.": "The class override applies to solo missions only.",
+  "Авто: {value}": "Auto: {value}",
+  "Вручную: {value}": "Manual: {value}"
 }

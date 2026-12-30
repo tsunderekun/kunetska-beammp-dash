@@ -1611,7 +1611,8 @@ main#main-content:focus { outline: none; }
     min-width: 0;
   }
   html[data-theme="material"] #pane-mission-settings .p0-missions-chip,
-  html[data-theme="material"] #pane-mission-settings .p0-missions-mod-select {
+  html[data-theme="material"] #pane-mission-settings .p0-missions-mod-select,
+  html[data-theme="material"] #pane-mission-settings .p0-missions-mod-open {
     min-height: 48px;
   }
 }
@@ -2961,7 +2962,9 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 8px 12px;
+  align-items: end;
 }
+.p0-missions-fields .p0-field { justify-content: flex-end; }
 .p0-missions-fields .input-field { width: 100%; min-width: 0; }
 .p0-missions-class-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .p0-missions-label {
@@ -3012,26 +3015,95 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   flex-shrink: 0;
 }
 .p0-missions-chip:has(input:disabled) { opacity: 0.65; cursor: default; }
-.p0-missions-mod-list { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 2px; }
-.p0-missions-mod-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+.p0-missions-mod-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--card-border);
-  background: var(--card-inner);
+  max-height: 400px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
-.p0-missions-mod-info { display: grid; gap: 2px; min-width: 0; }
+.p0-missions-mod-list > .p0-hint { grid-column: 1 / -1; margin: 0; }
+.p0-missions-mod-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card, var(--rc-radius-sm));
+  background: var(--tint);
+  transition: border-color 150ms var(--ease-out, ease), background-color 150ms var(--ease-out, ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .p0-missions-mod-card:hover { border-color: var(--card-border-light); background: var(--tint-faint); }
+}
+.p0-missions-mod-card:focus-within { border-color: var(--accent-border); }
+.p0-missions-mod-thumb {
+  width: 56px;
+  height: 32px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  object-fit: cover;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-tiny);
+  background: var(--thumb-bg);
+}
+.p0-missions-mod-body { display: grid; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.p0-missions-mod-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
 .p0-missions-mod-name {
+  min-width: 0;
   color: var(--rc-text);
   font-size: 13px;
   font-weight: var(--rc-fw-semibold);
   overflow-wrap: anywhere;
 }
-.p0-missions-mod-meta { color: var(--rc-text-muted); font-size: 12px; overflow-wrap: anywhere; }
-.p0-missions-mod-select { min-width: 190px; max-width: 100%; }
+.p0-missions-mod-zip {
+  color: var(--rc-text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.p0-missions-mod-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--rc-text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.p0-missions-mod-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-chip);
+  background: var(--card-inner);
+  color: var(--rc-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.p0-missions-mod-badge.is-manual {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text-soft);
+}
+.p0-missions-mod-open { flex: 0 0 auto; gap: 4px; min-height: 30px; padding: 3px 8px; font-size: 12px; }
+.p0-missions-mod-open svg { flex: 0 0 auto; }
+.p0-missions-mod-select { width: 100%; max-width: 100%; }
+.p0-missions-mod-modal-info { display: flex; align-items: center; gap: 10px; min-width: 0; margin-bottom: 12px; }
+.p0-missions-mod-modal-info .p0-missions-mod-thumb { width: 72px; height: 42px; }
+.p0-missions-mod-modal-meta { display: grid; gap: 2px; min-width: 0; }
+.p0-missions-mod-modal-hint { margin: 8px 0 0; }
 .p0-missions-config-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 @media (min-width: 900px) {
   .p0-missions-config { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -3041,6 +3113,7 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
 @media (max-width: 600px), (pointer: coarse) {
   .p0-missions-label { width: 100%; min-width: 0; }
   .p0-missions-mod-select { width: 100%; min-width: 0; }
+  .p0-missions-mod-open { min-height: 44px; min-width: 44px; padding: 8px 10px; }
   .p0-missions-chip { min-height: 44px; padding: 8px 12px; }
   .p0-missions-chip input { width: 16px; height: 16px; }
   .p0-missions-fields .input-field { min-height: 44px; }

@@ -1,6 +1,7 @@
 """P1/P2 dashboard polish: prompts, section nav, modules, telemetry, tokens."""
 
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -226,12 +227,48 @@ class NavigationPolishTests(unittest.TestCase):
     def test_telemetry_lives_under_statistics_and_config_is_named_clearly(self):
         html = read(INDEX_HTML)
         nav = html[html.index('<nav class="sidebar-nav"'):html.index('</nav>', html.index('<nav class="sidebar-nav"'))]
-        stats = nav[nav.index('>Статистика<'):]
+        stats = nav[nav.index('>Статистика</div>'):]
         self.assertLess(stats.index('id="nav-tab-history"'), stats.index('id="nav-tab-telemetry"'))
         self.assertIn('data-i18n="nav.config">Конфигурация сервера</span>', nav)
-        for tab in ('status', 'time', 'maps', 'events', 'calendar', 'history',
+        for tab in ('status', 'time', 'maps', 'events', 'race-settings', 'calendar',
+                    'missions', 'mission-settings', 'history',
                     'telemetry', 'mods', 'logs', 'config', 'modules', 'system'):
             self.assertEqual(1, nav.count('data-tab="%s"' % tab), tab)
+
+    def test_sidebar_sections_group_tabs_in_order_and_titles_are_presentational(self):
+        html = read(INDEX_HTML)
+        nav = html[html.index('<nav class="sidebar-nav"'):html.index('</nav>', html.index('<nav class="sidebar-nav"'))]
+        entries = re.findall(
+            r'<div class="nav-section-title" role="presentation">([^<]+)</div>'
+            r'|<button\b[^>]*class="nav-item[^"]*"[^>]*data-tab="([^"]+)"',
+            nav,
+        )
+        sections = []
+        for title, tab in entries:
+            if title:
+                sections.append((title, []))
+            else:
+                self.assertTrue(sections, 'tab %s appears before any section title' % tab)
+                sections[-1][1].append(tab)
+        self.assertEqual([
+            ('Основное', ['status', 'time', 'maps']),
+            ('Заезды', ['events', 'race-settings', 'calendar']),
+            ('Работа', ['missions', 'mission-settings']),
+            ('Статистика', ['history', 'telemetry']),
+            ('Контент и моды', ['mods']),
+            ('Управление', ['logs', 'config', 'modules', 'system']),
+        ], sections)
+        self.assertEqual(6, nav.count('class="nav-section-title" role="presentation"'))
+        self.assertEqual(6, nav.count('role="presentation"'))
+        self.assertEqual(15, nav.count('role="tab"'))
+        self.assertEqual(15, len(re.findall(r'<button\b[^>]*role="tab"[^>]*>', nav)))
+        self.assertEqual(15, len(re.findall(r'<button\b[^>]*class="nav-item[^"]*"[^>]*role="tab"[^>]*>', nav)))
+        title_tags = re.findall(r'<div class="nav-section-title"[^>]*>', nav)
+        self.assertEqual(6, len(title_tags))
+        for tag in title_tags:
+            self.assertNotIn('role="tab"', tag)
+            self.assertNotIn('data-tab=', tag)
+            self.assertIn('role="presentation"', tag)
 
 
 if __name__ == '__main__':
