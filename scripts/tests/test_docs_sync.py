@@ -32,6 +32,10 @@ PAIR_MARKERS = {
         'calendar.wait_server',
         'diagrams/02_race-lifecycle',
         'diagrams/03_car-vote-flow',
+        'ke_mission_route',
+        'browse_timeout',
+        'order_id',
+        'mission_routes.txt',
     ),
     'dashboard': (
         'car_pick_mode',
@@ -68,6 +72,9 @@ PAIR_MARKERS = {
         'ke_roulette',
         'ke_uiHudReady',
         'ke_prepare',
+        'ke_radio_request()',
+        'browse_timeout',
+        'order_id',
     ),
     'installation': (
         'DASHBOARD_ALLOWED_USERS',
@@ -91,6 +98,12 @@ PAIR_MARKERS = {
         'notify.json',
         'MarkdownV2',
         'socks5h://host:port',
+    ),
+    'taxi-algorithms': (
+        'TaxiDriver Reloaded',
+        'runtime/mission_routes.txt',
+        '5★',
+        '0★',
     ),
     'game-smoke': (
         '--setup-server',

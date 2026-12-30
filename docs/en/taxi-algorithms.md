@@ -4,7 +4,7 @@ Updated: 2026-12-30.
 
 ## Scope and sources
 
-The goal is to compare our solo mission model with how real taxi marketplaces work and decide what fits the game. Only public descriptions and documentation were used; TaxiDriver Reloaded code and assets were not opened and were not used as a codebase.
+The goal is to compare our solo mission model with how real taxi marketplaces work and decide what fits the game. Public descriptions and documentation were used, plus an independent static review of the TaxiDriver Reloaded archive by three agents: each returned only a description of logic, algorithms and UX without code lines; the mod's code, text and assets were not copied or used as a codebase.
 
 - **Yandex.Taxi / Yandex Pro:** buffered (batched) order dispatching and maximising completed orders; route ETA rather than straight-line distance; driver priority and priority-point losses for cancellations/skips; rating over the last 300 reviews with unfair reviews filtered out; free and paid waiting, the "arrived" status; order chaining before the current ride ends; rider trip index.
 - **Uber:** batched matching optimising total pickup time; surge pricing driven by local supply/demand imbalance; acceptance and cancellation rates over the last 100 requests; a Wait Time fee after a grace period (2–15 minutes depending on product); driver rating over the last 500 ratings with exclusions; cancellation and no-show rules.
@@ -28,7 +28,7 @@ The goal is to compare our solo mission model with how real taxi marketplaces wo
 - **Urgent orders** — a purple lightning label, a ×1.1–2.0 coefficient and shorter wait/trip limits. This is the game analogue of rush/dynamic pricing without a full surge market.
 - **Fixed price after acceptance** — base + kilometres by the PS tariff × urgency coefficient; the price does not shrink as the target gets closer.
 - **Timers.** Client wait until pickup (expiry fails the order with `wait_timeout`) and a trip timer after loading: early completion gives up to +15% score, lateness penalises score down to −50% and takes 1–2★ without aborting the order. This aligns with the reference's rush bonus and late penalty.
-- **Satisfaction = order stars.** Start at 5★; damage >3%, harsh driving (`harsh`) and lateness reduce stars; stars set the fare multiplier; driver rating is the average over completed orders. The HUD has an explicit satisfaction indicator.
+- **Satisfaction = order stars.** Start at 5★; damage >3%, harsh driving (`harsh`) and lateness reduce stars; stars set the fare multiplier; driver rating is the average over all completed orders, including failed 0★ missions. The HUD has an explicit satisfaction indicator.
 - **Penalties without needless aborts.** Taxi: the passenger leaves only above 50% damage (`passenger_left`). Delivery: damage does not abort the order and reduces pay by cargo condition (down to 0 at 100% damage; the order still completes as `completed`). This follows the "penalise with money/rating instead of cancelling the ride" principle.
 - **Targeted doors/trunk and the dummy passenger** — part of the boarding/unloading scenario, without mandatory complex screens and without blocking the order when an animation is unavailable.
 
@@ -39,7 +39,7 @@ The goal is to compare our solo mission model with how real taxi marketplaces wo
 - **10–12 offers, sorting and income per minute/kilometre** — the compact HUD needs 1–3 cards; extended sorting could move to the panel later.
 - **Order chaining, multi-stop rides, random events (no-shows, address changes, forgotten items), percentage passenger mood, fleet, fuel/repair, cargo weight** — interesting UX ideas from the reference, but separate large features; in the current scope they would bloat the HUD and the server model.
 - **Paid grace-period waiting at the pickup point** — currently we have the client wait timer before pickup; paid waiting after arrival and no-show handling are candidates for the next iteration.
-- **Full 300/500 review windows and unfair-review filtering** — the current rating is the average over all completed orders; a rolling window and review reasons should be added in the next iteration.
+- **Full 300/500 review windows and unfair-review filtering** — the current rating is the average over all completed orders, including failures; a rolling window and review reasons should be added in the next iteration.
 
 ## Reference UX observations
 
@@ -52,6 +52,20 @@ The mod's public page describes a more "simulator" layer: a big sortable order p
 - boarding/unloading is part of the scenario, but a missing animation must not break the order.
 
 Our implementation remains independent: a different protocol, HUD and balance, with no borrowed code, text or assets from the mod.
+
+## Three independent reviews of the reference
+
+The TaxiDriver Reloaded archive was reviewed separately by three agents (logic, UI/UX, and a combined logic/UX analysis); their findings were returned as descriptions, not code. Common observations:
+
+- **The reference logic is client-side and single-player.** A pool of 10–12 orders is built from quotas (delivery share, 2–3 multi-stops, 2–4 urgent), fills gradually with a ~1 ms per-frame budget and an 8 s limit per order, pauses 4–7 s after two failures and can fall back to a cached route from up to 96 per-map entries. Variety is kept by a 400 m grid, a 280 m end-point radius, a history of 20 pairs and 48 recent points; POIs projected to the road edge with a 60 m open-sky check are preferred. Pickup is 0.4–3.5 km, a ride 1–25 km, delivery 2–25 km.
+- **Lifecycle and checks.** Stages are "search → pickup → boarding/loading → trip → stops → alighting/unloading → settlement". Arrival radius is 10 m for a passenger and 14 m for cargo/finish, speed at most 0.5 km/h; a 10 s stop wait resets on movement. The pickup deadline is 1.35× estimated time + 60 s clamped to 120–600 s; lateness does not close the order but adds a small capped percentage deduction and raises dissatisfaction. The urgent bonus of 22–42% expires after 72–86% of estimated time, but the ride continues.
+- **Economy and quality.** The fare is base + minutes + kilometres, a rating bonus up to 15%, and cargo is 82% of the fare plus a weight bonus; passenger ride quality combines three measurable signals (speed, collision, harsh manoeuvre) with tolerances, cooldowns and merged episodes. Mood, stress and the final rating are separate values; the order score derives from accumulated deductions, while the profile rating is a separate average.
+- **Events and persistence.** Random events (cancellations, no-shows, address changes, extra stops, tips, a police check, etc.) are off by default and chosen by a roll among triggered conditions. The current order, timers and queue are not restored across sessions; settings, profile, rating, shift history and the route cache are saved.
+- **UX.** A phone shell with a dark theme and orange accent, an order card with comparable metrics and sorting, short dedicated boarding/unloading screens, a collapsible violation journal, a compact mode, clear consequences and confirmation of destructive actions. The mod has no built-in music player or radio station control — only sound notification groups.
+
+**What is worth adopting (without copying code or layout):** client-side point selection preferring POIs, road checks and spatial pair variety; measurable violations with hysteresis and merged episodes; a transparent penalty journal with a forecast payout; a soft pickup deadline with a capped penalty instead of an instant failure; next-order chaining with mandatory server-side reservation; difficulty presets plus advanced settings; independent sound notification groups; unified server-side pause/timer rules.
+
+**What not to copy literally:** a 10–12 card pool and phone shell inside the compact HUD; a five-second next-order popup while driving; a hidden random chance to forgive a penalty and probabilistic amplification by "character"; losing 30–45% of accumulated rating for one trip; forced alighting from accumulated stress without a clear warning; client-authoritative timers; fleet, AI driver, fuel/repair, physical cargo, police chases and LAN phone as separate heavy subsystems.
 
 ## Conclusions and next candidates
 

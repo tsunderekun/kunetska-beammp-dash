@@ -75,6 +75,9 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | runtime-флаги модулей, их пишет панель |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | база времени, заморозка и длина суток |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | статистика водителей соло-миссий (такси и доставка), переживает рестарт |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/mission_config.txt` | настройки «Работы»: классы, таймауты, переопределения модовых машин (пишет панель) |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/vehicle_classes.txt` | классы моделей для проверки такси/доставки (`model|class`) |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_routes.txt` | общая библиотека маршрутов соло-миссий (привязка к карте, `uses`), переживает рестарт |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/moderation.json` | баны и whitelist, управляет панель |
 | `BEAMMP_DIR/Resources/Client/KunetskaMusic.zip` | собранный музыкальный клиентский мод, пересобирается из манифеста |
 | `BEAMMP_DIR/Resources/Client/KunetskaWinter*.zip` | зимние конфиг-паки, собираются локально и не коммитятся в git |
