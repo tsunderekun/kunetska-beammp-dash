@@ -183,7 +183,7 @@
               <div class="km-stat"><span class="km-stat-num">{{ distanceLabel }}</span><span class="km-stat-cap">{{ t('до цели', 'to target') }}</span></div>
               <div v-if="fareAvailable" class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('фикс. оплата', 'fixed fare') }}</span></div>
             </div>
-            <ul v-if="missionPenalties.length" class="km-penalties" :aria-label="t('Штрафы', 'Penalties')"><li v-for="(p, i) in missionPenaltyItems" :key="i" class="km-penalty">{{ p }}</li></ul>
+            <ul v-if="missionPenaltyItems.length" class="km-penalties" :aria-label="t('Штрафы', 'Penalties')"><li v-for="(p, i) in missionPenaltyItems" :key="i" class="km-penalty">{{ p }}</li></ul>
             <div class="km-prompt" role="status" aria-live="polite">{{ promptLabel }}</div>
             <button type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
           </section>

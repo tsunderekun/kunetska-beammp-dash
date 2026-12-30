@@ -13746,11 +13746,87 @@ function KE.mission.penaltyNum(value)
     return (string.format("%.2f", n):gsub("0+$", ""):gsub("%.$", ""))
 end
 
+function KE.mission.isPenaltyAggregate(token)
+    if type(token) ~= "string" then return false end
+    if token:match("^damage:") then return true end
+    if token == "harsh" then return true end
+    local harshText = token:match("^harsh:(.+)$")
+    local count = harshText and tonumber(harshText)
+    return count ~= nil and count >= 1 and count == math.floor(count)
+end
+
+function KE.mission.appendPenalty(penalties, token)
+    penalties[#penalties + 1] = token
+    while #penalties > KE.mission.MAX_PENALTIES do
+        local removeAt = 1
+        for i = 1, #penalties do
+            if not KE.mission.isPenaltyAggregate(penalties[i]) then
+                removeAt = i
+                break
+            end
+        end
+        table.remove(penalties, removeAt)
+    end
+end
+
 function KE.mission.addPenalty(m, token)
     if type(m) ~= "table" or type(token) ~= "string" or token == "" then return end
     if type(m.penalties) ~= "table" then m.penalties = {} end
-    m.penalties[#m.penalties + 1] = token
-    while #m.penalties > KE.mission.MAX_PENALTIES do table.remove(m.penalties, 1) end
+    local penalties = m.penalties
+    local dmgText = token:match("^damage:(.+)$")
+    local dmgAmount = dmgText and tonumber(dmgText)
+    if dmgAmount then
+        for i = 1, #penalties do
+            local old = penalties[i]
+            if type(old) == "string" then
+                local oldText = old:match("^damage:(.+)$")
+                local oldAmount = oldText and tonumber(oldText)
+                if oldAmount then
+                    penalties[i] = "damage:" .. KE.mission.penaltyNum(oldAmount + dmgAmount)
+                    return
+                end
+            end
+        end
+    end
+    local harshCount = nil
+    if token == "harsh" then
+        harshCount = 1
+    else
+        local harshText = token:match("^harsh:(.+)$")
+        local count = harshText and tonumber(harshText)
+        if count and count >= 1 and count == math.floor(count) then
+            harshCount = count
+        end
+    end
+    if harshCount then
+        for i = 1, #penalties do
+            local old = penalties[i]
+            if type(old) == "string" then
+                local oldCount = nil
+                if old == "harsh" then
+                    oldCount = 1
+                else
+                    local oldText = old:match("^harsh:(.+)$")
+                    local count = oldText and tonumber(oldText)
+                    if count and count >= 1 and count == math.floor(count) then
+                        oldCount = count
+                    end
+                end
+                if oldCount then
+                    local total = oldCount + harshCount
+                    penalties[i] = total > 1 and ("harsh:" .. KE.mission.penaltyNum(total)) or "harsh"
+                    return
+                end
+            end
+        end
+        local initial = harshCount > 1 and ("harsh:" .. KE.mission.penaltyNum(harshCount)) or "harsh"
+        KE.mission.appendPenalty(penalties, initial)
+        return
+    end
+    for i = 1, #penalties do
+        if penalties[i] == token then return end
+    end
+    KE.mission.appendPenalty(penalties, token)
 end
 
 function KE.mission.penaltiesText(m)
@@ -14561,10 +14637,15 @@ function ke_onMissionDamage(playerID, data)
         if not KE.io.allowAt(playerID, rateKey, 1) then return end
     end
     local amount = math.min(30, raw)
-    m.damage_pct = math.min(100, (tonumber(m.damage_pct) or 0) + amount)
-    local num = KE.mission.penaltyNum(amount)
-    if num ~= "0" then
-        KE.mission.addPenalty(m, "damage:" .. num)
+    local before = tonumber(m.damage_pct) or 0
+    local after = math.min(100, before + amount)
+    local applied = after - before
+    m.damage_pct = after
+    if applied > 0 then
+        local num = KE.mission.penaltyNum(applied)
+        if num ~= "0" then
+            KE.mission.addPenalty(m, "damage:" .. num)
+        end
     end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local penalize = amount > 3

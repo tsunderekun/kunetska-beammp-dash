@@ -1330,14 +1330,68 @@
       return true;
     });
     if (!parts.length) return '—';
-    return parts.map(function (token) {
+    var entries = [];
+    var damageEntry = null;
+    var damageSum = 0;
+    var harshEntry = null;
+    var harshCount = 0;
+    parts.forEach(function (token) {
+      var sep = token.indexOf(':');
+      var key = sep >= 0 ? token.slice(0, sep).trim() : token.trim();
+      var amount = sep >= 0 ? token.slice(sep + 1).trim() : '';
+      var num = amount ? Number(amount) : NaN;
+      if (key === 'damage' && amount && isFinite(num)) {
+        if (!damageEntry) {
+          damageEntry = { kind: 'damage' };
+          entries.push(damageEntry);
+        }
+        damageSum += num;
+        return;
+      }
+      if (key === 'harsh') {
+        if (!amount) {
+          if (!harshEntry) {
+            harshEntry = { kind: 'harsh' };
+            entries.push(harshEntry);
+          }
+          harshCount += 1;
+          return;
+        }
+        if (isFinite(num) && num >= 1 && Math.floor(num) === num) {
+          if (!harshEntry) {
+            harshEntry = { kind: 'harsh' };
+            entries.push(harshEntry);
+          }
+          harshCount += num;
+          return;
+        }
+      }
+      entries.push({ kind: 'token', token: token });
+    });
+    function formatDamage(sum) {
+      var rounded = Math.round((sum + 1e-9) * 100) / 100;
+      return rounded > 0 ? String(rounded) : '';
+    }
+    var rendered = entries.map(function (entry) {
+      if (entry.kind === 'damage') {
+        var damageText = formatDamage(damageSum);
+        return damageText ? p0T('Урон') + ': ' + damageText : null;
+      }
+      if (entry.kind === 'harsh') {
+        var harshLabel = p0T('Резкое вождение');
+        return harshCount > 1 ? harshLabel + ': ' + harshCount : harshLabel;
+      }
+      var token = entry.token;
       var sep = token.indexOf(':');
       var key = sep >= 0 ? token.slice(0, sep) : token;
       var amount = sep >= 0 ? token.slice(sep + 1) : '';
       var label = Object.prototype.hasOwnProperty.call(labels, key) ? p0T(labels[key]) : '';
       if (!label) return token;
       return amount ? label + ': ' + amount : label;
-    }).join('; ');
+    }).filter(function (item) {
+      return item !== null;
+    });
+    return rendered.length ? rendered.join('; ') : '—';
   }
 
   function p0MissionDistance(value) {

@@ -603,6 +603,7 @@ local profAfterDel = make_profile_snapshot(1)
 report("delivery_damage_never_abandons",
   not premature and delEnd ~= nil and delParts[1] == "end"
     and delParts[2] == "0" and delParts[6] == "completed"
+    and delParts[7] == "damage:100"
     and profAfterDel.total == profBeforeDel.total + 1
     and profAfterDel.failures == profBeforeDel.failures,
   tostring(delEnd and delEnd.data) .. " failures=" .. tostring(profBeforeDel.failures)
@@ -720,12 +721,11 @@ do
     and math.abs((tonumber(m1.damage_pct) or 0) - 10.5) < 1e-9
     and tonumber(m1.stars) == 3
     and m1.last_harsh_at ~= nil
-    and type(m1.penalties) == "table" and #m1.penalties == 3
-    and m1.penalties[1] == "damage:0.5"
+    and type(m1.penalties) == "table" and #m1.penalties == 2
+    and m1.penalties[1] == "damage:10.5"
     and m1.penalties[2] == "harsh"
-    and m1.penalties[3] == "damage:10"
     and st[1] == "state" and st[2] == "3" and st[4] == "10"
-    and st[5] == "damage:0.5;harsh;damage:10"
+    and st[5] == "damage:10.5;harsh"
   report("separate_damage_rate_limits_harsh_and_normal",
     ok and last_event_for(0, "end|") == nil,
     "stage=" .. tostring(stageOk) .. " pct=" .. tostring(m1 and m1.damage_pct)
@@ -754,10 +754,9 @@ do
   local loadOk = stageLoad and m1 ~= nil
     and math.abs((tonumber(m1.damage_pct) or 0) - 10.009) < 1e-9
     and tonumber(m1.stars) == 4
-    and type(m1.penalties) == "table" and #m1.penalties == 2
-    and m1.penalties[1] == "damage:10"
-    and m1.penalties[2] == "damage:0.01"
-    and st[5] == "damage:10;damage:0.01"
+    and type(m1.penalties) == "table" and #m1.penalties == 1
+    and m1.penalties[1] == "damage:10.01"
+    and st[5] == "damage:10.01"
 
   setup_world()
   reset_market()
@@ -774,7 +773,7 @@ do
   end)
   local ep = split_payload(endEv)
   local endOk = endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
-    and ep[7] == "damage:4;damage:0.01"
+    and ep[7] == "damage:4.01"
   report("final_damage_bypasses_rate_limit",
     loadOk and unloadStageOk and endOk,
     "load=" .. tostring(loadOk) .. " pct=" .. tostring(m1 and m1.damage_pct)
@@ -886,7 +885,7 @@ do
   local endEv = last_event_for(0, "end|")
   local ep = split_payload(endEv)
   local endOk = endEv ~= nil and ep[1] == "end" and ep[3] == "3"
-    and ep[6] == "completed" and ep[7] == "damage:30;damage:0.5;harsh"
+    and ep[6] == "completed" and ep[7] == "damage:30.5;harsh"
   report("penalties_ignored_before_pickup",
     beforeOk and ignoredOk and loadingOk and damageOk and harshOk and endOk,
     "before=" .. tostring(beforeOk) .. " ignored=" .. tostring(ignoredOk)
@@ -1670,15 +1669,15 @@ do
   local penEnd = drive_accepted_to_end(0, penStart)
   local penParts = split_payload(penEnd)
   KE.io.logEvent = realLog
-  local expectedPen = "damage:5;damage:0.5;harsh;damage:0.5"
+  local expectedPen = "damage:6;harsh"
   local jsonOk = false
   for _, js in ipairs(completedJson) do
     if js:find('"penalties":"' .. expectedPen .. '"', 1, true) ~= nil then jsonOk = true end
   end
   report("penalties_state_end_and_mission_complete",
     penStart ~= nil and stEv1[5] == "damage:5" and stEv1[7] == "0"
-      and stEv2[5] == "damage:5;damage:0.5;harsh"
-      and stEv3[5] == expectedPen and #activePenalties == 4
+      and stEv2[5] == "damage:5.5;harsh"
+      and stEv3[5] == expectedPen and #activePenalties == 2
       and penParts[1] == "end" and penParts[6] == "completed"
       and penParts[7] == expectedPen and jsonOk,
     "s1=" .. tostring(stEv1[5]) .. " s2=" .. tostring(stEv2[5])
@@ -1705,12 +1704,155 @@ do
   local capState = split_payload(last_event_for(0, "state|"))
   local capEnd = drive_accepted_to_end(0, capStart)
   local capParts = split_payload(capEnd)
-  local expectedCap = "damage:5;damage:5;damage:5;damage:5;damage:5;damage:5"
-  report("penalties_capped_at_six",
-    capStart ~= nil and capCount == 6 and capState[5] == expectedCap
-      and capParts[7] == expectedCap,
+  local expectedCap = "damage:40"
+  local limitM = { penalties = {} }
+  for i = 1, 8 do KE.mission.addPenalty(limitM, "tok" .. tostring(i)) end
+  local limitOk = #limitM.penalties == 6 and limitM.penalties[1] == "tok3"
+    and limitM.penalties[6] == "tok8"
+  report("penalties_aggregate_damage_single_token",
+    capStart ~= nil and capCount == 1 and capState[5] == expectedCap
+      and capParts[7] == expectedCap and limitOk,
     "count=" .. tostring(capCount) .. " state=" .. tostring(capState[5])
-      .. " end=" .. tostring(capParts[7]))
+      .. " end=" .. tostring(capParts[7]) .. " limit=" .. tostring(limitOk))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local capStart = start_and_accept(0, "delivery", 400, "pickup",
+    { px = 300, py = 400, dx = 700, dy = 400, dist = 600, eta = 120 })
+  set_vehicle(0, capStart.px, capStart.py, capStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", capStart.px, capStart.py, capStart.pz))
+  for _ = 1, 3 do
+    advance(1)
+    ke_onMissionDamage(0, "30")
+  end
+  local capM = state_ref().missions[0]
+  local ninetyOk = capM ~= nil and tonumber(capM.damage_pct) == 90
+    and table.concat(capM.penalties, ";") == "damage:90"
+  advance(1)
+  ke_onMissionDamage(0, "30")
+  local hundredOk = capM ~= nil and tonumber(capM.damage_pct) == 100
+    and table.concat(capM.penalties, ";") == "damage:100"
+  advance(1)
+  ke_onMissionDamage(0, "15")
+  local cappedOk = capM ~= nil and tonumber(capM.damage_pct) == 100
+    and table.concat(capM.penalties, ";") == "damage:100"
+  report("damage_token_capped_at_100",
+    ninetyOk and hundredOk and cappedOk,
+    "pct=" .. tostring(capM and capM.damage_pct)
+      .. " pen=" .. tostring(capM and table.concat(capM.penalties, ";")))
+end
+
+do
+  local KE = ke_module()
+  local m = { penalties = {} }
+  KE.mission.addPenalty(m, "damage:5")
+  KE.mission.addPenalty(m, "harsh:2")
+  KE.mission.addPenalty(m, "late")
+  KE.mission.addPenalty(m, "late")
+  local dupText = table.concat(m.penalties, ";")
+  local dupOk = dupText == "damage:5;harsh:2;late"
+  for i = 1, 7 do KE.mission.addPenalty(m, "late_pickup:" .. tostring(i)) end
+  local limitText = table.concat(m.penalties, ";")
+  local expected = "damage:5;harsh:2;late_pickup:4;late_pickup:5;late_pickup:6;late_pickup:7"
+  local limitOk = limitText == expected and #m.penalties == 6
+  KE.mission.addPenalty(m, "damage:5")
+  local mergedText = table.concat(m.penalties, ";")
+  local mergedOk = mergedText
+    == "damage:10;harsh:2;late_pickup:4;late_pickup:5;late_pickup:6;late_pickup:7"
+  local full = { penalties = {} }
+  for i = 1, 6 do KE.mission.addPenalty(full, "u" .. tostring(i)) end
+  KE.mission.addPenalty(full, "harsh")
+  KE.mission.addPenalty(full, "damage:7")
+  local firstAggText = table.concat(full.penalties, ";")
+  local firstAggOk = firstAggText == "u3;u4;u5;u6;harsh;damage:7"
+  report("penalty_limit_unique_preserves_aggregates",
+    dupOk and limitOk and mergedOk and firstAggOk,
+    "dup=" .. tostring(dupOk) .. " dupText=" .. dupText
+      .. " limit=" .. tostring(limitOk) .. " limitText=" .. limitText
+      .. " merged=" .. tostring(mergedOk) .. " mergedText=" .. mergedText
+      .. " firstAgg=" .. tostring(firstAggOk) .. " firstAggText=" .. firstAggText)
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local realLog = KE.io.logEvent
+  local completedJson = {}
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then
+      completedJson[#completedJson + 1] = tostring(dataJson or "")
+    end
+    return realLog(eventType, dataJson)
+  end
+  local aggStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, aggStart.px, aggStart.py, aggStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", aggStart.px, aggStart.py, aggStart.pz))
+  advance(1)
+  ke_onMissionDamage(0, "2")
+  local stAgg1 = split_payload(last_event_for(0, "state|"))
+  advance(2)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local stAgg2 = split_payload(last_event_for(0, "state|"))
+  local aggM1 = state_ref().missions[0]
+  local harshOneOk = aggM1 ~= nil and type(aggM1.penalties) == "table" and #aggM1.penalties == 2
+    and aggM1.penalties[1] == "damage:2.5" and aggM1.penalties[2] == "harsh"
+  advance(2)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local stAgg3 = split_payload(last_event_for(0, "state|"))
+  advance(1)
+  ke_onMissionDamage(0, "3")
+  local stAgg4 = split_payload(last_event_for(0, "state|"))
+  local aggM = state_ref().missions[0]
+  local aggPen = aggM and type(aggM.penalties) == "table"
+    and table.concat(aggM.penalties, ";") or ""
+  local aggEnd = drive_accepted_to_end(0, aggStart)
+  local aggParts = split_payload(aggEnd)
+  KE.io.logEvent = realLog
+  local expectedAgg = "damage:6;harsh:2"
+  local jsonOk = false
+  for _, js in ipairs(completedJson) do
+    if js:find('"penalties":"' .. expectedAgg .. '"', 1, true) ~= nil then jsonOk = true end
+  end
+  local direct = { penalties = {} }
+  KE.mission.addPenalty(direct, "late")
+  KE.mission.addPenalty(direct, "damage:1")
+  KE.mission.addPenalty(direct, "wait")
+  KE.mission.addPenalty(direct, "damage:2")
+  KE.mission.addPenalty(direct, "harsh")
+  KE.mission.addPenalty(direct, "harsh:2")
+  local directText = table.concat(direct.penalties, ";")
+  local importM = { penalties = {} }
+  KE.mission.addPenalty(importM, "harsh:4")
+  local importText = table.concat(importM.penalties, ";")
+  KE.mission.addPenalty(direct, "harsh:0.5")
+  local legacyText = table.concat(direct.penalties, ";")
+  local orderOk = directText == "late;damage:3;wait;harsh:3"
+    and importText == "harsh:4"
+    and legacyText == "late;damage:3;wait;harsh:3;harsh:0.5"
+  report("penalties_aggregate_damage_and_harsh",
+    aggStart ~= nil and stAgg1[5] == "damage:2"
+      and stAgg2[5] == "damage:2.5;harsh" and harshOneOk
+      and stAgg3[5] == "damage:3;harsh:2"
+      and stAgg4[5] == expectedAgg
+      and aggPen == expectedAgg and #((aggM and aggM.penalties) or {}) == 2
+      and math.abs((tonumber(aggM and aggM.damage_pct) or 0) - 6) < 1e-9
+      and aggParts[1] == "end" and aggParts[6] == "completed"
+      and aggParts[7] == expectedAgg and jsonOk and orderOk,
+    "s1=" .. tostring(stAgg1[5]) .. " s2=" .. tostring(stAgg2[5])
+      .. " s3=" .. tostring(stAgg3[5]) .. " s4=" .. tostring(stAgg4[5])
+      .. " pct=" .. tostring(aggM and aggM.damage_pct)
+      .. " end=" .. tostring(aggParts[7]) .. " json=" .. tostring(jsonOk)
+      .. " direct=" .. tostring(directText) .. " legacy=" .. tostring(legacyText))
 end
 
 do
@@ -2826,6 +2968,15 @@ do
   local sp = start_and_accept(0, "delivery", 400, "pickup",
     { px = 300, py = 400, dx = 700, dy = 400, dist = 600, eta = 120 })
   math.random = realR
+  local KE = ke_module()
+  local realLog = KE.io.logEvent
+  local completedJson = {}
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then
+      completedJson[#completedJson + 1] = tostring(dataJson or "")
+    end
+    return realLog(eventType, dataJson)
+  end
   set_vehicle(0, sp.px, sp.py, sp.pz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
   advance(20)
@@ -2847,12 +2998,17 @@ do
   ke_onMissionDoor(0, "close")
   local endEv = last_event_for(0, "end|")
   local ep = split_payload(endEv)
+  KE.io.logEvent = realLog
+  local jsonOk = false
+  for _, js in ipairs(completedJson) do
+    if js:find('"penalties":"damage:100"', 1, true) ~= nil then jsonOk = true end
+  end
   report("delivery_full_damage_negates_wait_bonus",
     sp ~= nil and waitBonus > 0 and dmg100 and endEv ~= nil
       and ep[1] == "end" and ep[6] == "completed"
-      and tonumber(ep[2]) == 0,
+      and tonumber(ep[2]) == 0 and ep[7] == "damage:100" and jsonOk,
     "bonus=" .. tostring(waitBonus) .. " dmg100=" .. tostring(dmg100)
-      .. " end=" .. tostring(endEv and endEv.data))
+      .. " end=" .. tostring(endEv and endEv.data) .. " json=" .. tostring(jsonOk))
   os.remove(configPath)
   ke_module().mission.loadConfig()
 end

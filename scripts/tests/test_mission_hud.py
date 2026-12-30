@@ -282,9 +282,9 @@ m.applyMission({
   penalties: 'damage:0;damage:2.19;damage:0.0;damage:0.00;damage:0.5;harsh',
 })
 assert.deepEqual(m.missionPenalties.value, ['damage:2.19', 'damage:0.5', 'harsh'])
-assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2.19', 'Damage: 0.5', 'Harsh driving'])
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2.69', 'Harsh driving'])
 lang = 'ru'
-assert.deepEqual(m.missionPenaltyItems.value, ['Урон: 2.19', 'Урон: 0.5', 'Резкое вождение'])
+assert.deepEqual(m.missionPenaltyItems.value, ['Урон: 2.69', 'Резкое вождение'])
 lang = 'en'
 assert.equal(m.missionPenaltyItems.value.includes('Damage: 0'), false)
 assert.equal(m.missionPenalties.value.includes('damage:0'), false)
@@ -297,6 +297,78 @@ assert.equal(m.formatPenaltyToken('damage:0.5'), 'Damage: 0.5')
 assert.equal(m.formatPenaltyToken('damage:5'), 'Damage: 5')
 assert.equal(m.formatPenaltyToken('damage:bad'), 'Damage: bad')
 assert.equal(m.formatPenaltyToken('damage'), 'Damage')
+
+// Penalty chips aggregate: damage sums, harsh counts, first-occurrence order.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'damage:2;damage:0.5;harsh;harsh;harsh',
+})
+assert.deepEqual(m.missionPenalties.value, ['damage:2', 'damage:0.5', 'harsh', 'harsh', 'harsh'])
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2.5', 'Harsh driving: 3'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Урон: 2.5', 'Резкое вождение: 3'])
+lang = 'en'
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'harsh' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'harsh:2' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving: 2'])
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'harsh;damage:5;harsh;damage:1',
+})
+assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving: 2', 'Damage: 6'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Резкое вождение: 2', 'Урон: 6'])
+lang = 'en'
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'damage:0.1;damage:0.2',
+})
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 0.3'])
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'damage:3.19;harsh:2',
+})
+assert.deepEqual(m.missionPenalties.value, ['damage:3.19', 'harsh:2'])
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 3.19', 'Harsh driving: 2'])
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'damage:2;damage;damage:bad;damage:2',
+})
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 4', 'Damage', 'Damage: bad'])
+// Unified rounding and harsh counter rules match the panel.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:2.675' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2.68'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Урон: 2.68'])
+lang = 'en'
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.004' })
+assert.deepEqual(m.missionPenaltyItems.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0;damage:0.004' })
+assert.deepEqual(m.missionPenaltyItems.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.004;damage:0.004' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 0.01'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'harsh:2.0;harsh' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving: 3'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Резкое вождение: 3'])
+lang = 'en'
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'harsh:0.5;harsh' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving: 0.5', 'Harsh driving'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Резкое вождение: 0.5', 'Резкое вождение'])
+lang = 'en'
+// Mission result summary uses the same aggregation and relocalizes live.
+m.applyMission({
+  active: false, ended: true, reason: 'completed', score: 128, stars: 5,
+  penalties: 'damage:2;damage:0.5;harsh;harsh',
+})
+assert.deepEqual(m.missionResultPenalties.value, ['damage:2', 'damage:0.5', 'harsh', 'harsh'])
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★ · penalties: Damage: 2.5, Harsh driving: 2')
+lang = 'ru'
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★ · штрафы: Урон: 2.5, Резкое вождение: 2')
+lang = 'en'
+assert.equal(m.missionResultSummary.value, '128 ₽ · 5★ · penalties: Damage: 2.5, Harsh driving: 2')
 m.applyMission({
   active: false, ended: true, reason: 'completed', score: 100, stars: 4,
   penalties: 'damage:0;damage:5;damage:0.00',
@@ -921,7 +993,7 @@ m.clearMissionUi()
 
     def test_mission_penalties_and_profile_history_markup(self):
         for marker in (
-            'v-if="missionPenalties.length"',
+            'v-if="missionPenaltyItems.length"',
             'class="km-penalties"',
             ':aria-label="t(\'Штрафы\', \'Penalties\')"',
             'v-for="(p, i) in missionPenaltyItems"',

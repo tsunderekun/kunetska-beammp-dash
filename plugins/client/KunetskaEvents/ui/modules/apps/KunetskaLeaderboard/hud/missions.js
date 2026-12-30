@@ -5,45 +5,21 @@ export function createMissions(core) {
   const moduleDisabled = () => modulesMissions && modulesMissions.value === false
   const clampRate = (value, fallback) => Math.max(0, Math.min(100, Math.round(toNumber(value, fallback))))
 
-  const missionActive = ref(false)
-  const missionFormat = ref('')
-  const missionTariff = ref('')
-  const missionStage = ref('')
-  const missionPassenger = ref('')
-  const missionDestination = ref('')
-  const missionStars = ref(5)
-  const missionScore = ref(0)
-  const missionPenalties = ref([])
-  const missionPrompt = ref('')
-  const missionResult = ref('')
-  const missionDistance = ref(0)
-  const missionFare = ref(null)
-  const missionRouteDistance = ref(0)
-  const missionEta = ref(0)
-  const missionUrgent = ref(false)
-  const missionTimerKind = ref('')
-  const missionTimeLeft = ref(0)
-  const missionWeightKg = ref(0)
-  const missionWaitBonus = ref(0)
-  const offersOpen = ref(false)
-  const offersList = ref([])
-  const profileOpen = ref(false)
-  const profileData = ref(null)
-  const missionBusy = ref(false)
-  const acceptBusy = ref(false)
-  const cancelBusy = ref(false)
-  const profileBusy = ref(false)
-  const profileError = ref(false)
-  const pendingFormat = ref('')
-  const pendingAcceptId = ref('')
-  const missionErrorCode = ref('')
-  const missionErrorFormat = ref('')
-  const missionActionMessage = ref('')
-  const missionBrowsing = ref(false)
-  const missionResultScore = ref(0)
-  const missionResultStars = ref(0)
-  const missionResultPenalties = ref([])
-  const missionResultRecorded = ref(false)
+  const missionActive = ref(false), missionFormat = ref(''), missionTariff = ref('')
+  const missionStage = ref(''), missionPassenger = ref(''), missionDestination = ref('')
+  const missionStars = ref(5), missionScore = ref(0), missionPenalties = ref([])
+  const missionPrompt = ref(''), missionResult = ref(''), missionDistance = ref(0)
+  const missionFare = ref(null), missionRouteDistance = ref(0), missionEta = ref(0)
+  const missionUrgent = ref(false), missionTimerKind = ref(''), missionTimeLeft = ref(0)
+  const missionWeightKg = ref(0), missionWaitBonus = ref(0)
+  const offersOpen = ref(false), offersList = ref([])
+  const profileOpen = ref(false), profileData = ref(null)
+  const missionBusy = ref(false), acceptBusy = ref(false)
+  const cancelBusy = ref(false), profileBusy = ref(false), profileError = ref(false)
+  const pendingFormat = ref(''), pendingAcceptId = ref('')
+  const missionErrorCode = ref(''), missionErrorFormat = ref(''), missionActionMessage = ref('')
+  const missionBrowsing = ref(false), missionResultScore = ref(0), missionResultStars = ref(0)
+  const missionResultPenalties = ref([]), missionResultRecorded = ref(false)
 
   const busyFlags = { start: missionBusy, accept: acceptBusy, cancel: cancelBusy, profile: profileBusy }
   const busyTimers = {}
@@ -271,7 +247,7 @@ export function createMissions(core) {
   const missionResultSummary = computed(() => {
     if (!missionResultRecorded.value) return ''
     const base = `${missionResultScore.value} ₽ · ${missionResultStars.value}★`
-    const penalties = missionResultPenalties.value.map(formatPenaltyToken).filter(Boolean)
+    const penalties = aggregatePenaltyTokens(missionResultPenalties.value).map(formatPenaltyToken).filter(Boolean)
     if (!penalties.length) return base
     return `${base} · ${t('штрафы', 'penalties')}: ${penalties.join(', ')}`
   })
@@ -304,15 +280,37 @@ export function createMissions(core) {
     const idx = raw.indexOf(':')
     const kind = (idx >= 0 ? raw.slice(0, idx) : raw).trim()
     const value = idx >= 0 ? raw.slice(idx + 1).trim() : ''
-    if (kind === 'damage' && value && Number.isFinite(Number(value)) && Number(value) <= 0) return ''
+    if (kind === 'damage' && value && Number.isFinite(Number(value))) { const n = Math.round((Number(value) + 1e-9) * 100) / 100; return n <= 0 ? '' : `${t(PENALTY_LABELS.damage[0], PENALTY_LABELS.damage[1])}: ${n}` }
     const entry = PENALTY_LABELS[kind]
     if (!entry) return raw
     const label = t(entry[0], entry[1])
     return value ? `${label}: ${value}` : label
   }
 
+  function aggregatePenaltyTokens(tokens) {
+    const list = Array.isArray(tokens) ? tokens : [], entries = []
+    let dmg = 0, dmgAt = -1, harsh = 0, harshAt = -1
+    for (let i = 0; i < list.length; i += 1) {
+      const raw = String(list[i] == null ? '' : list[i]).trim()
+      if (!raw) continue
+      const idx = raw.indexOf(':'), kind = (idx < 0 ? raw : raw.slice(0, idx)).trim()
+      const value = idx < 0 ? '' : raw.slice(idx + 1).trim(), num = Number(value)
+      if (kind === 'damage' && value && Number.isFinite(num)) {
+        if (num <= 0) continue
+        if (dmgAt < 0) dmgAt = i
+        dmg += num
+      } else if (kind === 'harsh' && (!value || (Number.isFinite(num) && num >= 1 && Math.floor(num) === num))) {
+        if (harshAt < 0) harshAt = i
+        harsh += value ? num : 1
+      } else entries.push({ at: i, token: raw })
+    }
+    if (dmgAt >= 0) { const r = Math.round((dmg + 1e-9) * 100) / 100; if (r > 0) entries.push({ at: dmgAt, token: 'damage:' + r }) }
+    if (harshAt >= 0) entries.push({ at: harshAt, token: harsh === 1 ? 'harsh' : 'harsh:' + harsh })
+    return entries.sort((a, b) => a.at - b.at).map(entry => entry.token)
+  }
+
   const missionPenaltyItems = computed(() => (
-    missionPenalties.value.map(formatPenaltyToken).filter(Boolean)
+    aggregatePenaltyTokens(missionPenalties.value).map(formatPenaltyToken).filter(Boolean)
   ))
 
   const profileHistory = computed(() => {
@@ -591,7 +589,7 @@ export function createMissions(core) {
     missionActionError, missionBrowsing, missionResultScore, missionResultStars, missionResultPenalties,
     missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-    missionResultLabel, missionResultSummary, missionPenaltyItems, profileHistory, profileRatesLabel, formatPenaltyToken,
+    missionResultLabel, missionResultSummary, missionPenaltyItems, profileHistory, profileRatesLabel, formatPenaltyToken, aggregatePenaltyTokens,
     estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
     formatOfferEta, timerTitle, timerLabel,
     applyMission, applyMissionOffers, applyMissionProfile,
