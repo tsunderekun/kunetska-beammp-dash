@@ -103,6 +103,7 @@ EVENTS_CAR_PICK_MODE_DEFAULT = 'random'
 MISSION_CONFIG_FILE = 'mission_config.txt'
 BUS_ROUTES_FILE = 'bus_routes.txt'
 BUS_ROUTES_ACK_FILE = 'bus_routes_ack.txt'
+PLAYER_RESET_ACK_FILE = 'player_reset_ack.txt'
 MISSION_TAXI_CLASSES_DEFAULT = ('passenger',)
 MISSION_DELIVERY_CLASSES_DEFAULT = ('pickup_van',)
 MISSION_OFFER_TIMEOUT_DEFAULT = 90
@@ -1586,6 +1587,34 @@ def load_bus_route_ack(req):
             if status == 'ok':
                 continue
             removed = 0
+        found = {'status': status, 'removed': removed}
+    return found
+
+
+def _player_reset_ack_path():
+    return os.path.join(_dep.EVENTS_DIR, 'runtime', PLAYER_RESET_ACK_FILE)
+
+
+def load_player_reset_ack(req):
+    """Return the newest player reset ack ``{'status', 'removed'}`` or None."""
+    if not isinstance(req, str) or not req:
+        return None
+    try:
+        with open(_player_reset_ack_path(), 'r', encoding='utf-8', errors='replace') as handle:
+            lines = handle.read().splitlines()
+    except FileNotFoundError:
+        return None
+    found = None
+    for line in lines:
+        parts = line.strip().split('|')
+        if len(parts) < 3 or parts[0] != req:
+            continue
+        status = parts[1].strip()
+        if status not in ('ok', 'partial', 'error'):
+            continue
+        removed = _bus_routes_int(parts[2], 0, 1000000000)
+        if removed is None:
+            continue
         found = {'status': status, 'removed': removed}
     return found
 

@@ -1748,5 +1748,19 @@
   "маршрутов": "rutas",
   "карт": "mapas",
   "≈ оценка": "≈ estimación",
-  "Остановок:": "Paradas:"
+  "Остановок:": "Paradas:",
+  "Сбросить статистику?": "¿Restablecer estadísticas?",
+  "Будут удалены миссии, заезды, рейтинг, инциденты и сезонные очки. Действие необратимо.": "Se eliminarán misiones, carreras, clasificación, incidentes y puntos de temporada. Esta acción es irreversible.",
+  "Статистика игрока сброшена": "Estadísticas del jugador restablecidas",
+  "Статистика в панели сброшена; сервер не подтвердил сброс": "Las estadísticas se restablecieron en el panel; el servidor no confirmó el restablecimiento",
+  "Не удалось сбросить статистику игрока": "No se pudieron restablecer las estadísticas del jugador",
+  "Не удалось зафиксировать аудит сброса статистики": "No se pudo registrar la auditoría del restablecimiento de estadísticas",
+  "Игрок не найден": "Jugador no encontrado",
+  "Некорректный UID водителя": "UID de conductor no válido",
+  "Статистика на сервере сброшена, но панель не обновилась — повторите или обновите.": "Las estadísticas se restablecieron en el servidor, pero el panel no se actualizó; vuelva a intentarlo o actualice.",
+  "Не удалось отправить команду сброса статистики": "No se pudo enviar el comando de restablecimiento de estadísticas",
+  "Сервер не подтвердил сброс статистики": "El servidor no confirmó el restablecimiento de las estadísticas",
+  "Сервер не смог выполнить сброс статистики": "El servidor no pudo aplicar el restablecimiento de las estadísticas",
+  "Сброс статистики недоступен для этого игрока": "El restablecimiento de estadísticas no está disponible para este jugador",
+  "Статистика на сервере сброшена частично — повторите сброс или обновите.": "Las estadísticas se restablecieron parcialmente en el servidor; repita el restablecimiento o actualice."
 }

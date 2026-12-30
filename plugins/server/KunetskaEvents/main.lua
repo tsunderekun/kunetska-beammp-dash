@@ -77,6 +77,7 @@ KE.files.MISSION_STATS_FILE = runtimePath("mission_stats.json", "mission_stats.j
 KE.files.MISSION_ROUTES_FILE = runtimePath("mission_routes.txt", "mission_routes.txt")
 KE.files.BUS_ROUTES_FILE = runtimePath("bus_routes.txt", "bus_routes.txt")
 KE.files.BUS_ROUTES_ACK_FILE = runtimePath("bus_routes_ack.txt", "bus_routes_ack.txt")
+KE.files.PLAYER_RESET_ACK_FILE = runtimePath("player_reset_ack.txt", "player_reset_ack.txt")
 KE.files.MISSION_UID_SALT_FILE = PLUGIN_DIR .. "/mission_uid.salt"
 KE.files.FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 KE.const.NIGHT_TIME = "00:00"
@@ -2059,14 +2060,43 @@ local function loadLeaderboard()
 end
 
 local function saveLeaderboard(lb)
-    local f = io.open(KE.files.LB_FILE, "w")
-    if not f then return end
+    local target = KE.files.LB_FILE
+    local tmp = target .. ".tmp-" .. tostring(os.time()) .. "-"
+        .. tostring(math.random(100000, 999999))
+    local f = io.open(tmp, "w")
+    if not f then return false end
+    local ok = true
     for _, r in pairs(lb) do
         local safeName = tostring(r.name):gsub("[|\r\n]", " ")
-        f:write(string.format("%s|%d|%d|%d|%.2f\n", safeName, r.wins or 0, r.podiums or 0, r.finishes or 0, r.best_time or 99999))
+        local wok, wrote = pcall(f.write, f, string.format("%s|%d|%d|%d|%.2f\n",
+            safeName, r.wins or 0, r.podiums or 0, r.finishes or 0, r.best_time or 99999))
+        if not wok or not wrote then
+            ok = false
+            break
+        end
     end
-    f:close()
+    if ok then
+        local cok, closed = pcall(f.close, f)
+        f = nil
+        if not cok or not closed then ok = false end
+    else
+        pcall(f.close, f)
+        f = nil
+    end
+    if not ok then
+        pcall(os.remove, tmp)
+        return false
+    end
+    local rok, renamed = pcall(os.rename, tmp, target)
+    if not rok or not renamed then
+        pcall(os.remove, tmp)
+        return false
+    end
+    return true
 end
+
+KE.loadLeaderboard = loadLeaderboard
+KE.saveLeaderboard = saveLeaderboard
 
 local function recordFinishInLeaderboard(playerName, place, totalTime)
     if not playerName or playerName == "" then return end
@@ -11386,6 +11416,129 @@ local function processCommandLine(line)
     line = tostring(line or ""):gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if line == "" then return end
 
+    if line:match("^RESET_PLAYER_STATS|") then
+        local parts = KE.mission.split(line)
+        local req = tostring(parts[2] or "")
+        local reqOk = #req >= 1 and #req <= 32 and req:match("^[%w_%-]+$") ~= nil
+        if not reqOk then return end
+        local cachedStatus, cachedRemoved = nil, 0
+        local cached = state.player_reset_done and state.player_reset_done[req]
+        if type(cached) == "string" then
+            local st, n = cached:match("^([^|]+)|(%d+)$")
+            if st then cachedStatus, cachedRemoved = st, tonumber(n) or 0 end
+        end
+        if not cachedStatus and KE.mission.findPlayerResetAck then
+            local st, n = KE.mission.findPlayerResetAck(req)
+            if st then cachedStatus, cachedRemoved = st, n or 0 end
+        end
+        if cachedStatus then
+            KE.mission.finishPlayerReset(req, cachedStatus, cachedRemoved)
+            return
+        end
+        if #parts ~= 4 then
+            KE.mission.finishPlayerReset(req, "error", 0)
+            return
+        end
+        local uid = tostring(parts[3] or "")
+        local hex = tostring(parts[4] or "")
+        local uidOk = #uid == 18
+            and (uid:sub(1, 2) == "b:" or uid:sub(1, 2) == "n:")
+            and uid:sub(3):match("^%x+$") ~= nil
+        local hexOk = (#hex % 2 == 0) and (hex == "" or hex:match("^[0-9a-fA-F]+$") ~= nil)
+        local name = nil
+        if uidOk and hexOk and #hex <= 240 then
+            name = KE.mission.decodeHex(hex)
+            if name == nil or #name > 120 then hexOk = false; name = nil end
+        end
+        if not uidOk or not hexOk or name == nil then
+            KE.mission.finishPlayerReset(req, "error", 0)
+            return
+        end
+        state.mission_stats = state.mission_stats or {}
+        state.mission_stats_legacy = state.mission_stats_legacy or {}
+        local normalized = KE.mission.normalizeResetName(name)
+        local ambiguous = false
+        if name ~= "" then
+            for key, rec in pairs(state.mission_stats) do
+                if key ~= uid and KE.uid.isDurable(key) and type(rec) == "table"
+                    and KE.mission.normalizeResetName(rec.name) == normalized then
+                    ambiguous = true
+                    break
+                end
+            end
+        end
+        local statsOld = state.mission_stats[uid]
+        local legacyKey, legacyOld = nil, nil
+        if name ~= "" and not ambiguous then
+            if state.mission_stats_legacy[name] ~= nil then
+                legacyKey = name
+            elseif normalized ~= name and state.mission_stats_legacy[normalized] ~= nil then
+                legacyKey = normalized
+            end
+            if legacyKey then legacyOld = state.mission_stats_legacy[legacyKey] end
+        end
+        local lbToSave = nil
+        if name ~= "" and not ambiguous and KE.loadLeaderboard and KE.saveLeaderboard then
+            local lb = KE.loadLeaderboard()
+            if type(lb) == "table" then
+                local matchKeys = {}
+                for key in pairs(lb) do
+                    if KE.mission.normalizeResetName(key) == normalized then
+                        matchKeys[#matchKeys + 1] = key
+                    end
+                end
+                if #matchKeys == 1 then
+                    lb[matchKeys[1]] = nil
+                    lbToSave = lb
+                end
+            end
+        end
+        local removed = 0
+        if statsOld ~= nil then
+            state.mission_stats[uid] = nil
+            removed = removed + 1
+        end
+        if legacyKey and legacyOld ~= nil then
+            state.mission_stats_legacy[legacyKey] = nil
+            removed = removed + 1
+        end
+        if lbToSave ~= nil then removed = removed + 1 end
+        local function restoreSnapshots()
+            if statsOld ~= nil then state.mission_stats[uid] = statsOld end
+            if legacyKey and legacyOld ~= nil then state.mission_stats_legacy[legacyKey] = legacyOld end
+        end
+        local persistOk = false
+        if KE.mission and KE.mission.persistStats then
+            persistOk = KE.mission.persistStats() == true
+        end
+        if not persistOk then
+            restoreSnapshots()
+            KE.mission.finishPlayerReset(req, "error", 0)
+            return
+        end
+        if lbToSave ~= nil then
+            local lbOk = false
+            if KE.saveLeaderboard then lbOk = KE.saveLeaderboard(lbToSave) == true end
+            if not lbOk then
+                restoreSnapshots()
+                local rollbackOk = false
+                if KE.mission and KE.mission.persistStats then
+                    rollbackOk = KE.mission.persistStats() == true
+                end
+                if rollbackOk then
+                    KE.mission.finishPlayerReset(req, "error", 0)
+                else
+                    print("[KunetskaEvents] RESET_PLAYER_STATS req=" .. tostring(req)
+                        .. " partial rollback_persist_failed")
+                    KE.mission.finishPlayerReset(req, "partial", 0)
+                end
+                return
+            end
+        end
+        KE.mission.finishPlayerReset(req, "ok", removed)
+        return
+    end
+
     if line == "MISSION_STATS_RELOAD" then
         if KE.mission and KE.mission.loadStats then KE.mission.loadStats() end
         return
@@ -13688,6 +13841,116 @@ function KE.mission.persistStats()
     return true
 end
 
+function KE.mission.decodeHex(hex)
+    local s = tostring(hex or "")
+    if #s % 2 ~= 0 then return nil end
+    local out = {}
+    for i = 1, #s, 2 do
+        local b = tonumber(s:sub(i, i + 1), 16)
+        if not b then return nil end
+        out[#out + 1] = string.char(b)
+    end
+    return table.concat(out)
+end
+
+function KE.mission.normalizeResetName(raw)
+    return tostring(raw or ""):gsub("[|\r\n]", " ")
+end
+
+KE.mission.writePlayerResetAckFile = function(content)
+    return KE.mission.writeFileAtomic(KE.files.PLAYER_RESET_ACK_FILE, content) == true
+end
+
+function KE.mission.readPlayerResetAckLines()
+    local lines = {}
+    local f = io.open(KE.files.PLAYER_RESET_ACK_FILE, "r")
+    if f then
+        for line in f:lines() do
+            local clean = line:gsub("\r$", "")
+            if clean ~= "" then lines[#lines + 1] = clean end
+        end
+        f:close()
+    end
+    return lines
+end
+
+function KE.mission.writePlayerResetAckBatch(entries)
+    local lines = KE.mission.readPlayerResetAckLines()
+    for i = 1, #(entries or {}) do lines[#lines + 1] = tostring(entries[i]) end
+    while #lines > 20 do table.remove(lines, 1) end
+    local content = table.concat(lines, "\n")
+    if #lines > 0 then content = content .. "\n" end
+    return KE.mission.writePlayerResetAckFile(content) == true
+end
+
+function KE.mission.flushPlayerResetAcks()
+    local pending = state.player_reset_pending_acks
+    if type(pending) ~= "table" or #pending == 0 then return true end
+    for _ = 1, 3 do
+        if KE.mission.writePlayerResetAckBatch(pending) then
+            state.player_reset_pending_acks = {}
+            return true
+        end
+    end
+    return false
+end
+
+function KE.mission.findPlayerResetAck(req)
+    local want = tostring(req or "")
+    local lines = KE.mission.readPlayerResetAckLines()
+    for i = #lines, 1, -1 do
+        local id, st, n = lines[i]:match("^([^|]+)|([^|]+)|(%d+)$")
+        if id == want and (st == "ok" or st == "error" or st == "partial") then
+            return st, tonumber(n) or 0
+        end
+    end
+    return nil, 0
+end
+
+function KE.mission.cachePlayerResetResult(req, status, removed)
+    state.player_reset_done = state.player_reset_done or {}
+    state.player_reset_done_order = state.player_reset_done_order or {}
+    if state.player_reset_done[req] == nil then
+        state.player_reset_done_order[#state.player_reset_done_order + 1] = req
+    end
+    state.player_reset_done[req] = tostring(status) .. "|" .. tostring(removed)
+    while #state.player_reset_done_order > 50 do
+        local old = table.remove(state.player_reset_done_order, 1)
+        state.player_reset_done[old] = nil
+    end
+end
+
+function KE.mission.writePlayerResetAck(req, status, removed)
+    local id = tostring(req or "")
+    if #id < 1 or #id > 32 or not id:match("^[%w_%-]+$") then return false end
+    local st = tostring(status or "")
+    if st ~= "ok" and st ~= "error" and st ~= "partial" then st = "error" end
+    local n = math.max(0, math.floor(tonumber(removed) or 0))
+    local entry = id .. "|" .. st .. "|" .. tostring(n)
+    state.player_reset_pending_acks = state.player_reset_pending_acks or {}
+    local pending = state.player_reset_pending_acks
+    local batch = {}
+    for i = 1, #pending do
+        if pending[i] ~= entry then batch[#batch + 1] = pending[i] end
+    end
+    batch[#batch + 1] = entry
+    for _ = 1, 3 do
+        if KE.mission.writePlayerResetAckBatch(batch) then
+            state.player_reset_pending_acks = {}
+            return true
+        end
+    end
+    state.player_reset_pending_acks = batch
+    return false
+end
+
+function KE.mission.finishPlayerReset(req, status, removed)
+    KE.mission.cachePlayerResetResult(req, status, removed)
+    KE.mission.writePlayerResetAck(req, status, removed)
+    print("[KunetskaEvents] RESET_PLAYER_STATS req=" .. tostring(req)
+        .. " status=" .. tostring(status) .. " removed=" .. tostring(removed))
+end
+
 function KE.mission.pick(list)
     if type(list) ~= "table" or #list == 0 then return "" end
     return tostring(list[math.random(1, #list)] or "")
@@ -14095,6 +14358,7 @@ function KE.mission.finish(pid, reason, zero)
 end
 
 function KE.mission.tick()
+    if KE.mission.flushPlayerResetAcks then KE.mission.flushPlayerResetAcks() end
     if not moduleFlags.missions then return end
     if KE.bus and KE.bus.tick then KE.bus.tick() end
     if state.mission_stats_dirty

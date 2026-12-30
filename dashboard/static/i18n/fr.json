@@ -1748,5 +1748,19 @@
   "маршрутов": "lignes",
   "карт": "cartes",
   "≈ оценка": "≈ estimation",
-  "Остановок:": "Arrêts :"
+  "Остановок:": "Arrêts :",
+  "Сбросить статистику?": "Réinitialiser les statistiques ?",
+  "Будут удалены миссии, заезды, рейтинг, инциденты и сезонные очки. Действие необратимо.": "Les missions, courses, classement, incidents et points de saison seront supprimés. Cette action est irréversible.",
+  "Статистика игрока сброшена": "Statistiques du joueur réinitialisées",
+  "Статистика в панели сброшена; сервер не подтвердил сброс": "Les statistiques ont été réinitialisées dans le panneau ; le serveur n'a pas confirmé la réinitialisation",
+  "Не удалось сбросить статистику игрока": "Impossible de réinitialiser les statistiques du joueur",
+  "Не удалось зафиксировать аудит сброса статистики": "Impossible d'enregistrer l'audit de la réinitialisation des statistiques",
+  "Игрок не найден": "Joueur introuvable",
+  "Некорректный UID водителя": "UID de conducteur non valide",
+  "Статистика на сервере сброшена, но панель не обновилась — повторите или обновите.": "Les statistiques ont été réinitialisées sur le serveur, mais le panneau n'a pas été mis à jour — réessayez ou actualisez.",
+  "Не удалось отправить команду сброса статистики": "Impossible d'envoyer la commande de réinitialisation des statistiques",
+  "Сервер не подтвердил сброс статистики": "Le serveur n'a pas confirmé la réinitialisation des statistiques",
+  "Сервер не смог выполнить сброс статистики": "Le serveur n'a pas pu appliquer la réinitialisation des statistiques",
+  "Сброс статистики недоступен для этого игрока": "La réinitialisation des statistiques n'est pas disponible pour ce joueur",
+  "Статистика на сервере сброшена частично — повторите сброс или обновите.": "Les statistiques ont été partiellement réinitialisées sur le serveur — relancez la réinitialisation ou actualisez."
 }

@@ -1748,5 +1748,19 @@
   "маршрутов": "routes",
   "карт": "maps",
   "≈ оценка": "≈ estimate",
-  "Остановок:": "Stops:"
+  "Остановок:": "Stops:",
+  "Сбросить статистику?": "Reset statistics?",
+  "Будут удалены миссии, заезды, рейтинг, инциденты и сезонные очки. Действие необратимо.": "Missions, races, rating, incidents and season points will be deleted. This action cannot be undone.",
+  "Статистика игрока сброшена": "Player statistics reset",
+  "Статистика в панели сброшена; сервер не подтвердил сброс": "Statistics were reset in the panel; the server did not confirm the reset",
+  "Не удалось сбросить статистику игрока": "Could not reset player statistics",
+  "Не удалось зафиксировать аудит сброса статистики": "Could not record the statistics reset audit",
+  "Игрок не найден": "Player not found",
+  "Некорректный UID водителя": "Invalid driver UID",
+  "Статистика на сервере сброшена, но панель не обновилась — повторите или обновите.": "Statistics were reset on the server, but the panel was not updated — retry or refresh.",
+  "Не удалось отправить команду сброса статистики": "Could not send the statistics reset command",
+  "Сервер не подтвердил сброс статистики": "The server did not confirm the statistics reset",
+  "Сервер не смог выполнить сброс статистики": "The server could not apply the statistics reset",
+  "Сброс статистики недоступен для этого игрока": "Statistics reset is unavailable for this player",
+  "Статистика на сервере сброшена частично — повторите сброс или обновите.": "Statistics were partially reset on the server — retry the reset or refresh."
 }

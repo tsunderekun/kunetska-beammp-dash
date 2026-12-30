@@ -1748,5 +1748,19 @@
   "маршрутов": "tras",
   "карт": "map",
   "≈ оценка": "≈ szacunek",
-  "Остановок:": "Przystanki:"
+  "Остановок:": "Przystanki:",
+  "Сбросить статистику?": "Zresetować statystyki?",
+  "Будут удалены миссии, заезды, рейтинг, инциденты и сезонные очки. Действие необратимо.": "Misje, wyścigi, ranking, incydenty i punkty sezonowe zostaną usunięte. Tej operacji nie można cofnąć.",
+  "Статистика игрока сброшена": "Statystyki gracza zresetowane",
+  "Статистика в панели сброшена; сервер не подтвердил сброс": "Statystyki zostały zresetowane w panelu; serwer nie potwierdził resetu",
+  "Не удалось сбросить статистику игрока": "Nie udało się zresetować statystyk gracza",
+  "Не удалось зафиксировать аудит сброса статистики": "Nie udało się zapisać audytu resetu statystyk",
+  "Игрок не найден": "Nie znaleziono gracza",
+  "Некорректный UID водителя": "Nieprawidłowy UID kierowcy",
+  "Статистика на сервере сброшена, но панель не обновилась — повторите или обновите.": "Statystyki zostały zresetowane na serwerze, ale panel nie został zaktualizowany — spróbuj ponownie lub odśwież.",
+  "Не удалось отправить команду сброса статистики": "Nie udało się wysłać polecenia resetu statystyk",
+  "Сервер не подтвердил сброс статистики": "Serwer nie potwierdził resetu statystyk",
+  "Сервер не смог выполнить сброс статистики": "Serwer nie mógł zastosować resetu statystyk",
+  "Сброс статистики недоступен для этого игрока": "Reset statystyk jest niedostępny dla tego gracza",
+  "Статистика на сервере сброшена частично — повторите сброс или обновите.": "Statystyki zostały częściowo zresetowane na serwerze — powtórz reset lub odśwież."
 }

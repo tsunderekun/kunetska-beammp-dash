@@ -1748,5 +1748,19 @@
   "маршрутов": "rotas",
   "карт": "mapas",
   "≈ оценка": "≈ estimativa",
-  "Остановок:": "Paradas:"
+  "Остановок:": "Paradas:",
+  "Сбросить статистику?": "Redefinir estatísticas?",
+  "Будут удалены миссии, заезды, рейтинг, инциденты и сезонные очки. Действие необратимо.": "Missões, corridas, classificação, incidentes e pontos de temporada serão excluídos. Esta ação não pode ser desfeita.",
+  "Статистика игрока сброшена": "Estatísticas do jogador redefinidas",
+  "Статистика в панели сброшена; сервер не подтвердил сброс": "As estatísticas foram redefinidas no painel; o servidor não confirmou a redefinição",
+  "Не удалось сбросить статистику игрока": "Não foi possível redefinir as estatísticas do jogador",
+  "Не удалось зафиксировать аудит сброса статистики": "Não foi possível registrar a auditoria da redefinição de estatísticas",
+  "Игрок не найден": "Jogador não encontrado",
+  "Некорректный UID водителя": "UID do motorista inválido",
+  "Статистика на сервере сброшена, но панель не обновилась — повторите или обновите.": "As estatísticas foram redefinidas no servidor, mas o painel não foi atualizado — tente novamente ou atualize.",
+  "Не удалось отправить команду сброса статистики": "Não foi possível enviar o comando de redefinição de estatísticas",
+  "Сервер не подтвердил сброс статистики": "O servidor não confirmou a redefinição das estatísticas",
+  "Сервер не смог выполнить сброс статистики": "O servidor não conseguiu aplicar a redefinição das estatísticas",
+  "Сброс статистики недоступен для этого игрока": "A redefinição de estatísticas não está disponível para este jogador",
+  "Статистика на сервере сброшена частично — повторите сброс или обновите.": "As estatísticas foram redefinidas parcialmente no servidor — repita a redefinição ou atualize."
 }

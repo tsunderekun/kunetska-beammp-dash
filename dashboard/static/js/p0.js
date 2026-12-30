@@ -5832,7 +5832,8 @@
     };
     if (title) title.textContent = p0T('Карточка водителя по UID');
     if (!player) {
-      body.innerHTML = '<div class="p0-note">' + p0Esc(p0T('Водитель не найден')) + '</div>';
+      body.innerHTML = '<div class="p0-note">' + p0Esc(p0T('Водитель не найден')) + '</div>' +
+        '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>';
       return;
     }
     var lastSeen = player.last_seen ? p0Date(player.last_seen) : '—';
@@ -5860,6 +5861,10 @@
           '<div class="p0-kpi-value">' + p0Esc(kpi[1]) + '</div>' +
           '</div>';
       }).join('') + '</div>' +
+      '<div class="p0-card-actions">' +
+        p0CardActionButton('reset-stats', 'Сбросить статистику', 'operator', '') +
+      '</div>' +
+      '<div class="p0-note" id="p0-card-note" role="status" aria-live="polite" hidden></div>' +
       p0CardUidMissionsHtml(profile);
     body.innerHTML = html;
   }
@@ -5969,9 +5974,11 @@
     var allowed = state.roleKnown && p0Can(minRole);
     var disabled = !allowed || !!disabledReason;
     var reason = !allowed ? ('Недостаточно прав: нужна роль ' + minRole) : (disabledReason || '');
-    var danger = action === 'ban' ? ' btn-danger-ghost' : '';
+    var danger = action === 'ban' || action === 'reset-stats' ? ' btn-danger-ghost' : '';
+    var title = disabled ? reason : p0T(label);
     return '<button type="button" class="btn btn-sm' + danger + '" data-card-action="' + action + '"' +
-      (disabled ? ' disabled title="' + p0Esc(reason) + '"' : '') + '>' +
+      ' title="' + p0Esc(title) + '" aria-label="' + p0Esc(p0T(label)) + '"' +
+      (disabled ? ' disabled' : '') + '>' +
       p0Esc(p0T(label)) + '</button>';
   }
 
@@ -6088,9 +6095,11 @@
     }) : [];
     var note = whitelist.map(function (e) { return String(e.note || '').trim(); }).filter(Boolean)[0] || '';
 
+    var cardPid = ref.pid !== undefined ? ref.pid
+      : (profilePlayer ? p0Pick(profilePlayer, ['pid'], undefined) : undefined);
     playerCard.current = {
       ref: {
-        pid: ref.pid,
+        pid: cardPid,
         name: name,
         beammp: displayBeammp,
         ip: ip,
@@ -6126,6 +6135,7 @@
     actions.push(p0CardActionButton(whitelist.length ? 'whitelist-remove' : 'whitelist-add',
       whitelist.length ? 'Убрать из whitelist' : 'Whitelist',
       'admin', actionLock));
+
 
     var html = '<div class="p0-card-head">' +
       '<h3 class="p0-card-name" data-i18n-skip>' + p0Esc(name) + '</h3>' +
@@ -6314,6 +6324,101 @@
     });
   }
 
+  function p0CardResetErrorMessage(err) {
+    var code = err && err.data && err.data.code;
+    if (code === 'player_reset_cmd_failed') return p0T('Не удалось отправить команду сброса статистики');
+    if (code === 'player_reset_sync_timeout') return p0T('Сервер не подтвердил сброс статистики');
+    if (code === 'player_reset_apply_failed' && err && err.data && err.data.server_partial === true) {
+      return p0T('Статистика на сервере сброшена частично — повторите сброс или обновите.');
+    }
+    if (code === 'player_reset_apply_failed') return p0T('Сервер не смог выполнить сброс статистики');
+    if (code === 'player_reset_audit_failed') {
+      return p0T('Не удалось зафиксировать аудит сброса статистики');
+    }
+    if (code === 'player_reset_db_failed' || (err && err.data && err.data.server_reset === true)) {
+      return p0T('Статистика на сервере сброшена, но панель не обновилась — повторите или обновите.');
+    }
+    if (err && err.status === 409) return p0T('Сброс статистики недоступен для этого игрока');
+    if (err && err.status === 403) return p0T('Недостаточно прав');
+    if (err && err.status === 404) return p0T('Игрок не найден');
+    if (err && err.status === 400) return p0T('Некорректный UID водителя');
+    if (err && err.status === 503) return p0T('Сервер временно недоступен');
+    if (!err || !err.status) {
+      return p0T('Нет связи с сервером. Проверьте подключение и повторите.');
+    }
+    return p0T('Не удалось сбросить статистику игрока');
+  }
+
+  function p0CardConfirm(options) {
+    var modal = $('p0ConfirmModal');
+    if (!modal || typeof modal.querySelector !== 'function') {
+      if (typeof window.confirm === 'function') {
+        return Promise.resolve(window.confirm((options.title || '') + '\n' + (options.text || '')));
+      }
+      return Promise.resolve(false);
+    }
+    return p0Confirm(options);
+  }
+
+  function p0CardResetStats(current, button) {
+    if (!state.roleKnown || !p0Can('operator')) return Promise.resolve(null);
+    if (!current || !current.ref) return Promise.resolve(null);
+    if (current.ambiguous) {
+      p0SetNote('p0-card-note', p0T('PID из истории относится к другому игроку — действие отменено.'), 'warn');
+      return Promise.resolve(null);
+    }
+    var uid = String(current.ref.uid || '');
+    if (!uid) return Promise.resolve(null);
+    var path = '/api/p0/players/uid/' + encodeURIComponent(uid) + '/reset-stats';
+    var name = String(current.name || '');
+    var warning = p0T('Будут удалены миссии, заезды, рейтинг, инциденты и сезонные очки. Действие необратимо.');
+    var text = name ? name + '\n' + warning : warning;
+    return p0CardConfirm({
+      title: p0T('Сбросить статистику?'),
+      text: text,
+      okLabel: p0T('Сбросить'),
+      tone: 'danger'
+    }).then(function (ok) {
+      if (!ok) return null;
+      return p0Busy(button, function () {
+        if (playerCard.current !== current) {
+          p0Toast(p0T('Карточка уже закрыта или открыт другой игрок.'), 'warning');
+          return null;
+        }
+        return p0Api(path, { method: 'POST' }).then(function (result) {
+          if (!result || result.success !== true || result.server_reset === false) {
+            var invalid = new Error('player_reset_unconfirmed');
+            invalid.data = {
+              code: result && result.server_reset === false
+                ? 'player_reset_sync_timeout' : 'player_reset_apply_failed'
+            };
+            throw invalid;
+          }
+          var msg = p0T('Статистика игрока сброшена');
+          p0Toast(msg, 'success');
+          playerCard.cache = {};
+          playerCard.lookup = null;
+          playerCard.lookupAt = 0;
+          var token = current;
+          if (!playerCard.open || playerCard.current !== token) return null;
+          var reload = p0OpenPlayerCard(token.ref, true);
+          return Promise.resolve(reload).then(function () {
+            if (playerCard.open) {
+              p0SetNote('p0-card-note', msg, 'ok');
+            }
+            return result;
+          });
+        }).catch(function (err) {
+          var msg = p0CardResetErrorMessage(err);
+          var partial = !!(err && err.data &&
+            (err.data.server_reset === true || err.data.server_partial === true));
+          p0SetNote('p0-card-note', msg, partial ? 'warn' : 'error');
+          p0Toast(msg, partial ? 'warning' : 'error');
+        });
+      });
+    });
+  }
+
   function p0CardAction(action, button) {
     var current = playerCard.current;
     if (!current || !current.ref) return;
@@ -6323,6 +6428,10 @@
     if (current.ambiguous) {
       p0SetNote('p0-card-note', p0T('PID из истории относится к другому игроку — действие отменено.'), 'warn');
       return;
+    }
+    if (action === 'reset-stats') {
+      if (!operator) return;
+      return p0CardResetStats(current, button);
     }
     if (action === 'kick' && !current.online) {
       p0SetNote('p0-card-note', p0T('Игрок не в сети — кик недоступен.'), 'warn');

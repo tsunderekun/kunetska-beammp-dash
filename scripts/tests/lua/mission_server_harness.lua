@@ -5140,6 +5140,401 @@ do
       .. " total=" .. tostring(loaded and loaded.total))
 end
 
+(function()
+  local initState = state_ref()
+  initState.player_reset_done = {}
+  initState.player_reset_done_order = {}
+  initState.player_reset_pending_acks = {}
+  local function hex_name(s)
+    return (tostring(s or ""):gsub(".", function(c)
+      return string.format("%02x", string.byte(c))
+    end))
+  end
+  local function rec(name, total)
+    return {
+      name = name, total = total or 1, score = 100, stars_sum = 5,
+      best_streak = 1, streak = 0, failures = 0, tariff = "econom",
+      recent = {}, offers_shown = 0, offers_accepted = 0,
+      cancel_driver = 0, cancel_client = 0,
+    }
+  end
+  local cmdPath = runtime .. "cmd.txt"
+  local function send_reset(req, uid, nameHex)
+    write_file(cmdPath, "RESET_PLAYER_STATS|" .. tostring(req) .. "|"
+      .. tostring(uid) .. "|" .. tostring(nameHex) .. "\n")
+    ke_onTick()
+  end
+  local function ack_lines(ackPath)
+    local out = {}
+    for line in read_file(ackPath):gmatch("[^\n]+") do out[#out + 1] = line end
+    return out
+  end
+
+  setup_world()
+  reset_market()
+  renameFailNext = false
+  local KE = ke_module()
+  local ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  local lbFile = KE.files.LB_FILE
+  local uidA, uidB = uid_of(0), uid_of(1)
+  os.remove(ackPath)
+  local st = state_ref()
+  st.mission_stats = { [uidA] = rec("Driver0", 3), [uidB] = rec("Driver1", 5) }
+  st.mission_stats_legacy = { Driver0 = rec("Driver0", 1), Driver1 = rec("Driver1", 2) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "Driver0|3|4|5|61.50\nDriver1|1|2|3|75.00\n")
+  send_reset("reqSame", uidA, hex_name("Driver0"))
+  st = state_ref()
+  local memOk = st.mission_stats[uidA] == nil and st.mission_stats[uidB] ~= nil
+    and st.mission_stats_legacy["Driver0"] == nil
+    and st.mission_stats_legacy["Driver1"] ~= nil
+  local statsText = read_file(statsFile)
+  local fileOk = statsText:find('"uid":"' .. uidA .. '"', 1, true) == nil
+    and statsText:find('"uid":"' .. uidB .. '"', 1, true) ~= nil
+    and statsText:find('{"name":"Driver0",', 1, true) == nil
+    and statsText:find('{"name":"Driver1",', 1, true) ~= nil
+  local lbText = read_file(lbFile)
+  local lbOk = lbText:find("Driver0|", 1, true) == nil
+    and lbText:find("Driver1|", 1, true) ~= nil
+  local ack = ack_lines(ackPath)
+  local ackOk = #ack == 1 and ack[1] == "reqSame|ok|3"
+  KE.mission.loadStats()
+  st = state_ref()
+  local reloadOk = st.mission_stats[uidA] == nil and st.mission_stats[uidB] ~= nil
+    and st.mission_stats_legacy["Driver0"] == nil
+    and st.mission_stats_legacy["Driver1"] ~= nil
+  send_reset("reqSame", uidA, hex_name("Driver0"))
+  ack = ack_lines(ackPath)
+  local repeatOk = #ack == 2 and ack[#ack] == "reqSame|ok|3"
+    and state_ref().mission_stats[uidA] == nil
+    and state_ref().mission_stats[uidB] ~= nil
+    and read_file(lbFile):find("Driver1|", 1, true) ~= nil
+  report("reset_player_stats_command",
+    memOk and fileOk and lbOk and ackOk and reloadOk and repeatOk,
+    "mem=" .. tostring(memOk) .. " file=" .. tostring(fileOk)
+      .. " lb=" .. tostring(lbOk) .. " ack=" .. tostring(ackOk)
+      .. " reload=" .. tostring(reloadOk) .. " repeat=" .. tostring(repeatOk)
+      .. " last=" .. tostring(ack[#ack]))
+
+  setup_world()
+  reset_market()
+  renameFailNext = false
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA, uidB = uid_of(0), uid_of(1)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("Same", 2), [uidB] = rec("Same", 4) }
+  st.mission_stats_legacy = { Same = rec("Same", 1), Other = rec("Other", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "Same|5|5|5|50.00\nOther|1|1|1|80.00\n")
+  send_reset("reqAmb", uidA, hex_name("Same"))
+  st = state_ref()
+  ack = ack_lines(ackPath)
+  local ambOk = st.mission_stats[uidA] == nil and st.mission_stats[uidB] ~= nil
+    and st.mission_stats_legacy["Same"] ~= nil
+    and st.mission_stats_legacy["Other"] ~= nil
+    and read_file(lbFile):find("Same|", 1, true) ~= nil
+    and read_file(lbFile):find("Other|", 1, true) ~= nil
+    and ack[#ack] == "reqAmb|ok|1"
+
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA, uidB = uid_of(0), uid_of(1)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("Shared", 2), [uidB] = rec("Keep", 1) }
+  st.mission_stats_legacy = { Shared = rec("Shared", 1), Keep = rec("Keep", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "Shared|9|9|9|10.00\nKeep|1|1|1|90.00\n")
+  send_reset("reqEmpty", "", hex_name("Shared"))
+  st = state_ref()
+  ack = ack_lines(ackPath)
+  local emptyUidOk = st.mission_stats[uidA] ~= nil and st.mission_stats[uidB] ~= nil
+    and st.mission_stats_legacy["Shared"] ~= nil
+    and st.mission_stats_legacy["Keep"] ~= nil
+    and read_file(lbFile):find("Shared|", 1, true) ~= nil
+    and read_file(lbFile):find("Keep|", 1, true) ~= nil
+    and ack[#ack] == "reqEmpty|error|0"
+  report("reset_player_stats_ambiguous_and_empty_uid", ambOk and emptyUidOk,
+    "amb=" .. tostring(ambOk) .. " empty=" .. tostring(emptyUidOk))
+
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA, uidB = uid_of(0), uid_of(1)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("Pipe|User", 2), [uidB] = rec("Other", 1) }
+  st.mission_stats_legacy = { ["Pipe User"] = rec("Pipe User", 1), Other = rec("Other", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "Pipe User|4|4|4|40.00\nOther|1|1|1|90.00\n")
+  send_reset("reqPipe", uidA, hex_name("Pipe|User"))
+  st = state_ref()
+  ack = ack_lines(ackPath)
+  local pipeOk = st.mission_stats[uidA] == nil and st.mission_stats[uidB] ~= nil
+    and st.mission_stats_legacy["Pipe User"] == nil
+    and st.mission_stats_legacy["Other"] ~= nil
+    and read_file(lbFile):find("Pipe User|", 1, true) == nil
+    and read_file(lbFile):find("Other|", 1, true) ~= nil
+    and ack[#ack] == "reqPipe|ok|3"
+  report("reset_player_stats_normalized_name", pipeOk,
+    "ok=" .. tostring(pipeOk) .. " last=" .. tostring(ack[#ack]))
+
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA, uidB = uid_of(0), uid_of(1)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidB] = rec("Driver1", 2) }
+  st.mission_stats_legacy = { Driver1 = rec("Driver1", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "Driver1|2|2|2|70.00\nOther|1|1|1|90.00\n")
+  local beforeStats = read_file(statsFile)
+  local beforeLb = read_file(lbFile)
+  send_reset("bad req!", uidB, hex_name("Driver1"))
+  local afterBadReqAck = ack_lines(ackPath)
+  send_reset("rqOddHex", uidB, "abc")
+  local badHex1 = ack_lines(ackPath)[#ack_lines(ackPath)]
+  send_reset("rqBadHex", uidB, "zz")
+  local badHex2 = ack_lines(ackPath)[#ack_lines(ackPath)]
+  send_reset("rqBadUidP", "p:0", hex_name("Driver1"))
+  local badUid1 = ack_lines(ackPath)[#ack_lines(ackPath)]
+  send_reset("rqBadUidB", "b:123", hex_name("Driver1"))
+  local badUid2 = ack_lines(ackPath)[#ack_lines(ackPath)]
+  send_reset("rqLongName", uidB, hex_name(string.rep("a", 121)))
+  local longAck = ack_lines(ackPath)[#ack_lines(ackPath)]
+  write_file(cmdPath, "RESET_PLAYER_STATS|rqMissing|" .. uidB .. "\n")
+  ke_onTick()
+  local missingAck = ack_lines(ackPath)[#ack_lines(ackPath)]
+  local invalidOk = #afterBadReqAck == 0
+    and badHex1 == "rqOddHex|error|0" and badHex2 == "rqBadHex|error|0"
+    and badUid1 == "rqBadUidP|error|0" and badUid2 == "rqBadUidB|error|0"
+    and longAck == "rqLongName|error|0" and missingAck == "rqMissing|error|0"
+    and read_file(statsFile) == beforeStats and read_file(lbFile) == beforeLb
+    and state_ref().mission_stats[uidB] ~= nil
+    and state_ref().mission_stats_legacy["Driver1"] ~= nil
+  for i = 1, 25 do
+    send_reset("cap" .. tostring(i), uidB, "zz")
+  end
+  local capped = ack_lines(ackPath)
+  local capOk = #capped == 20 and capped[1] == "cap6|error|0"
+    and capped[20] == "cap25|error|0"
+  report("reset_player_stats_invalid_and_ack_limit",
+    invalidOk and capOk,
+    "invalid=" .. tostring(invalidOk) .. " cap=" .. tostring(capOk)
+      .. " lines=" .. tostring(#capped))
+
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  lbFile = KE.files.LB_FILE
+  renameFailNext = false
+  local originalLb = "Alpha|1|1|1|10.00\nBeta|2|2|2|20.00\n"
+  write_file(lbFile, originalLb)
+  local loadedLb = KE.loadLeaderboard()
+  local loadOk = loadedLb ~= nil and loadedLb.Alpha ~= nil and loadedLb.Beta ~= nil
+    and loadedLb.Alpha.wins == 1 and loadedLb.Beta.podiums == 2
+  local savedOk = KE.saveLeaderboard(loadedLb) == true
+    and read_file(lbFile):find("Alpha|1|1|1|10.00", 1, true) ~= nil
+    and read_file(lbFile):find("Beta|2|2|2|20.00", 1, true) ~= nil
+  local afterSuccessLb = read_file(lbFile)
+  local savedOpen = io.open
+  io.open = function(path, mode, ...)
+    if tostring(path):match("leaderboard%.txt%.tmp%-") and mode == "w" then
+      return {
+        write = function() return nil, "disk full" end,
+        close = function() return true end,
+      }
+    end
+    return savedOpen(path, mode, ...)
+  end
+  local writeFailed = KE.saveLeaderboard({ { name = "Gamma", wins = 1 } }) == false
+    and read_file(lbFile) == afterSuccessLb
+  io.open = savedOpen
+  io.open = function(path, mode, ...)
+    if tostring(path):match("leaderboard%.txt%.tmp%-") and mode == "w" then
+      return {
+        write = function() return true end,
+        close = function() return nil, "close failed" end,
+      }
+    end
+    return savedOpen(path, mode, ...)
+  end
+  local closeFailed = KE.saveLeaderboard({ { name = "Gamma", wins = 1 } }) == false
+    and read_file(lbFile) == afterSuccessLb
+  io.open = savedOpen
+  renameFailNext = true
+  local renameFailed = KE.saveLeaderboard({ { name = "Gamma", wins = 1 } }) == false
+    and read_file(lbFile) == afterSuccessLb
+  local afterFailureSave = KE.saveLeaderboard(loadedLb) == true
+  report("leaderboard_atomic_save",
+    loadOk and savedOk and writeFailed and closeFailed and renameFailed and afterFailureSave,
+    "load=" .. tostring(loadOk) .. " save=" .. tostring(savedOk)
+      .. " write=" .. tostring(writeFailed) .. " close=" .. tostring(closeFailed)
+      .. " rename=" .. tostring(renameFailed) .. " after=" .. tostring(afterFailureSave))
+
+  -- persistStats failure restores memory and leaves files intact.
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA, uidB = uid_of(0), uid_of(1)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("RollA", 2), [uidB] = rec("KeepA", 1) }
+  st.mission_stats_legacy = { RollA = rec("RollA", 1), KeepA = rec("KeepA", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "RollA|2|2|2|20.00\nKeepA|1|1|1|90.00\n")
+  local rollStatsBefore = read_file(statsFile)
+  local rollLbBefore = read_file(lbFile)
+  local realPersist = KE.mission.persistStats
+  local realSaveLb = KE.saveLeaderboard
+  KE.mission.persistStats = function() return false end
+  send_reset("reqPfail", uidA, hex_name("RollA"))
+  KE.mission.persistStats = realPersist
+  local persistFailOk = state_ref().mission_stats[uidA] ~= nil
+    and state_ref().mission_stats_legacy["RollA"] ~= nil
+    and read_file(statsFile) == rollStatsBefore
+    and read_file(lbFile) == rollLbBefore
+    and ack_lines(ackPath)[#ack_lines(ackPath)] == "reqPfail|error|0"
+
+  -- saveLeaderboard failure rolls back stats via second persistStats.
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA = uid_of(0)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("RollB", 2) }
+  st.mission_stats_legacy = { RollB = rec("RollB", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "RollB|2|2|2|20.00\nOtherB|1|1|1|90.00\n")
+  local rollBLbBefore = read_file(lbFile)
+  local persistCalls = 0
+  KE.mission.persistStats = function()
+    persistCalls = persistCalls + 1
+    return realPersist()
+  end
+  KE.saveLeaderboard = function() return false end
+  send_reset("reqLbfail", uidA, hex_name("RollB"))
+  KE.mission.persistStats = realPersist
+  KE.saveLeaderboard = realSaveLb
+  local lbFailOk = persistCalls == 2
+    and state_ref().mission_stats[uidA] ~= nil
+    and state_ref().mission_stats_legacy["RollB"] ~= nil
+    and read_file(statsFile):find('"uid":"' .. uidA .. '"', 1, true) ~= nil
+    and read_file(lbFile) == rollBLbBefore
+    and ack_lines(ackPath)[#ack_lines(ackPath)] == "reqLbfail|error|0"
+
+  -- saveLeaderboard failure with failed rollback persist -> partial ack.
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA = uid_of(0)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("RollC", 2) }
+  st.mission_stats_legacy = { RollC = rec("RollC", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "RollC|2|2|2|20.00\nOtherC|1|1|1|90.00\n")
+  local partialCalls = 0
+  KE.mission.persistStats = function()
+    partialCalls = partialCalls + 1
+    if partialCalls >= 2 then return false end
+    return realPersist()
+  end
+  KE.saveLeaderboard = function() return false end
+  send_reset("reqPartial", uidA, hex_name("RollC"))
+  KE.mission.persistStats = realPersist
+  KE.saveLeaderboard = realSaveLb
+  local partialOk = partialCalls == 2
+    and state_ref().mission_stats[uidA] ~= nil
+    and state_ref().mission_stats_legacy["RollC"] ~= nil
+    and ack_lines(ackPath)[#ack_lines(ackPath)] == "reqPartial|partial|0"
+  report("reset_player_stats_rollback_on_failures",
+    persistFailOk and lbFailOk and partialOk,
+    "persist=" .. tostring(persistFailOk) .. " lb=" .. tostring(lbFailOk)
+      .. " partial=" .. tostring(partialOk))
+
+  -- Ack write failures queue in state and flush on tick.
+  setup_world()
+  reset_market()
+  KE = ke_module()
+  ackPath = KE.files.PLAYER_RESET_ACK_FILE
+  lbFile = KE.files.LB_FILE
+  uidA = uid_of(0)
+  os.remove(ackPath)
+  st = state_ref()
+  st.mission_stats = { [uidA] = rec("PendA", 2) }
+  st.mission_stats_legacy = { PendA = rec("PendA", 1) }
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  KE.mission.persistStats()
+  write_file(lbFile, "PendA|2|2|2|20.00\nKeepP|1|1|1|90.00\n")
+  local realAckFile = KE.mission.writePlayerResetAckFile
+  KE.mission.writePlayerResetAckFile = function() return false end
+  send_reset("reqPend", uidA, hex_name("PendA"))
+  local pendingAfterFail = state_ref().player_reset_pending_acks or {}
+  local pendingQueued = #pendingAfterFail == 1
+    and pendingAfterFail[1] == "reqPend|ok|3"
+    and read_file(ackPath) == ""
+    and state_ref().mission_stats[uidA] == nil
+    and read_file(lbFile):find("PendA|", 1, true) == nil
+  KE.mission.writePlayerResetAckFile = realAckFile
+  KE.mission.tick()
+  local pendingAfterTick = state_ref().player_reset_pending_acks or {}
+  local ackAfterTick = ack_lines(ackPath)
+  local pendingOk = pendingQueued and #pendingAfterTick == 0
+    and ackAfterTick[#ackAfterTick] == "reqPend|ok|3"
+  report("reset_player_stats_pending_ack_retry",
+    pendingOk,
+    "queued=" .. tostring(pendingQueued) .. " pending=" .. tostring(#pendingAfterTick)
+      .. " last=" .. tostring(ackAfterTick[#ackAfterTick]))
+
+  st = state_ref()
+  st.mission_stats = {}
+  st.mission_stats_legacy = {}
+  st.mission_stats_dirty = false
+  st.mission_stats_flush_at = 0
+  st.player_reset_done = {}
+  st.player_reset_done_order = {}
+  st.player_reset_pending_acks = {}
+  os.remove(statsFile)
+  os.remove(lbFile)
+  os.remove(ackPath)
+end)()
+
 -- Restore clean defaults for the module-flag section below.
 setup_world()
 clear_player_identifiers(0); clear_player_identifiers(1)

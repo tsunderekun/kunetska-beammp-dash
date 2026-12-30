@@ -1498,7 +1498,8 @@ const body = el('p0-profile-body').innerHTML
 assert.ok(!body.includes('<img'), body)
 assert.ok(!body.includes('<script'), body)
 assert.ok(body.includes('&lt;img'), body)
-assert.ok(body.includes('data-card-action') === false, body)
+assert.ok(body.includes('data-card-action="reset-stats"'), body)
+assert.ok(body.includes('disabled'), body)
 assert.ok(!body.toLowerCase().includes('beammp'), body)
 assert.ok(!body.toLowerCase().includes('/api/moderation'), body)
 assert.ok(body.includes('p0-card-uid'), body)
@@ -1596,7 +1597,7 @@ window.api = function (path) {
   assert.ok(body.includes('Заездов'), body)
   assert.ok(body.includes('Очки гонок'), body)
   assert.ok(body.includes('90'), body)
-  assert.ok(body.includes('data-card-action') === false, body)
+  assert.ok(body.includes('data-card-action="reset-stats"'), body)
   const uid2 = 'n:fedcba9876543210'
   let calls2 = 0
   window.api = function (path) {

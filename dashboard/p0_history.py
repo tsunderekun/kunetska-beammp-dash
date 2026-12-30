@@ -24,6 +24,9 @@ SUSPICION_RESETS = 10
 MAX_SEASON_ID = 9223372036854775807
 BUS_ROUTES_SYNC_TIMEOUT = 2.0
 BUS_ROUTES_SYNC_INTERVAL = 0.1
+PLAYER_RESET_SYNC_TIMEOUT = 2.0
+PLAYER_RESET_SYNC_INTERVAL = 0.1
+PLAYER_RESET_ACK_FILE = 'player_reset_ack.txt'
 MISSION_PENALTIES_MAX_LENGTH = 200
 MISSION_PENALTY_TOKEN_MAX_LENGTH = 64
 _MISSION_PENALTY_TOKEN_RE = re.compile(r'[a-z][a-z_]*(?::\d+(?:\.\d+)?%?)?')
@@ -119,6 +122,228 @@ def _refresh_player_stats(conn, pid):
         podiums=excluded.podiums,best_time=excluded.best_time''',
         (pid, name, first_seen, last_seen, row['races'] or 0, row['wins'] or 0,
          row['podiums'] or 0, row['best_time']))
+
+
+def _driver_match_where(cols, uid):
+    if 'driver_uid' not in cols:
+        return None, []
+    return 'driver_uid = ?', [uid]
+
+
+def _season_points_match_where(cols, uid):
+    if not cols:
+        return None, []
+    clauses = []
+    params = []
+    if 'driver_key' in cols:
+        clauses.append('driver_key = ?')
+        params.append(uid)
+    if 'driver_uid' in cols:
+        clauses.append('driver_uid = ?')
+        params.append(uid)
+    if not clauses:
+        return None, []
+    return '(' + ' OR '.join(clauses) + ')', params
+
+
+def _reset_player_stats_db(conn, uid):
+    """Delete a durable UID's stats rows inside the caller's transaction."""
+    pids = set()
+    where_by_table = {}
+    for table in ('mission_results', 'race_results', 'race_participants'):
+        cols = _table_columns(conn, table)
+        if not cols:
+            continue
+        where, params = _driver_match_where(cols, uid)
+        if not where:
+            continue
+        where_by_table[table] = (where, params)
+        if 'pid' in cols:
+            rows = conn.execute(
+                'SELECT DISTINCT pid FROM %s WHERE %s AND pid IS NOT NULL' % (table, where),
+                params).fetchall()
+            for row in rows:
+                try:
+                    pids.add(int(row[0]))
+                except (TypeError, ValueError):
+                    pass
+
+    sp_cols = _table_columns(conn, 'season_points')
+    sp_where, sp_params = _season_points_match_where(sp_cols, uid)
+
+    incident_cols = _table_columns(conn, 'incidents')
+    incident_ids = []
+    if ('id' in incident_cols and 'race_id' in incident_cols
+            and 'pid' in incident_cols):
+        ownership = {}
+        for table in ('race_results', 'race_participants'):
+            cols = _table_columns(conn, table)
+            if {'race_id', 'pid', 'driver_uid'} <= cols:
+                for row in conn.execute(
+                        'SELECT race_id, pid, driver_uid FROM ' + table +
+                        ' WHERE race_id IS NOT NULL AND pid IS NOT NULL'):
+                    try:
+                        key = (str(row['race_id']), int(row['pid']))
+                    except (TypeError, ValueError):
+                        continue
+                    ownership.setdefault(key, set()).add(str(row['driver_uid'] or ''))
+
+        def side_owned(race_id, pid):
+            if pid is None or race_id is None:
+                return False
+            try:
+                key = (str(race_id), int(pid))
+            except (TypeError, ValueError):
+                return False
+            values = ownership.get(key)
+            return bool(values) and len(values) == 1 and next(iter(values)) == uid
+
+        other_sql = ', other_pid' if 'other_pid' in incident_cols else ', NULL AS other_pid'
+        for row in conn.execute(
+                'SELECT id, race_id, pid' + other_sql + ' FROM incidents'):
+            if (side_owned(row['race_id'], row['pid'])
+                    or side_owned(row['race_id'], row['other_pid'])):
+                incident_ids.append(row['id'])
+
+    players_cols = _table_columns(conn, 'players')
+    players_before = {}
+    if 'pid' in players_cols:
+        keep_cols = [column for column in ('name', 'first_seen', 'last_seen')
+                     if column in players_cols]
+        if keep_cols:
+            for pid in pids:
+                row = conn.execute(
+                    'SELECT ' + ', '.join(keep_cols) + ' FROM players WHERE pid=?',
+                    (pid,)).fetchone()
+                if row:
+                    players_before[pid] = {column: row[column] for column in keep_cols}
+
+    removed = {
+        'missions': 0, 'races': 0, 'season_points': 0,
+        'incidents': 0, 'participants': 0,
+    }
+    for table, key in (('mission_results', 'missions'),
+                       ('race_results', 'races'),
+                       ('race_participants', 'participants')):
+        if table not in where_by_table:
+            continue
+        where, params = where_by_table[table]
+        cursor = conn.execute('DELETE FROM %s WHERE %s' % (table, where), params)
+        removed[key] = max(0, cursor.rowcount or 0)
+
+    if sp_where:
+        cursor = conn.execute('DELETE FROM season_points WHERE ' + sp_where, sp_params)
+        removed['season_points'] = max(0, cursor.rowcount or 0)
+
+    if incident_ids:
+        placeholders = ','.join('?' for _ in incident_ids)
+        cursor = conn.execute(
+            'DELETE FROM incidents WHERE id IN (' + placeholders + ')', incident_ids)
+        removed['incidents'] = max(0, cursor.rowcount or 0)
+
+    refreshed = 0
+    for pid in sorted(pids):
+        _refresh_player_stats(conn, pid)
+        if pid in players_before:
+            updates = []
+            params = []
+            for column in ('name', 'first_seen', 'last_seen'):
+                if column in players_before[pid]:
+                    updates.append(column + '=?')
+                    params.append(players_before[pid][column])
+            if updates:
+                params.append(pid)
+                conn.execute('UPDATE players SET ' + ', '.join(updates) +
+                             ' WHERE pid=?', params)
+        refreshed += 1
+    return removed, refreshed
+
+
+def _latest_driver_name_by_uid(conn, uid):
+    candidates = []
+    mission_cols = _table_columns(conn, 'mission_results')
+    if 'driver_uid' in mission_cols and 'name' in mission_cols:
+        ts_sql = 'COALESCE(ts, 0)' if 'ts' in mission_cols else '0'
+        order = ts_sql + ' DESC' + (', id DESC' if 'id' in mission_cols else '')
+        row = conn.execute(
+            'SELECT name, ' + ts_sql + ' AS ts FROM mission_results '
+            "WHERE driver_uid=? AND TRIM(COALESCE(name, '')) <> '' "
+            'ORDER BY ' + order + ' LIMIT 1', (uid,)).fetchone()
+        if row:
+            candidates.append((row['ts'] or 0, str(row['name'])))
+    race_cols = _table_columns(conn, 'race_results')
+    races_cols = _table_columns(conn, 'races')
+    if ('driver_uid' in race_cols and 'name' in race_cols and 'race_id' in race_cols
+            and races_cols and 'id' in races_cols):
+        ts_parts = []
+        if 'ended_at' in races_cols:
+            ts_parts.append('r.ended_at')
+        if 'started_at' in races_cols:
+            ts_parts.append('r.started_at')
+        ts_sql = 'COALESCE(' + ', '.join(ts_parts) + ', 0)' if ts_parts else '0'
+        order = ts_sql + ' DESC' + (', rr.id DESC' if 'id' in race_cols else '')
+        row = conn.execute(
+            'SELECT rr.name AS name, ' + ts_sql + ' AS ts FROM race_results rr '
+            'LEFT JOIN races r ON r.id=rr.race_id '
+            "WHERE rr.driver_uid=? AND TRIM(COALESCE(rr.name, '')) <> '' "
+            'ORDER BY ' + order + ' LIMIT 1', (uid,)).fetchone()
+        if row:
+            candidates.append((row['ts'] or 0, str(row['name'])))
+    part_cols = _table_columns(conn, 'race_participants')
+    if ('driver_uid' in part_cols and 'name' in part_cols and 'race_id' in part_cols
+            and races_cols and 'id' in races_cols):
+        ts_parts = []
+        if 'ended_at' in races_cols:
+            ts_parts.append('r.ended_at')
+        if 'started_at' in races_cols:
+            ts_parts.append('r.started_at')
+        ts_sql = 'COALESCE(' + ', '.join(ts_parts) + ', 0)' if ts_parts else '0'
+        order = ts_sql + ' DESC' + (', rp.pid DESC' if 'pid' in part_cols else '')
+        row = conn.execute(
+            'SELECT rp.name AS name, ' + ts_sql + ' AS ts FROM race_participants rp '
+            'LEFT JOIN races r ON r.id=rp.race_id '
+            "WHERE rp.driver_uid=? AND TRIM(COALESCE(rp.name, '')) <> '' "
+            'ORDER BY ' + order + ' LIMIT 1', (uid,)).fetchone()
+        if row:
+            candidates.append((row['ts'] or 0, str(row['name'])))
+    if not candidates:
+        return ''
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def _uid_has_any_stats(conn, uid):
+    for table in ('mission_results', 'race_results', 'race_participants'):
+        cols = _table_columns(conn, table)
+        if 'driver_uid' in cols and conn.execute(
+                'SELECT 1 FROM %s WHERE driver_uid=? LIMIT 1' % table,
+                (uid,)).fetchone():
+            return True
+    sp_cols = _table_columns(conn, 'season_points')
+    if 'driver_uid' in sp_cols and conn.execute(
+            'SELECT 1 FROM season_points WHERE driver_uid=? LIMIT 1',
+            (uid,)).fetchone():
+        return True
+    if 'driver_key' in sp_cols and conn.execute(
+            'SELECT 1 FROM season_points WHERE driver_key=? LIMIT 1',
+            (uid,)).fetchone():
+        return True
+    return False
+
+
+def _uid_reset_identity(conn, uid):
+    """Return reset identity for a durable UID, or None when it has no stats."""
+    if not _uid_has_any_stats(conn, uid):
+        return None
+    name = _latest_driver_name_by_uid(conn, uid)
+    name_hex = ''
+    if name:
+        try:
+            encoded = name.encode('utf-8')
+        except (AttributeError, UnicodeEncodeError):
+            encoded = b''
+        if 0 < len(encoded) <= 120:
+            name_hex = encoded.hex()
+    return {'name': name, 'name_hex': name_hex}
 
 
 def _upsert_result(conn, race_id, item):
@@ -619,6 +844,26 @@ def _wait_bus_route_ack(req):
         if remaining <= 0:
             return None
         delay = BUS_ROUTES_SYNC_INTERVAL
+        if delay > remaining:
+            delay = remaining
+        if delay > 0:
+            time.sleep(delay)
+
+
+def _wait_player_reset_ack(req):
+    """Poll player_reset_ack.txt until an ack for ``req`` arrives or timeout."""
+    deadline = time.monotonic() + PLAYER_RESET_SYNC_TIMEOUT
+    while True:
+        try:
+            ack = events_api.load_player_reset_ack(req)
+            if ack is not None:
+                return ack
+        except OSError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        delay = PLAYER_RESET_SYNC_INTERVAL
         if delay > remaining:
             delay = remaining
         if delay > 0:
@@ -1133,6 +1378,97 @@ def register_history_routes(app, runtime):
             }
         return jsonify({'success': True, 'uid': clean_uid,
                         'player': player, 'missions': missions})
+
+    def _run_player_reset(uid, identity):
+        name = identity['name']
+        name_hex = identity['name_hex']
+        requested = {'uid': uid, 'name': name}
+        if hasattr(runtime, 'audited'):
+            try:
+                runtime.audited('player.stats.reset.requested', requested)
+            except Exception:
+                current_app.logger.warning(
+                    'Failed to audit player stats reset request for uid %s',
+                    uid, exc_info=True)
+                return _bus_routes_error(
+                    'Unable to record player stats reset audit', 503,
+                    'player_reset_audit_failed')
+        req = secrets.token_hex(8)
+        command = 'RESET_PLAYER_STATS|%s|%s|%s' % (req, uid, name_hex)
+        if len(command) > 300:
+            name_hex = ''
+            command = 'RESET_PLAYER_STATS|%s|%s|' % (req, uid)
+        try:
+            sent = bool(events_api.send_events_cmd(command))
+        except Exception:
+            current_app.logger.warning(
+                'Failed to queue RESET_PLAYER_STATS for uid %s', uid,
+                exc_info=True)
+            sent = False
+        if not sent:
+            current_app.logger.warning(
+                'RESET_PLAYER_STATS was not queued for uid %s', uid)
+            return _bus_routes_error(
+                'Player stats reset command could not be sent', 503,
+                'player_reset_cmd_failed')
+        ack = _wait_player_reset_ack(req)
+        if ack is None:
+            return _bus_routes_error(
+                'Server did not confirm player stats reset', 503,
+                'player_reset_sync_timeout')
+        if ack.get('status') == 'partial':
+            return jsonify({
+                'success': False, 'ok': False,
+                'error': 'Server partially applied player stats reset',
+                'code': 'player_reset_apply_failed',
+                'server_partial': True,
+            }), 503
+        if ack.get('status') != 'ok':
+            return _bus_routes_error(
+                'Server could not apply player stats reset', 503,
+                'player_reset_apply_failed')
+        try:
+            with core._DB_LOCK, core._connect(db_path) as conn:
+                removed, refreshed = _reset_player_stats_db(conn, uid)
+        except Exception:
+            current_app.logger.exception(
+                'Failed to delete player stats after server ack for uid %s', uid)
+            return jsonify({
+                'success': False, 'ok': False,
+                'error': 'Failed to update player stats database',
+                'code': 'player_reset_db_failed',
+                'uid': uid, 'name': name, 'server_reset': True,
+            }), 503
+        if hasattr(runtime, 'audited'):
+            try:
+                runtime.audited('player.stats.reset', {
+                    'uid': uid,
+                    'name': name,
+                    'removed': removed,
+                    'players_refreshed': refreshed,
+                    'req': req,
+                })
+            except Exception:
+                current_app.logger.warning(
+                    'Failed to write player stats reset audit for uid %s',
+                    uid, exc_info=True)
+        return jsonify({
+            'success': True, 'ok': True, 'uid': uid, 'name': name,
+            'removed': removed, 'players_refreshed': refreshed,
+            'server_reset': True,
+        })
+
+    @app.post('/api/p0/players/uid/<uid>/reset-stats')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_player_uid_reset_stats(uid):
+        clean_uid = _sanitize_driver_uid(uid)
+        if not clean_uid:
+            return core._response_error('Invalid driver UID', 400)
+        with core._connect(db_path) as conn:
+            identity = _uid_reset_identity(conn, clean_uid)
+        if identity is None:
+            return core._response_error('Driver not found', 404)
+        return _run_player_reset(clean_uid, identity)
 
     @app.get('/api/p0/leaderboard')
     @runtime.p0_endpoint(requires_history=True)
