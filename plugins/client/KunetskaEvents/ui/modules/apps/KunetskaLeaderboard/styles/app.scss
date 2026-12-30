@@ -1955,11 +1955,12 @@
 
 /* Work screen: local driver radio controls (no server sync). */
 .km-radio { display: flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem 0.35rem; }
-.km-radio-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 0.35rem; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: #f0f0f0; font: inherit; font-size: 0.78rem; font-weight: 700; line-height: 1; cursor: pointer; pointer-events: auto; }
+.km-radio-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 30px; padding: 0 0.35rem; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: #f0f0f0; font: inherit; font-size: 0.78rem; font-weight: 700; line-height: 1; cursor: pointer; pointer-events: auto; }
 .km-radio-btn:active { transform: scale(0.97); }
 .km-radio-btn:focus-visible { outline: 2px solid #ffa64d; outline-offset: 2px; }
 .km-radio-label { margin-left: auto; font-size: 0.7rem; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .km-radio-btn:hover { background: rgba(255, 255, 255, 0.16); color: #ffb380; } }
+@media (prefers-reduced-motion: reduce) { .km-radio-btn:active { transform: none; } }
 
 /* ===== Header controls ===== */
 .kl-head-right {
@@ -2037,7 +2038,7 @@
 }
 .kl-work-content {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: 0.35rem;
   padding: 0.35rem 0.2rem;
@@ -2059,6 +2060,7 @@
   font-size: 0.78rem;
 }
 .km-result { margin: 0; padding: 0.4rem 0.7rem; border-left: 3px solid #ff8533; border-radius: 4px; background: rgba(255, 102, 0, 0.14); color: #ffd0b0; font-size: 0.76rem; font-weight: 700; text-align: center; }
+.km-result:empty { display: none; }
 .kl-work-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2813,12 +2815,12 @@
 
 /* ===== Solo missions: Beam.Taxi / Beam.Delivery ===== */
 
-.km-active { box-sizing: border-box; display: flex; flex-direction: column; border-radius: 8px; background: rgba(0, 0, 0, 0.88); color: #f0f0f0; font-size: 0.78rem; overflow: hidden; pointer-events: auto; user-select: none; }
+.km-active { box-sizing: border-box; display: flex; flex: 0 0 auto; flex-direction: column; border-radius: 8px; background: rgba(0, 0, 0, 0.88); color: #f0f0f0; font-size: 0.78rem; overflow: hidden; pointer-events: auto; user-select: none; }
 .km-active, .km-head, .km-title { font-family: "Overpass", system-ui, -apple-system, "Segoe UI", sans-serif; }
-.km-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0.85rem; background: rgba(255, 255, 255, 0.05); }
+.km-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.6rem 0.85rem; background: rgba(255, 255, 255, 0.05); }
 .km-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #ff6600; }
 .km-dot--delivery { background: rgba(255, 255, 255, 0.55); }
-.km-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 0.92rem; font-weight: 700; color: #fff; }
+.km-title { flex: 1 1 auto; min-width: 0; overflow-wrap: break-word; font-size: 0.92rem; font-weight: 700; color: #fff; }
 .km-sat { display: flex; flex-direction: column; align-items: flex-end; gap: 0.05rem; margin-left: auto; flex: 0 0 auto; }
 .km-sat-label { font-size: 0.7rem; color: rgba(255, 255, 255, 0.65); white-space: nowrap; }
 .km-stars { flex: 0 0 auto; font-size: 0.72rem; letter-spacing: 0.08em; color: #ffa64d; }

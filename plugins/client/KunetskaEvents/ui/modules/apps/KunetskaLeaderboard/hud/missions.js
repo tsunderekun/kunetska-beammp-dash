@@ -31,6 +31,7 @@ export function createMissions(core) {
   const profileBusy = ref(false)
   const profileError = ref(false)
   const pendingFormat = ref('')
+  const pendingAcceptId = ref('')
 
   const busyFlags = { start: missionBusy, accept: acceptBusy, cancel: cancelBusy, profile: profileBusy }
   const busyTimers = {}
@@ -43,6 +44,7 @@ export function createMissions(core) {
       busyFlags[key].value = false
       if (key === 'profile') profileError.value = true
       if (key === 'start') pendingFormat.value = ''
+      if (key === 'accept') pendingAcceptId.value = ''
     }, 4000)
   }
 
@@ -180,6 +182,7 @@ export function createMissions(core) {
   const MISSION_RESULT_LABELS = {
     passenger_left: ['Пассажир ушёл: машина слишком повреждена', 'Passenger left: the car is too damaged'],
     wait_timeout: ['Клиент не дождался — заказ отменён', 'Client gave up waiting — order cancelled'],
+    browse_timeout: ['Время поиска истекло — заказ не выбран', 'Search timed out — no order chosen'],
     cargo_destroyed: ['Груз повреждён', 'Cargo was damaged'],
     timeout: ['Время вышло — заказ отменён', 'Time is up — order cancelled'],
     abandoned: ['Заказ отменён', 'Order cancelled'],
@@ -223,6 +226,7 @@ export function createMissions(core) {
       ? null
       : Math.max(0, Math.round(toNumber(fare, 0)))
     releaseBusy('start', 'accept', 'cancel')
+    pendingAcceptId.value = ''
     // Offers/timers die with the mission: after a timeout or cancel the stale
     // cards must not stay clickable.
     offersOpen.value = false
@@ -241,7 +245,7 @@ export function createMissions(core) {
     if (!payload || !Array.isArray(payload.offers)) return
     missionFormat.value = String(payload.format || missionFormat.value)
     missionTariff.value = String(payload.tariff || missionTariff.value)
-    releaseBusy('start', 'accept')
+    const pendingId = pendingAcceptId.value
     offersList.value = payload.offers.map((o, i) => ({
       index: i + 1,
       orderId: String(o.order_id || o.id || ''),
@@ -255,6 +259,13 @@ export function createMissions(core) {
       x: Number(o.x) || 0, y: Number(o.y) || 0, z: Number(o.z) || 0,
       dx: Number(o.dx) || 0, dy: Number(o.dy) || 0, dz: Number(o.dz) || 0,
     }))
+    releaseBusy('start')
+    // Keep the accept lock while a refreshed list still contains the order we
+    // are accepting; a stale/expired order disappears and unlocks the cards.
+    if (!(acceptBusy.value && pendingId && offersList.value.some(o => o.orderId === pendingId))) {
+      pendingAcceptId.value = ''
+      releaseBusy('accept')
+    }
     offersOpen.value = offersList.value.length > 0
     if (offersOpen.value) {
       missionActive.value = false
@@ -263,11 +274,11 @@ export function createMissions(core) {
     }
   }
 
-  function acceptOffer(index) {
+  function acceptOffer(orderId) {
     if (moduleDisabled() || acceptBusy.value) return
+    pendingAcceptId.value = String(orderId == null ? '' : orderId)
     armBusy('accept')
-    offersOpen.value = false
-    engineLua(`ke_mission_accept('${index}')`)
+    engineLua(`ke_mission_accept('${orderId}')`)
   }
 
   function declineOffers() {
@@ -321,21 +332,22 @@ export function createMissions(core) {
 
   function clearMissionUi() {
     releaseBusy()
+    pendingAcceptId.value = ''
     missionActive.value = false
     missionPrompt.value = ''
     missionFare.value = null
+    missionResult.value = ''
     offersOpen.value = false
     offersList.value = []
     profileOpen.value = false
     profileError.value = false
-    missionResult.value = ''
   }
 
   return {
     missionActive, missionFormat, missionTariff, missionStage,
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-    missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
+    missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat, pendingAcceptId,
     missionUrgent, missionTimerKind, missionTimeLeft,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
     missionResultLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,

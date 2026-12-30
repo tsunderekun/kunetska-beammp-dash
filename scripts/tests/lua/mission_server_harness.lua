@@ -28,13 +28,24 @@ MP = {
     return { beammp = "111111", ip = "10.0.0." .. tostring(pid) }
   end,
   GetPlayerVehicles = function(pid)
-    if vehicles[pid] then return { [1] = "vehicle" } end
-    return {}
-  end,
-  GetPositionRaw = function(pid)
-    if not vehicles[pid] then return nil end
     local v = vehicles[pid]
-    return { pos = { x = v.x, y = v.y, z = v.z }, vel = { x = 0, y = 0, z = 0 } }
+    if not v then return {} end
+    if v.multi then
+      local out = {}
+      for id in pairs(v.multi) do out[id] = "vehicle" end
+      return out
+    end
+    return { [1] = "vehicle" }
+  end,
+  GetPositionRaw = function(pid, vid)
+    local v = vehicles[pid]
+    if not v then return nil end
+    local pos = v
+    if v.multi then
+      pos = v.multi[tonumber(vid) or vid]
+      if not pos then return nil end
+    end
+    return { pos = { x = pos.x, y = pos.y, z = pos.z }, vel = { x = 0, y = 0, z = 0 } }
   end,
   IsPlayerGuest = function() return false end,
   IsPlayerConnected = function(pid) return players[pid] ~= nil end,
@@ -127,6 +138,7 @@ local function reset_market()
   local st = state_ref()
   if not st then return end
   st.missions = {}
+  st.mission_route_tokens = {}
   st.mission_routes = {}
   st.mission_route_keys = {}
   st.mission_route_seq = 0
@@ -194,7 +206,7 @@ local function accept_first(pid)
   local offersEv = last_event_for(pid, "offers|")
   local offers = parse_offer_list(offersEv)
   if #offers.offers == 0 then return nil end
-  ke_onMissionAccept(pid, "1")
+  ke_onMissionAccept(pid, tostring(offers.offers[1].id))
   local startEv = last_event_for(pid, "start|")
   if not startEv then return nil end
   return parse_start(startEv)
@@ -235,7 +247,7 @@ end
 -- =====================================================================
 setup_world()
 reset_market()
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 local startReq = last_event_for(0, "request_route|")
 local srp = split_payload(startReq)
 report("start_requests_route", startReq ~= nil and srp[1] == "request_route"
@@ -245,7 +257,7 @@ report("start_requests_route", startReq ~= nil and srp[1] == "request_route"
 
 -- Duplicate start is rejected.
 local beforeDup = #events
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 report("duplicate_start_rejected", #events == beforeDup,
   "events=" .. #events .. " before=" .. beforeDup)
 
@@ -274,6 +286,7 @@ report("first_route_creates_library_and_offer",
 
 -- Offers arrive one by one; max 3.
 contribute_route(0, 600, 200, 5, 1500, 200, 5, 1400, 110, "Mid POI", "End 2")
+contribute_route(0, 1300, 200, 5, 2400, 200, 5, 1500, 120, "Far POI", "End 3")
 local afterSecondContribution = #parse_offer_list(last_event_for(0, "offers|")).offers
 advance(5)
 ke_onTick()
@@ -302,7 +315,10 @@ for _, r in pairs(st.mission_routes or {}) do
     usesBefore = r.uses or 0
   end
 end
-contribute_route(0, 150, 200, 5, 750, 200, 5, 1100, 95, "Start POI", "End POI")
+set_vehicle(1, 150, 200, 5)
+ke_onMissionStart(1, "taxi|150|covet")
+contribute_route(1, 150, 200, 5, 750, 200, 5, 1100, 95, "Start POI", "End POI")
+ke_onMissionAbandon(1, "")
 local routesAfter = 0
 local usesAfter = 0
 for _ in pairs(st.mission_routes or {}) do routesAfter = routesAfter + 1 end
@@ -345,15 +361,15 @@ report("accept_starts_full_order_and_removes_from_market",
 -- Shared market: second player's offer for the taken order is pruned.
 setup_world()
 reset_market()
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P1", "D1")
 local offer0 = parse_offer_list(last_event_for(0, "offers|")).offers[1]
 set_vehicle(1, 150, 200, 5)
-ke_onMissionStart(1, "taxi|150")
+ke_onMissionStart(1, "taxi|150|covet")
 contribute_route(1, 150, 200, 5, 750, 200, 5, 1200, 100, "P1", "D1")
 local offer1 = parse_offer_list(last_event_for(1, "offers|")).offers[1]
 local sameOrder = offer0 ~= nil and offer1 ~= nil and offer0.id == offer1.id
-ke_onMissionAccept(0, "1")
+ke_onMissionAccept(0, tostring(offer0 and offer0.id or ""))
 local takenGone = state_ref().mission_orders[offer0 and offer0.id or -1] == nil
 events = {}
 advance(1)
@@ -380,7 +396,7 @@ local hpOk, hpDetail = true, ""
 for _, case in ipairs(hpCases) do
   events = {}
   reset_market()
-  ke_onMissionStart(0, "taxi|" .. tostring(case[1]))
+  ke_onMissionStart(0, "taxi|" .. tostring(case[1]) .. "|covet")
   contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
   local op = parse_offer_list(last_event_for(0, "offers|"))
   if op.tariff ~= case[2] then
@@ -404,7 +420,7 @@ setup_world()
 reset_market()
 local realRandom = math.random
 math.random = function(a, b) if a then return a end return 0 end
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
 local urgentOffers = parse_offer_list(last_event_for(0, "offers|"))
 local urgentOffer = urgentOffers.offers[1]
@@ -493,12 +509,13 @@ report("wait_timeout_abandons_and_fails_order",
     and profAfterWait.failures == profBeforeWait.failures + 1,
   "abandoned=" .. tostring(sawWaitAbandoned) .. " end=" .. tostring(waitEnd and waitEnd.data))
 
--- Delivery damage: >80% never aborts; 100% pays 0 but still completes.
+-- Delivery damage never aborts; 100% damage pays 0 but still completes.
 setup_world()
 reset_market()
 events = {}
 local delStart = start_and_accept(1, "delivery", 400, "pickup",
   { px = 300, py = 400, dx = 700, dy = 400, dist = 600, eta = 120 })
+local profBeforeDel = make_profile_snapshot(1)
 local delEnd = drive_accepted_to_end(1, delStart, function()
   ke_onMissionDamage(1, "30"); advance(1)
   ke_onMissionDamage(1, "30"); advance(1)
@@ -510,10 +527,14 @@ local premature = false
 for _, m in ipairs(mission_events()) do
   if m:find("^abandoned|") and not m:find("^abandoned|wait_timeout") then premature = true end
 end
+local profAfterDel = make_profile_snapshot(1)
 report("delivery_damage_never_abandons",
   not premature and delEnd ~= nil and delParts[1] == "end"
-    and delParts[2] == "0" and delParts[6] == "completed",
-  tostring(delEnd and delEnd.data))
+    and delParts[2] == "0" and delParts[6] == "completed"
+    and profAfterDel.total == profBeforeDel.total + 1
+    and profAfterDel.failures == profBeforeDel.failures,
+  tostring(delEnd and delEnd.data) .. " failures=" .. tostring(profBeforeDel.failures)
+    .. "->" .. tostring(profAfterDel.failures))
 
 -- Delivery partial damage pays less but still completes.
 events = {}
@@ -621,6 +642,18 @@ end
 report("delivery_wrong_class_rejected", #mission_events() == 0 and deliveryRejectChat,
   "events=" .. #mission_events() .. " chat=" .. tostring(deliveryRejectChat))
 
+events = {}
+sent = {}
+ke_onMissionStart(0, "taxi|150|unknownmodel")
+local unknownRejected = #mission_events() == 0
+events = {}
+sent = {}
+ke_onMissionStart(0, "taxi|150|")
+local emptyModelRejected = #mission_events() == 0
+report("strict_class_list_rejects_unknown_and_empty_model",
+  unknownRejected and emptyModelRejected,
+  "unknown=" .. tostring(unknownRejected) .. " empty=" .. tostring(emptyModelRejected))
+
 write_mission_config("taxi_classes=passenger\ndelivery_classes=pickup_van\n"
   .. "offer_timeout=10\nactive_timeout=60\nclass_override=modvan|pickup_van\n")
 events = {}
@@ -642,18 +675,18 @@ ke_onMissionAbandon(1, "")
 -- Offer timeout uses configured offer_timeout=10.
 events = {}
 set_vehicle(0, 100, 200, 5)
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 advance(11)
 ke_onTick()
 local shortOfferTimeout = false
 for _, ev in ipairs(mission_events()) do
-  if ev == "abandoned|timeout" then shortOfferTimeout = true end
+  if ev == "abandoned|browse_timeout" then shortOfferTimeout = true end
 end
 -- Active timeout uses configured active_timeout=60 (after reaching pickup so
 -- the shorter wait timer is no longer running).
 events = {}
 reset_market()
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 300, "P", "D")
 local cfgStart = accept_first(0)
 set_vehicle(0, cfgStart.px, cfgStart.py, cfgStart.pz)
@@ -676,7 +709,7 @@ reset_market()
 -- Cancel before accept is quiet (no stats), cancel active counts once.
 setup_world()
 reset_market()
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
 local profBeforeCancel = make_profile_snapshot(0)
 events = {}
@@ -756,18 +789,230 @@ report("mission_stats_persist_and_load_on_init",
 events = {}
 reset_market()
 set_vehicle(0, 100, 200, 5)
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 local profActive = profile_parts(0)
 ke_onPlayerDisconnect(0)
 local profAfterDisc = profile_parts(0)
 local eventsBeforeRestart = #events
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 local restartOk = #events == eventsBeforeRestart + 1
   and last_event_for(0, "request_route|") ~= nil
 ke_onMissionAbandon(0, "")
 report("disconnect_clears_active_mission_keeps_stats",
   profAfterDisc[2] == "7" and restartOk,
   "total=" .. tostring(profAfterDisc[2]) .. " restart=" .. tostring(restartOk))
+
+-- =====================================================================
+-- 4. AUDIT: map-bound routes and clamping, stale accept, state event,
+--    race cancel, late arrival, strict classes, per-route market cap
+-- =====================================================================
+do
+  setup_world()
+  reset_market()
+  local mapA = { map_path = "maps/a", map_fp = "fpA", map_sig = "sigA", algo = "v1" }
+  local mapB = { map_path = "maps/b", map_fp = "fpB", map_sig = "sigB", algo = "v1" }
+  KE_TRACK.currentMap = function() return mapA end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 650, 200, 5, 99999, 5, "P", "D")
+  local routeA = nil
+  for _, r in pairs(state_ref().mission_routes or {}) do routeA = r end
+  local straightA = 500
+  local clampOk = routeA ~= nil
+    and routeA.distance >= straightA and routeA.distance <= straightA * 2.5 + 1
+    and routeA.eta <= 1800 and routeA.eta >= math.ceil(routeA.distance / 40)
+    and tostring(routeA.map_key or ""):find("maps/a", 1, true) ~= nil
+  local offersA = parse_offer_list(last_event_for(0, "offers|"))
+  local routesBeforeB = 0
+  for _ in pairs(state_ref().mission_routes or {}) do routesBeforeB = routesBeforeB + 1 end
+  KE_TRACK.currentMap = function() return mapB end
+  ke_onMissionAbandon(0, "")
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 650, 200, 5, 700, 100, "P", "D")
+  local routesAfterB = 0
+  for _ in pairs(state_ref().mission_routes or {}) do routesAfterB = routesAfterB + 1 end
+  local offersB = parse_offer_list(last_event_for(0, "offers|"))
+  KE_TRACK.currentMap = function() return mapA end
+  ke_onMissionAbandon(0, "")
+  report("routes_bind_to_map_and_clamp_distance_eta",
+    clampOk and routesAfterB == routesBeforeB + 1
+      and #offersA.offers >= 1 and #offersB.offers >= 1
+      and offersB.offers[1].id ~= offersA.offers[1].id,
+    "clamp=" .. tostring(clampOk) .. " routes=" .. tostring(routesBeforeB) .. "->" .. tostring(routesAfterB)
+      .. " a=" .. tostring(#offersA.offers) .. " b=" .. tostring(#offersB.offers))
+
+  setup_world()
+  reset_market()
+  ke_onMissionStart(0, "taxi|150|covet")
+  events = {}
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D1")
+  contribute_route(0, 160, 210, 5, 760, 210, 5, 1200, 100, "P", "D2")
+  contribute_route(0, 170, 220, 5, 770, 220, 5, 1200, 100, "P", "D3")
+  contribute_route(0, 180, 230, 5, 780, 230, 5, 1200, 100, "P", "D4")
+  local limitedRoutes = 0
+  for _ in pairs(state_ref().mission_routes or {}) do limitedRoutes = limitedRoutes + 1 end
+  report("route_upload_limited_to_three_per_session", limitedRoutes == 3,
+    "routes=" .. tostring(limitedRoutes))
+  ke_onMissionAbandon(0, "")
+end
+
+do
+  setup_world()
+  reset_market()
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local firstOffers = parse_offer_list(last_event_for(0, "offers|")).offers
+  events = {}
+  ke_onMissionAccept(0, "99999")
+  local refreshed = last_event_for(0, "offers|")
+  local refreshedOffers = parse_offer_list(refreshed).offers
+  report("stale_accept_resends_offers_and_does_not_start",
+    last_event_for(0, "start|") == nil and refreshed ~= nil
+      and #refreshedOffers >= 1 and firstOffers[1] ~= nil
+      and refreshedOffers[1].id == firstOffers[1].id,
+    "refreshed=" .. tostring(refreshed ~= nil) .. " count=" .. tostring(#refreshedOffers))
+  ke_onMissionAbandon(0, "")
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local stateStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  advance(2)
+  ke_onMissionDamage(0, "5")
+  local stateEv = last_event_for(0, "state|")
+  local stParts = split_payload(stateEv)
+  local stM = state_ref().missions[0]
+  report("damage_sends_state_event",
+    stateStart ~= nil and stateEv ~= nil and stParts[1] == "state"
+      and stParts[2] == "4" and tonumber(stParts[3]) > 0
+      and stM ~= nil and stM.score == tonumber(stParts[3])
+      and stParts[4] == "5",
+    tostring(stateEv and stateEv.data) .. " live=" .. tostring(stM and stM.score))
+  ke_onMissionAbandon(0, "")
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local arriveStart = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  advance((arriveStart and arriveStart.wait_limit or 30) + 2)
+  set_vehicle(0, arriveStart.px, arriveStart.py, arriveStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", arriveStart.px, arriveStart.py, arriveStart.pz))
+  local lateAbandoned = last_event_for(0, "abandoned|wait_timeout") ~= nil
+  local lateEnd = last_event_for(0, "end|")
+  local lateParts = split_payload(lateEnd)
+  report("arrive_after_wait_deadline_fails_order",
+    lateAbandoned and lateEnd ~= nil and lateParts[1] == "end"
+      and lateParts[2] == "0" and lateParts[6] == "wait_timeout"
+      and state_ref().missions[0] == nil,
+    tostring(lateEnd and lateEnd.data))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local raceStart = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  local profBeforeRace = make_profile_snapshot(0)
+  local stRace = state_ref()
+  local oldPhase = stRace.phase
+  stRace.phase = "racing"
+  events = {}
+  ke_onTick()
+  local raceAbandoned = last_event_for(0, "abandoned|abandoned") ~= nil
+  local raceNoEnd = last_event_for(0, "end|") == nil
+  local raceCleared = state_ref().missions[0] == nil
+  stRace.phase = "racing"
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  ke_onMissionStart(1, "taxi|150|covet")
+  local blockedStart = last_event_for(0, "request_route|") == nil
+    and last_event_for(1, "request_route|") == nil
+  stRace.phase = oldPhase
+  local profAfterRace = make_profile_snapshot(0)
+  report("race_phase_cancels_missions_without_failure",
+    raceStart ~= nil and raceAbandoned and raceNoEnd and raceCleared and blockedStart
+      and profAfterRace.total == profBeforeRace.total
+      and profAfterRace.failures == profBeforeRace.failures,
+    "abandoned=" .. tostring(raceAbandoned) .. " noEnd=" .. tostring(raceNoEnd)
+      .. " cleared=" .. tostring(raceCleared) .. " blocked=" .. tostring(blockedStart)
+      .. " total=" .. tostring(profBeforeRace.total) .. "->" .. tostring(profAfterRace.total))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  -- Vehicle 1 has no position (stale/removed car); vehicle 2 is the active one.
+  vehicles[0] = { multi = { [1] = false, [2] = { x = 100, y = 200, z = 5 } } }
+  ke_onMissionStart(0, "taxi|150|covet")
+  local staleStarted = last_event_for(0, "request_route|") ~= nil
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local staleOffers = parse_offer_list(last_event_for(0, "offers|")).offers
+  local staleAccept = staleOffers[1] and tonumber(staleOffers[1].id) or 0
+  if staleAccept > 0 then ke_onMissionAccept(0, tostring(staleAccept)) end
+  -- Z differs by 50 m (bridge/height mismatch); 2D arrival must still pass.
+  vehicles[0] = { multi = { [1] = false, [2] = { x = 150, y = 200, z = 55 } } }
+  events = {}
+  ke_onMissionArrive(0, "150|200|5")
+  local arrivePrompt = last_event_for(0, "prompt|wait_loading") ~= nil
+  report("stale_vehicle_start_and_2d_arrival",
+    staleStarted and #staleOffers >= 1 and arrivePrompt,
+    "started=" .. tostring(staleStarted) .. " offers=" .. tostring(#staleOffers)
+      .. " prompt=" .. tostring(arrivePrompt))
+  ke_onMissionAbandon(0, "")
+  vehicles[0] = { x = 100, y = 200, z = 5 }
+end
+
+do
+  setup_world()
+  reset_market()
+  local mapA = { map_path = "maps/a", map_fp = "fpA", map_sig = "sigA", algo = "v1" }
+  local mapB = { map_path = "maps/b", map_fp = "fpB", map_sig = "sigB", algo = "v1" }
+  KE_TRACK.currentMap = function() return mapA end
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local mapOffer = parse_offer_list(last_event_for(0, "offers|")).offers[1]
+  KE_TRACK.currentMap = function() return mapB end
+  events = {}
+  ke_onMissionAccept(0, tostring(mapOffer and mapOffer.id or ""))
+  local mapRejected = last_event_for(0, "start|") == nil
+    and last_event_for(0, "offers|") ~= nil
+  KE_TRACK.currentMap = function() return mapA end
+  ke_onMissionAbandon(0, "")
+  report("accept_rejects_offer_from_other_map", mapOffer ~= nil and mapRejected,
+    "rejected=" .. tostring(mapRejected))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  for _ = 1, 6 do
+    advance(2)
+    ke_onTick()
+  end
+  local perRoute = {}
+  local taxiOrders, deliveryOrders = 0, 0
+  local stCap = state_ref()
+  for _, o in pairs(stCap.mission_orders or {}) do
+    perRoute[o.route_id] = (perRoute[o.route_id] or 0) + 1
+    if o.format == "taxi" then taxiOrders = taxiOrders + 1 end
+    if o.format == "delivery" then deliveryOrders = deliveryOrders + 1 end
+  end
+  local capped = true
+  for _, n in pairs(perRoute) do if n > 2 then capped = false end end
+  report("market_caps_two_orders_per_route",
+    capped and taxiOrders >= 1 and deliveryOrders >= 1 and taxiOrders <= 2 and deliveryOrders <= 2,
+    "taxi=" .. tostring(taxiOrders) .. " delivery=" .. tostring(deliveryOrders))
+  ke_onMissionAbandon(0, "")
+end
 
 -- Module flag gates every handler and tick.
 local settingsPath = pluginDir .. "settings.txt"
@@ -780,7 +1025,7 @@ ke_onInit()
 events = {}
 sent = {}
 set_vehicle(0, 100, 200, 5)
-ke_onMissionStart(0, "taxi|150")
+ke_onMissionStart(0, "taxi|150|covet")
 report("missions_enabled_setting_does_not_block_start",
   #mission_events() == 1 and last_event_for(0, "request_route|") ~= nil,
   "events=" .. #mission_events())
@@ -800,7 +1045,7 @@ local function mission_event_count()
   return n
 end
 local handlerChecks = {
-  { name = "start", run = function() ke_onMissionStart(0, "taxi|150") end },
+  { name = "start", run = function() ke_onMissionStart(0, "taxi|150|covet") end },
   { name = "route", run = function() ke_onMissionRoute(0, "150|200|5|P|750|200|5|D|1200|100") end },
   { name = "point", run = function() ke_onMissionPoint(0, "150|200|5") end },
   { name = "accept", run = function() ke_onMissionAccept(0, "1") end },

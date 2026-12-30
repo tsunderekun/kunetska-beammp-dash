@@ -219,17 +219,39 @@ assert.equal(m.pendingFormat.value, 'taxi')
 assert.equal(m.profileOpen.value, false)
 m.startMission('delivery')
 assert.equal(commands.length, 1)
-m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 100 }] })
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ order_id: 7, passenger: 'A', distance: 100 }] })
 assert.equal(m.missionBusy.value, false)
 assert.equal(m.pendingFormat.value, '')
-m.acceptOffer(2)
-assert.equal(commands.at(-1), "ke_mission_accept('2')")
+assert.equal(m.offersList.value[0].orderId, '7')
+m.acceptOffer('7')
+assert.equal(commands.at(-1), "ke_mission_accept('7')")
 assert.equal(m.acceptBusy.value, true)
-assert.equal(m.offersOpen.value, false)
-m.acceptOffer(1)
+// Cards stay visible until the server confirms; a stale card click cannot send twice.
+assert.equal(m.offersOpen.value, true)
+m.acceptOffer('7')
 assert.equal(commands.filter(c => c.startsWith('ke_mission_accept')).length, 1)
+// A routine refresh that still contains our order keeps the accept lock.
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [
+  { order_id: 7, passenger: 'A', distance: 100 },
+  { order_id: 8, passenger: 'B', distance: 200 },
+] })
+assert.equal(m.acceptBusy.value, true)
+m.acceptOffer('7')
+assert.equal(commands.filter(c => c.startsWith('ke_mission_accept')).length, 1)
+// Once our order disappears (stale), the refreshed list unlocks the cards.
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [
+  { order_id: 8, passenger: 'B', distance: 200 },
+] })
+assert.equal(m.acceptBusy.value, false)
+assert.equal(m.pendingAcceptId.value, '')
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [
+  { order_id: 7, passenger: 'A', distance: 100 },
+] })
+m.acceptOffer('7')
+assert.equal(m.acceptBusy.value, true)
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
 assert.equal(m.acceptBusy.value, false)
+assert.equal(m.offersOpen.value, false)
 m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 100 }] })
 m.declineOffers()
 assert.equal(m.offersOpen.value, false)
@@ -303,7 +325,7 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
             '{{ passengerLabel }}',
             ':title="offer.passenger"',
             'v-if="fareAvailable"',
-            '<p v-if="missionResultLabel" class="km-result" role="status">{{ missionResultLabel }}</p>',
+            '<p class="km-result" role="status">{{ missionResultLabel }}</p>',
             "{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★",
             'class="km-urgent"',
             'class="km-sat"',

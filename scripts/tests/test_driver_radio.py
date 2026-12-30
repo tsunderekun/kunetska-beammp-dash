@@ -97,22 +97,41 @@ await tick()
 assert.equal(player.paused, false)
 assert.equal(music.radioPlaying.value, true)
 
-// A race soundtrack takes over the single player; the local radio list stays.
+// A race soundtrack takes the single player; the radio must not hijack it.
 music.applyMusicEvent({ action: 'start', tracks: ['/art/sound/race/race.ogg'], volume: 0.65, muted: false })
 await tick()
 assert.equal(player.getAttribute('src'), '/art/sound/race/race.ogg')
 assert.equal(music.radioPlaying.value, false)
 music.toggleRadio()
+music.radioStep(1)
+await tick()
+assert.equal(music.radioPlaying.value, false)
+assert.equal(player.getAttribute('src'), '/art/sound/race/race.ogg')
+
+// The server stop ends the race soundtrack and leaves the radio stopped too.
+music.applyMusicEvent({ action: 'stop' })
+assert.equal(music.radioPlaying.value, false)
+assert.equal(player.getAttribute('src'), null)
+assert.equal(music.radioAvailable.value, true)
+
+// Radio resumes after the race and a late race stop must not silence it.
+music.toggleRadio()
 await tick()
 assert.equal(music.radioPlaying.value, true)
 assert.equal(player.getAttribute('src'), '/art/sound/race/a.ogg')
-
 music.applyMusicEvent({ action: 'stop' })
+await tick()
+assert.equal(music.radioPlaying.value, true)
+assert.equal(player.getAttribute('src'), '/art/sound/race/a.ogg')
+assert.equal(player.paused, false)
+
+// An 'empty' scan clears the local playlist and stops the player.
+music.applyMusicEvent({ action: 'empty' })
+assert.equal(music.radioAvailable.value, false)
 assert.equal(music.radioPlaying.value, false)
 assert.equal(player.getAttribute('src'), null)
 assert.ok(commands.every(cmd => cmd === 'ke_radio_request()' || cmd === 'ke_uiHasRaceMusic()'),
   'radio must never send server sync commands: ' + JSON.stringify(commands))
-assert.equal(music.radioAvailable.value, true)
 """, encoding='utf-8')
             result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
                                     encoding='utf-8', timeout=15)

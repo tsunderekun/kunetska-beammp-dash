@@ -9798,18 +9798,20 @@ end
 
 -- ================= SOLO MISSIONS: Beam.Taxi / Beam.Delivery =================
 -- Server wire protocol (ke_mission, pipe-delimited):
---   offers|<taxi|delivery>|<tariff>|<offer1>|<offer2>|<offer3>
---     each offer: passenger_name|distance_m|px|py|pz
---   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
+--   request_route|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
+--   offers|<taxi|delivery>|<tariff>|<offer...>
+--     each offer: id|passenger|pickup_label|destination|px|py|pz|dx|dy|dz|distance_m|eta_sec|fare|urgent
+--   start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>|<dx>|<dy>|<dz>|<destination>|<distance_m>|<eta_sec>|<fare>|<urgent>|<wait_sec>|<trip_sec>
 --   loaded|<dx>|<dy>|<dz>|<destination>
 --   prompt|wait_loading
+--   state|<stars>|<score>|<damage_pct>
 --   end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
 --   abandoned|<reason>
 --   profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
---   request_point|<pickup|dropoff>|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
--- Pickup replies with three ke_mission_point calls in the rings 200-500,
--- 500-1200 and 1200-3000 m; dropoff replies with one. Accepting an offer
--- sends ke_mission_accept <1-3>.
+--   request_point (legacy) and the old 5-field offers / 7-field start are
+--   still parsed for old servers, but new traffic uses the formats above.
+-- client replies: ke_mission_route <px>|<py>|<pz>|<pickup_label>|<dx>|<dy>|<dz>|<dest_label>|<distance_m>|<eta_sec>
+--                 ke_mission_accept <order_id>
 M._missionVehId = function(veh)
     if not veh then return nil end
     local id = nil
@@ -9895,11 +9897,9 @@ M._resetMission = function(emit)
 end
 M._resetMission()
 
--- Server asks the client to choose mission points on the road network. Pickup
--- returns three offers at different distances (near/mid/far); dropoff returns
--- one point in the requested ring. When the map has no drivable road in a ring
--- (or the graph is unavailable), fall back to a random point in that ring so
--- the mission never stalls.
+-- Server asks the client to submit three road route pairs (pickup -> dropoff)
+-- in the rings 200-500, 500-1200 and 1200-3000 m; each pair is shared with
+-- the server route library. Legacy request_point remains for older servers.
 M._missionPoiName = function(px, py, pz)
     local name = ""
     pcall(function()
@@ -9990,6 +9990,19 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
     local x0 = tonumber(ox) or 0
     local y0 = tonumber(oy) or 0
     local z0 = tonumber(oz) or 0
+    -- Prefer the actual driven car; the server may see a stale vehicle id.
+    pcall(function()
+        local veh = be and be:getPlayerVehicle(0)
+        local p = veh and veh.getPosition and veh:getPosition()
+        if p and tonumber(p.x) and tonumber(p.y) and tonumber(p.z) then
+            x0, y0, z0 = tonumber(p.x), tonumber(p.y), tonumber(p.z)
+        end
+    end)
+    local graphAvailable = false
+    pcall(function()
+        local mapData = map and map.getMap and map.getMap()
+        graphAvailable = mapData and type(mapData.nodes) == "table" and next(mapData.nodes) ~= nil
+    end)
     local function fallbackPoint(cx, cy, cz, mn, mx)
         local angle = math.random() * math.pi * 2
         local radius = mn + math.random() * math.max(0, mx - mn)
@@ -10006,28 +10019,68 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
                 end
             end
         end)
-        if not result then result = fallbackPoint(cx, cy, cz, mn, mx) end
+        if not result and not graphAvailable then
+            result = fallbackPoint(cx, cy, cz, mn, mx)
+        end
         return result
+    end
+    local function estimateRoute(a, b)
+        local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
+        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local dist = straight * 1.3
+        pcall(function()
+            local rp = core_groundMarkers and core_groundMarkers.routePlanner
+            if not (rp and rp.setupPathMulti) then return end
+            if rp.setRouteParams then rp:setRouteParams(nil, nil, nil, nil, nil, nil) end
+            rp:setupPathMulti({ vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z) })
+            local path = rp.path
+            if type(path) ~= "table" or #path < 2 then return end
+            local pts = {}
+            for _, entry in ipairs(path) do
+                local p = entry and (entry.pos or entry) or nil
+                if p and tonumber(p.x) and tonumber(p.y) and tonumber(p.z) then
+                    pts[#pts + 1] = vec3(p.x, p.y, p.z)
+                end
+            end
+            if #pts < 2 then return end
+            local a3, b3 = vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z)
+            if pts[1]:distance(b3) < pts[1]:distance(a3) then
+                local rev = {}
+                for k = #pts, 1, -1 do rev[#rev + 1] = pts[k] end
+                pts = rev
+            end
+            if pts[1]:distance(a3) > 25 or pts[#pts]:distance(b3) > 25 then return end
+            local total = 0
+            for k = 2, #pts do total = total + pts[k]:distance(pts[k - 1]) end
+            if total >= straight * 0.9 and total <= straight * 3.5 then
+                dist = total
+            end
+        end)
+        dist = math.max(50, math.min(15000, dist))
+        local eta = math.max(10, math.min(1800, math.floor(dist / 12 + 0.5)))
+        return dist, eta
     end
     local rings = { { 200, 500 }, { 500, 1200 }, { 1200, 3000 } }
     for _, ring in ipairs(rings) do
         local pickup = pickRoad(x0, y0, z0, ring[1], ring[2], true)
-        local dropoff = pickRoad(pickup.x, pickup.y, pickup.z, 700, 2800, false)
-        local dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
-        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
-        if straight < 50 then
-            dropoff = fallbackPoint(pickup.x, pickup.y, pickup.z, 700, 2200)
-            dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
-            straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+            or pickRoad(x0, y0, z0, ring[1], ring[2], false)
+        if pickup then
+            local dropoff = pickRoad(pickup.x, pickup.y, pickup.z, 700, 2800, true)
+                or pickRoad(pickup.x, pickup.y, pickup.z, 700, 2800, false)
+            if dropoff then
+                local dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
+                local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if straight >= 50 then
+                    local dist, eta = estimateRoute(pickup, dropoff)
+                    local plabel = M._missionPoiName and M._missionPoiName(pickup.x, pickup.y, pickup.z) or ""
+                    local dlabel = M._missionPoiName and M._missionPoiName(dropoff.x, dropoff.y, dropoff.z) or ""
+                    pcall(TriggerServerEvent, "ke_mission_route", string.format(
+                        "%.2f|%.2f|%.2f|%s|%.2f|%.2f|%.2f|%s|%.0f|%d",
+                        pickup.x, pickup.y, pickup.z, plabel,
+                        dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta))
+                end
+            end
         end
-        local dist = math.max(50, math.min(15000, straight * 1.3))
-        local eta = math.max(10, math.min(1800, math.floor(dist / 12 + 0.5)))
-        local plabel = M._missionPoiName and M._missionPoiName(pickup.x, pickup.y, pickup.z) or ""
-        local dlabel = M._missionPoiName and M._missionPoiName(dropoff.x, dropoff.y, dropoff.z) or ""
-        pcall(TriggerServerEvent, "ke_mission_route", string.format(
-            "%.2f|%.2f|%.2f|%s|%.2f|%.2f|%.2f|%s|%.0f|%d",
-            pickup.x, pickup.y, pickup.z, plabel,
-            dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta))
     end
 end
 
@@ -10115,7 +10168,7 @@ function M.onMission(raw)
                 }
                 base = base + 14
             end
-        elseif total >= 4 then
+        elseif total == 18 then
             for n = 1, 3 do
                 local base = 4 + (n - 1) * 5
                 if base + 4 <= total and p[base] ~= nil and p[base + 4] ~= nil then
@@ -10132,6 +10185,13 @@ function M.onMission(raw)
         end
         m.offers = offers
         M._emitMissionOffers()
+    elseif kind == "state" then
+        local m = M._mission
+        if m and m.active then
+            m.stars = math.max(0, math.min(5, math.floor(tonumber(p[2]) or m.stars or 5)))
+            m.score = math.max(0, math.floor(tonumber(p[3]) or m.score or 0))
+            if M._emitMissionHud then M._emitMissionHud() end
+        end
     elseif kind == "start" then
         M._resetMission()
         local m = M._mission
@@ -10194,12 +10254,24 @@ function M.onMission(raw)
                 m.stage = "unloading"
                 if M._missionDummyClear then M._missionDummyClear() end
             elseif (m.stage == "loading" or m.stage == "unloading") and m.doorCloseSent then
-                -- The server rejected the close (less than 1 s after open):
-                -- retry once, bounded, instead of stalling on the prompt.
-                m.doorRetries = (m.doorRetries or 0) + 1
-                if m.doorRetries <= 5 then
-                    m.doorCloseSent = false
-                    m.doorStartedAt = os.clock() - 1.6
+                -- The server rejected the close (too far, early or rate-limited).
+                -- Retry immediately only when already at the target; the periodic
+                -- retry in _missionTick picks it up after returning to the zone.
+                local target = m.stage == "loading" and m.pickup or m.dropoff
+                local veh = be and be:getPlayerVehicle(0)
+                local p = veh and veh.getPosition and veh:getPosition()
+                local near = true
+                if target and p then
+                    local dx, dy = p.x - target.x, p.y - target.y
+                    near = (dx * dx + dy * dy) <= 25 * 25
+                end
+                if near then
+                    m.doorRetries = (m.doorRetries or 0) + 1
+                    if m.doorRetries <= 5 then
+                        m.doorCloseSent = false
+                        m.doorStartedAt = os.clock() - 1.6
+                        m.doorRetryAt = nil
+                    end
                 end
             end
         end
@@ -10440,14 +10512,28 @@ M._missionTick = function(dt)
             m.doorStartedAt = now
             m.doorOpenSent = false
             m.doorCloseSent = false
+            m.doorRetryAt = nil
             M._missionDoorsAction(veh, m.format, "open")
             pcall(TriggerServerEvent, "ke_mission_door", "open")
         end
         local elapsed = now - m.doorStartedAt
         if not m.doorCloseSent and elapsed >= 1.8 then
             m.doorCloseSent = true
+            m.doorRetryAt = now + 2.5
             M._missionDoorsAction(veh, m.format, "close")
             pcall(TriggerServerEvent, "ke_mission_door", "close")
+        elseif m.doorCloseSent and m.doorRetryAt and now >= m.doorRetryAt then
+            local target = m.stage == "loading" and m.pickup or m.dropoff
+            local near = true
+            if target and pos then
+                local dx, dy = pos.x - target.x, pos.y - target.y
+                near = (dx * dx + dy * dy) <= 25 * 25
+            end
+            if near then
+                m.doorRetryAt = now + 2.5
+                M._missionDoorsAction(veh, m.format, "close")
+                pcall(TriggerServerEvent, "ke_mission_door", "close")
+            end
         end
     end
 end

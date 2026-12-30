@@ -508,6 +508,56 @@ do
     routeShape, "sent=" .. tostring(#routesSent))
 
   resetState()
+  vehicle = makeVehicle({ x = 1000, y = 2000, z = 5 })
+  local rpMode = "detour"
+  local originalRP = core_groundMarkers.routePlanner
+  core_groundMarkers.routePlanner = {
+    setRouteParams = function() end,
+    setupPathMulti = function(self, pts)
+      local a, b = pts[1], pts[2]
+      local dx, dy = b.x - a.x, b.y - a.y
+      local straight = math.sqrt(dx * dx + dy * dy)
+      local len = straight > 0 and straight or 1
+      if rpMode == "detour" then
+        local mx = (a.x + b.x) / 2 - dy / len * straight * 0.8
+        local my = (a.y + b.y) / 2 + dx / len * straight * 0.8
+        self.path = { { pos = vec(a.x, a.y, a.z) }, { pos = vec(mx, my, a.z) }, { pos = vec(b.x, b.y, b.z) } }
+      elseif rpMode == "reversed" then
+        local mx = (a.x + b.x) / 2 - dy / len * straight * 0.8
+        local my = (a.y + b.y) / 2 + dx / len * straight * 0.8
+        self.path = { { pos = vec(b.x, b.y, b.z) }, { pos = vec(mx, my, a.z) }, { pos = vec(a.x, a.y, a.z) } }
+      else
+        self.path = { { pos = vec(0, 0, 0) }, { pos = vec(10, 0, 0) } }
+      end
+    end,
+  }
+  local function firstRouteCheck()
+    sent = {}
+    M.onMission("request_route|200|3000|0|0|0")
+    local raw = sentData("ke_mission_route")[1] or ""
+    local parts = split(raw)
+    local px, py = tonumber(parts[1]) or 0, tonumber(parts[2]) or 0
+    local dx, dy = tonumber(parts[5]) or 0, tonumber(parts[6]) or 0
+    local dist = tonumber(parts[9]) or 0
+    local straight = math.sqrt((dx - px) ^ 2 + (dy - py) ^ 2)
+    return straight, dist, #sentData("ke_mission_route")
+  end
+  rpMode = "detour"
+  local straightDetour, distDetour, countDetour = firstRouteCheck()
+  rpMode = "reversed"
+  local straightReversed, distReversed = firstRouteCheck()
+  rpMode = "bogus"
+  local straightBogus, distBogus = firstRouteCheck()
+  core_groundMarkers.routePlanner = originalRP
+  report("route_planner_validated_and_reversed",
+    countDetour == 3 and straightDetour > 100
+      and distDetour > straightDetour * 1.35 and distDetour < straightDetour * 2.2
+      and distReversed > straightReversed * 1.35
+      and math.abs(distBogus - straightBogus * 1.3) <= 2,
+    string.format("count=%d straight=%.0f detour=%.0f rev=%.0f bogus=%.0f fallback=%.0f",
+      countDetour, straightDetour, distDetour, distReversed, distBogus, straightBogus * 1.3))
+
+  resetState()
   local offer1 = "101|Anna|Start POI|End POI|150|200|5|750|200|5|1100|95|456|1"
   local offer2 = "102|Boris|Start 2|End 2|160|210|5|760|210|5|900|80|300|0"
   M.onMission("offers|taxi|comfort|" .. offer1 .. "|" .. offer2)
@@ -527,6 +577,45 @@ do
   report("offers_empty_clears_cards",
     emptyOffers ~= nil and #(emptyOffers.offers or {}) == 0,
     "events=" .. tostring(countGui("KunetskaMissionOffers") - hudCountBefore))
+
+  resetState()
+  M.onMission("offers|taxi|econom|A|1|2|3|4")
+  local malformedOne = lastGui("KunetskaMissionOffers")
+  local malformedOk = malformedOne ~= nil and #(malformedOne.offers or {}) == 0
+  M.onMission("offers|taxi|econom|A|1|2|3|4|B|5|6|7|8")
+  local malformedTwo = lastGui("KunetskaMissionOffers")
+  malformedOk = malformedOk and malformedTwo ~= nil and #(malformedTwo.offers or {}) == 0
+  M.onMission("offers|taxi|econom|id1|A|S|E|10|20|5|30|40|5|100|20|50|0|extra|junk")
+  local malformedNew = lastGui("KunetskaMissionOffers")
+  malformedOk = malformedOk and malformedNew ~= nil and #(malformedNew.offers or {}) == 0
+  report("malformed_offers_are_not_parsed_as_legacy", malformedOk,
+    "one=" .. tostring(malformedOne and #(malformedOne.offers or {}))
+      .. " two=" .. tostring(malformedTwo and #(malformedTwo.offers or {}))
+      .. " new=" .. tostring(malformedNew and #(malformedNew.offers or {})))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("state|3|140|55")
+  local stateHud = lastGui("KunetskaMission")
+  report("state_event_updates_stars_and_score",
+    stateHud ~= nil and stateHud.active == true and stateHud.stars == 3
+      and stateHud.score == 140,
+    stateHud and (tostring(stateHud.stars) .. "/" .. tostring(stateHud.score)))
+
+  resetState()
+  vehicle = makeVehicle({ x = 1000, y = 2000, z = 5 })
+  sent = {}
+  M.onMission("request_route|200|3000|0|0|0")
+  local picked = sentData("ke_mission_route")
+  local firstParts = picked[1] and split(picked[1]) or {}
+  local px = tonumber(firstParts[1]) or 0
+  local py = tonumber(firstParts[2]) or 0
+  local vdx, vdy = px - 1000, py - 2000
+  local vdist = math.sqrt(vdx * vdx + vdy * vdy)
+  report("pick_routes_uses_driven_car_position",
+    #picked == 3 and vdist >= 180 and vdist <= 520,
+    "count=" .. tostring(#picked) .. " dist=" .. tostring(vdist))
 
   resetState()
   fakeClock = 100
@@ -699,6 +788,28 @@ do
   report("door_close_retried_on_wait_loading",
     closeBeforeRetry == 2 and retryFlag and countSent("ke_mission_door") == 3,
     "before=" .. tostring(closeBeforeRetry) .. " after=" .. tostring(countSent("ke_mission_door")))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 40
+  M._missionTick(0.1)
+  fakeClock = 42
+  M._missionTick(0.1)
+  local doorInit = countSent("ke_mission_door")
+  vehicle.x = 220
+  fakeClock = 45
+  M._missionTick(0.1)
+  local doorAway = countSent("ke_mission_door")
+  vehicle.x = 100
+  fakeClock = 45.2
+  M._missionTick(0.1)
+  local doorBack = countSent("ke_mission_door")
+  report("door_close_retry_periodic_only_when_near",
+    doorInit == 2 and doorAway == 2 and doorBack == 3,
+    "init=" .. tostring(doorInit) .. " away=" .. tostring(doorAway)
+      .. " back=" .. tostring(doorBack))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })

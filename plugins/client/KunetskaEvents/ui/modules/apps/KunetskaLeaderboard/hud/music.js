@@ -50,6 +50,8 @@ let musicSkippedSrc = ''
 let radioMode = false
 let radioTracks = []
 let pendingRadioStart = false
+let musicOwner = ''
+let raceMusicActive = false
 
 function resetMusicRetries() {
   // A late extension load (or a fresh KunetskaMusic start) proves the music
@@ -294,8 +296,9 @@ function requestRadioTracks() {
 }
 
 function startRadio(index = 0) {
-  if (!radioTracks.length) return false
+  if (!radioTracks.length || raceMusicActive) return false
   stopRaceMusic()
+  musicOwner = 'radio'
   radioMode = true
   musicSignature = 'radio|' + radioTracks.join('|')
   musicTracks = radioTracks.slice()
@@ -306,6 +309,7 @@ function startRadio(index = 0) {
 }
 
 function toggleRadio() {
+  if (raceMusicActive) return
   if (radioMode && musicPlayer) {
     if (musicPlayer.paused) {
       radioPlaying.value = true
@@ -327,6 +331,7 @@ function toggleRadio() {
 }
 
 function radioStep(delta) {
+  if (raceMusicActive) return
   if (!radioTracks.length) {
     pendingRadioStart = true
     radioPlaying.value = true
@@ -356,7 +361,7 @@ function applyRadioEvent(payload) {
   radioAvailable.value = radioTracks.length > 0
   if (pendingRadioStart) {
     pendingRadioStart = false
-    if (radioTracks.length) {
+    if (radioTracks.length && !raceMusicActive) {
       radioPlaying.value = true
       startRadio(0)
     } else {
@@ -438,6 +443,11 @@ function skipMusicTrack(seq) {
       if (musicPlayer) musicPlayer.pause()
     } catch (err) {
       // Element already detached.
+    }
+    if (radioMode) {
+      radioPlaying.value = false
+      radioMode = false
+      musicOwner = ''
     }
     return
   }
@@ -521,6 +531,8 @@ function stopRaceMusic() {
   musicLoadSeq += 1
   radioMode = false
   radioPlaying.value = false
+  musicOwner = ''
+  raceMusicActive = false
   if (musicXhr) {
     try {
       musicXhr.abort()
@@ -568,6 +580,8 @@ function startRaceMusic(payload) {
     return
   }
 
+  raceMusicActive = true
+  musicOwner = 'race'
   radioMode = false
   radioPlaying.value = false
   readMusicGain(payload)
@@ -627,7 +641,9 @@ function applyMusicEvent(payload) {
       break
     }
     case 'stop':
-      stopRaceMusic()
+      // Server stop/empty events belong to the race soundtrack only; a local
+      // radio session playing instead of the race must keep playing.
+      if (raceMusicActive || musicOwner === 'race') stopRaceMusic()
       break
     case 'radio':
       applyRadioEvent(payload)
@@ -637,6 +653,9 @@ function applyMusicEvent(payload) {
       // swap the controls for the compact no-tracks state instead of leaving
       // a dead slider on screen. A later start brings everything back.
       stopRaceMusic()
+      radioTracks = []
+      radioAvailable.value = false
+      pendingRadioStart = false
       musicAvailable.value = false
       musicNoTracks.value = true
       break

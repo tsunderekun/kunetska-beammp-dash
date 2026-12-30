@@ -311,6 +311,7 @@ local state = {
     mission_route_keys = {}, -- dedupe key -> route id
     mission_orders = {}, -- [id] = shared open order from the route library
     mission_order_seq = 0,
+    mission_route_tokens = {}, -- [pid] = { tokens, at } anti-spam budget for route uploads
 }
 
 -- Player-facing text is English unless settings.txt says language=ru. Code,
@@ -10958,6 +10959,7 @@ function ke_onPlayerDisconnect(playerID, ...)
     if select("#", ...) > 0 or type(playerID) ~= "number" then return end
     if KE.rt.playerIds then KE.rt.playerIds[playerID] = nil end
     state.missions[playerID] = nil
+    if state.mission_route_tokens then state.mission_route_tokens[playerID] = nil end
     KE.moderation.muteNotices[playerID] = nil
     local leaveName = MP.GetPlayerName(playerID) or (state.participants[playerID] and state.participants[playerID].name) or ("ID " .. tostring(playerID))
     KE.io.logEvent("player_leave", string.format('{"pid":%d,"name":"%s"}', tonumber(playerID) or 0, jsonEscape(leaveName)))
@@ -12198,11 +12200,29 @@ function KE.mission.sanitizeLabel(raw)
     return KE.mission.trimUtf8(s, 60)
 end
 
-function KE.mission.routeKey(pickup, dropoff)
-    return string.format("%d|%d|%d|%d|%d",
+function KE.mission.routeKey(mapKey, pickup, dropoff)
+    return string.format("%s#%d|%d|%d|%d|%d|%d", tostring(mapKey or ""),
         math.floor((pickup.x or 0) + 0.5), math.floor((pickup.y or 0) + 0.5),
         math.floor((pickup.z or 0) + 0.5), math.floor((dropoff.x or 0) + 0.5),
-        math.floor((dropoff.y or 0) + 0.5))
+        math.floor((dropoff.y or 0) + 0.5), math.floor((dropoff.z or 0) + 0.5))
+end
+
+function KE.mission.clampRouteDistance(dist, straight)
+    if not straight or straight < 0 then straight = 0 end
+    local maxDist = math.min(15000, math.max(straight, straight * 2.5))
+    if dist < straight then dist = straight end
+    if dist > maxDist then dist = maxDist end
+    if dist < 50 then dist = 50 end
+    if dist > 15000 then dist = 15000 end
+    return dist
+end
+
+function KE.mission.clampRouteEta(eta, dist)
+    local minEta = math.max(10, math.ceil(dist / 40))
+    local maxEta = math.min(1800, math.max(minEta, math.ceil(dist / 4)))
+    if eta < minEta then eta = minEta end
+    if eta > maxEta then eta = maxEta end
+    return eta
 end
 
 function KE.mission.loadRoutes()
@@ -12214,26 +12234,43 @@ function KE.mission.loadRoutes()
     for line in f:lines() do
         line = line:gsub("\r$", "")
         local p = KE.mission.split(line)
-        local id = tonumber(p[1])
-        local px, py, pz = tonumber(p[2]), tonumber(p[3]), tonumber(p[4])
-        local dx, dy, dz = tonumber(p[6]), tonumber(p[7]), tonumber(p[8])
-        local dist, eta = tonumber(p[10]), tonumber(p[11])
-        if id and px and py and pz and dx and dy and dz and dist and eta
-            and dist > 0 and eta > 0 then
-            local route = {
-                id = math.floor(id),
-                pickup = { x = px, y = py, z = pz },
-                pickup_label = KE.mission.sanitizeLabel(p[5]),
-                dropoff = { x = dx, y = dy, z = dz },
-                destination = KE.mission.sanitizeLabel(p[9]),
-                distance = dist, eta = eta,
-                uses = tonumber(p[12]) or 1,
-                created_at = tonumber(p[13]) or 0,
-            }
-            if not state.mission_routes[route.id] then
-                state.mission_routes[route.id] = route
-                state.mission_route_keys[KE.mission.routeKey(route.pickup, route.dropoff)] = route.id
-                if route.id > state.mission_route_seq then state.mission_route_seq = route.id end
+        local id = finiteNum(p[1], 1, 1e9)
+        local px = finiteNum(p[2], -1e6, 1e6)
+        local py = finiteNum(p[3], -1e6, 1e6)
+        local pz = finiteNum(p[4], -1e6, 1e6)
+        local dx = finiteNum(p[6], -1e6, 1e6)
+        local dy = finiteNum(p[7], -1e6, 1e6)
+        local dz = finiteNum(p[8], -1e6, 1e6)
+        local dist = finiteNum(p[10], 1, 15000)
+        local eta = finiteNum(p[11], 1, 1800)
+        if id and px and py and pz and dx and dy and dz and dist and eta then
+            local pickup = { x = px, y = py, z = pz }
+            local dropoff = { x = dx, y = dy, z = dz }
+            local straight = KE.mission.distance(pickup, dropoff)
+            if straight >= 50 and straight <= 4000 then
+                dist = KE.mission.clampRouteDistance(dist, straight)
+                eta = KE.mission.clampRouteEta(eta, dist)
+                local mapKey = tostring(p[14] or ""):gsub("[|\r\n]", "")
+                if mapKey == "" then
+                    -- Old rows predate map binding: adopt the current map on load.
+                    mapKey = KE.mission.currentMapKey()
+                end
+                local route = {
+                    id = math.floor(id),
+                    map_key = mapKey,
+                    pickup = pickup,
+                    pickup_label = KE.mission.sanitizeLabel(p[5]),
+                    dropoff = dropoff,
+                    destination = KE.mission.sanitizeLabel(p[9]),
+                    distance = dist, eta = eta,
+                    uses = math.max(1, math.floor(finiteNum(p[12], 1, 1e9) or 1)),
+                    created_at = math.floor(finiteNum(p[13], 0, 1e12) or 0),
+                }
+                if not state.mission_routes[route.id] then
+                    state.mission_routes[route.id] = route
+                    state.mission_route_keys[KE.mission.routeKey(mapKey, pickup, dropoff)] = route.id
+                    if route.id > state.mission_route_seq then state.mission_route_seq = route.id end
+                end
             end
         end
     end
@@ -12248,12 +12285,12 @@ function KE.mission.persistRoutes()
     for _, id in ipairs(ids) do
         local r = state.mission_routes[id]
         if type(r) == "table" and r.pickup and r.dropoff then
-            rows[#rows + 1] = string.format("%d|%.1f|%.1f|%.1f|%s|%.1f|%.1f|%.1f|%s|%.0f|%d|%d|%d",
+            rows[#rows + 1] = string.format("%d|%.1f|%.1f|%.1f|%s|%.1f|%.1f|%.1f|%s|%.0f|%d|%d|%d|%s",
                 r.id, r.pickup.x or 0, r.pickup.y or 0, r.pickup.z or 0,
                 KE.mission.sanitizeLabel(r.pickup_label), r.dropoff.x or 0, r.dropoff.y or 0,
                 r.dropoff.z or 0, KE.mission.sanitizeLabel(r.destination),
                 r.distance or 0, math.floor(r.eta or 0), math.floor(r.uses or 1),
-                math.floor(r.created_at or 0))
+                math.floor(r.created_at or 0), tostring(r.map_key or ""):gsub("[|\r\n]", ""))
         end
     end
     local tmp = KE.io.tmpPathFor(KE.files.MISSION_ROUTES_FILE)
@@ -12273,17 +12310,20 @@ function KE.mission.persistRoutes()
 end
 
 function KE.mission.addRoute(route)
-    local key = KE.mission.routeKey(route.pickup, route.dropoff)
+    local mapKey = route.map_key or KE.mission.currentMapKey()
+    local key = KE.mission.routeKey(mapKey, route.pickup, route.dropoff)
     local existingId = state.mission_route_keys[key]
     local existing = existingId and state.mission_routes[existingId]
     if existing then
         existing.uses = (existing.uses or 1) + 1
+        KE.mission.persistRoutes()
         return existing, false
     end
     state.mission_route_seq = (state.mission_route_seq or 0) + 1
     local id = state.mission_route_seq
     local stored = {
         id = id,
+        map_key = mapKey,
         pickup = { x = route.pickup.x, y = route.pickup.y, z = route.pickup.z },
         pickup_label = KE.mission.sanitizeLabel(route.pickup_label),
         dropoff = { x = route.dropoff.x, y = route.dropoff.y, z = route.dropoff.z },
@@ -12320,7 +12360,7 @@ function KE.mission.fareBaseFor(tariffKey, order)
     return math.floor(base + 0.5)
 end
 
-function KE.mission.makeOrder(route, format)
+function KE.mission.makeOrder(route, format, mapKey)
     format = (format == "delivery") and "delivery" or "taxi"
     state.mission_order_seq = (state.mission_order_seq or 0) + 1
     local urgent = math.random() < (KE.const.MISSION_URGENT_CHANCE or 0.25)
@@ -12335,6 +12375,7 @@ function KE.mission.makeOrder(route, format)
     if passenger == "" then passenger = format == "delivery" and "Cargo" or "Passenger" end
     local order = {
         id = state.mission_order_seq, route_id = route.id, format = format,
+        map_key = mapKey or route.map_key or "",
         passenger = passenger,
         pickup = { x = route.pickup.x, y = route.pickup.y, z = route.pickup.z },
         pickup_label = route.pickup_label or "",
@@ -12351,36 +12392,63 @@ end
 
 function KE.mission.ensureMarket()
     local now = os.time()
+    local mapKey = KE.mission.currentMapKey()
     for id, order in pairs(state.mission_orders or {}) do
-        if now > (tonumber(order.expires_at) or 0) then state.mission_orders[id] = nil end
+        if now > (tonumber(order.expires_at) or 0) or (order.map_key or "") ~= mapKey then
+            state.mission_orders[id] = nil
+        end
     end
     local routeIds = {}
-    for id in pairs(state.mission_routes or {}) do routeIds[#routeIds + 1] = id end
+    for id, route in pairs(state.mission_routes or {}) do
+        if (route.map_key or "") == mapKey then routeIds[#routeIds + 1] = id end
+    end
     if #routeIds == 0 then return end
     local counts = { taxi = 0, delivery = 0 }
+    local perRoute = {}
+    local routeFormat = {}
     for _, order in pairs(state.mission_orders or {}) do
         if counts[order.format] ~= nil then counts[order.format] = counts[order.format] + 1 end
+        if order.route_id then
+            perRoute[order.route_id] = (perRoute[order.route_id] or 0) + 1
+            routeFormat[tostring(order.route_id) .. "|" .. tostring(order.format)] = true
+        end
     end
+    local capPerRoute = 2
     local target = math.min(KE.const.MISSION_MARKET_TARGET or 8, math.max(1, #routeIds * 2))
-    for _, format in ipairs({ "taxi", "delivery" }) do
-        local attempts = 0
-        while counts[format] < target and attempts < target * 4 do
-            attempts = attempts + 1
-            local route = state.mission_routes[routeIds[math.random(1, #routeIds)]]
-            if route then
-                KE.mission.makeOrder(route, format)
-                counts[format] = counts[format] + 1
+    -- Round 1 gives every route one order per format; round 2 fills the
+    -- second slot on a route when the target still asks for more.
+    for round = 1, 2 do
+        for _, format in ipairs({ "taxi", "delivery" }) do
+            local attempts = 0
+            while counts[format] < target and attempts < #routeIds * 3 do
+                attempts = attempts + 1
+                local routeId = routeIds[math.random(1, #routeIds)]
+                local fmtKey = tostring(routeId) .. "|" .. format
+                local route = state.mission_routes[routeId]
+                if route and (perRoute[routeId] or 0) < capPerRoute
+                    and (round == 2 or not routeFormat[fmtKey]) then
+                    KE.mission.makeOrder(route, format, mapKey)
+                    counts[format] = counts[format] + 1
+                    perRoute[routeId] = (perRoute[routeId] or 0) + 1
+                    routeFormat[fmtKey] = true
+                end
             end
         end
     end
 end
 
 function KE.mission.findOrder(pid, m)
+    local mapKey = KE.mission.currentMapKey()
     local candidates = {}
     for _, order in pairs(state.mission_orders or {}) do
-        if order.format == m.format and not (m.seen_orders and m.seen_orders[order.id]) then
-            local origin = m.origin or KE.mission.playerPos(pid)
-            if origin and KE.mission.distance(origin, order.pickup) <= 3500 then
+        if order.format == m.format and (order.map_key or "") == mapKey
+            and not (m.seen_orders and m.seen_orders[order.id]) then
+            local dist = KE.mission.minDistanceToPlayer(pid, order.pickup)
+            if not dist then
+                local origin = m.origin or KE.mission.playerPos(pid)
+                dist = origin and KE.mission.distance(origin, order.pickup) or nil
+            end
+            if dist and dist <= 3500 then
                 candidates[#candidates + 1] = order
             end
         end
@@ -12415,9 +12483,11 @@ function KE.mission.refreshOffers(pid, m)
     local now = os.time()
     local changed = false
     local kept = {}
+    local mapKey = KE.mission.currentMapKey()
     for _, orderId in ipairs(m.offers or {}) do
         local order = state.mission_orders[orderId]
-        if order and order.format == m.format and now <= (tonumber(order.expires_at) or 0) then
+        if order and order.format == m.format and (order.map_key or "") == mapKey
+            and now <= (tonumber(order.expires_at) or 0) then
             kept[#kept + 1] = orderId
         else
             changed = true
@@ -12463,6 +12533,75 @@ function KE.mission.playerPos(pid)
         return { x = pos.x, y = pos.y, z = pos.z }
     end
     return nil
+end
+
+-- BeamMP does not tell the server which of a player's vehicles is active, and
+-- a player may keep a stale car after a swap/roulette. Validate client points
+-- against ANY of the player's cars instead of the lowest vehicle id.
+function KE.mission.playerPositions(pid)
+    local list = {}
+    if type(MP.GetPlayerVehicles) ~= "function" or type(MP.GetPositionRaw) ~= "function" then
+        return list
+    end
+    local ok, vehicles = pcall(MP.GetPlayerVehicles, pid)
+    if not ok or type(vehicles) ~= "table" then return list end
+    for id in pairs(vehicles) do
+        local pos = KE.integrity.read(pid, tonumber(id) or id)
+        if pos and finiteNum(pos.x, -1e6, 1e6) and finiteNum(pos.y, -1e6, 1e6)
+            and finiteNum(pos.z, -1e6, 1e6) then
+            list[#list + 1] = { x = pos.x, y = pos.y, z = pos.z }
+        end
+    end
+    return list
+end
+
+function KE.mission.minDistanceToPlayer(pid, point)
+    if not point then return nil end
+    local best = nil
+    for _, pos in ipairs(KE.mission.playerPositions(pid)) do
+        local d = KE.mission.distance(pos, point)
+        if not best or d < best then best = d end
+    end
+    return best
+end
+
+function KE.mission.playerNear(pid, point, limit)
+    if not point then return false end
+    local maxDist = tonumber(limit) or 30
+    for _, pos in ipairs(KE.mission.playerPositions(pid)) do
+        if KE.mission.distance2D(pos, point) <= maxDist then return true end
+    end
+    return false
+end
+
+function KE.mission.currentMapKey()
+    local ok, ctx = pcall(function()
+        return KE_TRACK and KE_TRACK.currentMap and KE_TRACK.currentMap()
+    end)
+    if ok and type(ctx) == "table" and type(ctx.map_path) == "string" and ctx.map_path ~= "" then
+        return table.concat({
+            ctx.map_path, tostring(ctx.map_fp or ""), tostring(ctx.map_sig or ""), tostring(ctx.algo or ""),
+        }, ":")
+    end
+    return ""
+end
+
+function KE.mission.routeAllowed(pid)
+    local now = os.time()
+    state.mission_route_tokens = state.mission_route_tokens or {}
+    local bucket = state.mission_route_tokens[pid]
+    if not bucket then
+        bucket = { tokens = 9, at = now }
+        state.mission_route_tokens[pid] = bucket
+    end
+    local elapsed = now - (tonumber(bucket.at) or now)
+    if elapsed > 0 then
+        bucket.tokens = math.min(9, (tonumber(bucket.tokens) or 0) + elapsed * 0.5)
+        bucket.at = now
+    end
+    if (tonumber(bucket.tokens) or 0) < 1 then return false end
+    bucket.tokens = bucket.tokens - 1
+    return true
 end
 
 function KE.mission.distance(a, b)
@@ -12639,6 +12778,12 @@ function KE.mission.vehicleClassOf(model)
     return nil
 end
 
+function KE.mission.hasClassFile()
+    local f = io.open(KE_VEHICLE_CLASSES_FILE, "r")
+    if f then f:close(); return true end
+    return false
+end
+
 function KE.mission.checkVehicleClass(playerID, format, model)
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local required = nil
@@ -12648,9 +12793,19 @@ function KE.mission.checkVehicleClass(playerID, format, model)
         required = cfg.delivery_classes
     end
     if type(required) ~= "table" or #required == 0 then return true end
-    local cls = KE.mission.vehicleClassOf(model)
-    -- Unknown model or missing classes file: fail open so mods still work.
-    if not cls then return true end
+    local wanted = tostring(model or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if wanted == "" then
+        MP.SendChatMessage(playerID, T("Не удалось определить модель автомобиля для миссии.", "Could not determine the vehicle model for the mission."))
+        return false
+    end
+    local cls = KE.mission.vehicleClassOf(wanted)
+    if not cls then
+        if KE.mission.hasClassFile() then
+            MP.SendChatMessage(playerID, T("Модель автомобиля не найдена в списке классов для миссий.", "The vehicle model is not listed in the mission class list."))
+            return false
+        end
+        return true
+    end
     for _, allowed in ipairs(required) do
         if cls == allowed then return true end
     end
@@ -12660,6 +12815,40 @@ function KE.mission.checkVehicleClass(playerID, format, model)
         MP.SendChatMessage(playerID, T("Класс автомобиля не подходит для доставки.", "This vehicle class is not allowed for delivery."))
     end
     return false
+end
+
+function KE.mission.calcScore(m, now)
+    if not m then return 0, 0 end
+    now = now or os.time()
+    local distance = math.min(50000, finiteNum(m.distance) or 0)
+    local stars = math.max(0, math.min(5, math.floor(tonumber(m.stars) or 5)))
+    local base = tonumber(m.fare_base)
+    if not base then
+        local tariff = KE.const.MISSION_TARIFFS[m.tariff]
+            or (m.format == "delivery" and KE.const.MISSION_TARIFFS.cargo or KE.const.MISSION_TARIFFS.econom)
+        base = tariff.base + (distance / 1000) * tariff.perKm
+    end
+    local timeFactor = 1
+    local limit = tonumber(m.trip_limit) or 0
+    if limit > 0 and m.trip_deadline then
+        local late = now - m.trip_deadline
+        if late <= 0 then
+            local early = math.max(0, -late) / limit
+            timeFactor = 1 + math.min(0.15, early * 0.3)
+        else
+            local steps = math.ceil(late / math.max(1, limit * 0.25))
+            timeFactor = math.max(0.5, 1 - 0.1 * steps)
+            stars = math.max(1, stars - 1 - (late > limit * 0.25 and 1 or 0))
+        end
+    end
+    local starMult = KE.const.MISSION_STAR_MULT[stars] or 0
+    local cargoFactor = 1
+    if m.format == "delivery" then
+        local damage = math.max(0, math.min(100, tonumber(m.damage_pct) or 0))
+        cargoFactor = (100 - damage) / 100
+    end
+    local score = math.floor(base * starMult * timeFactor * cargoFactor)
+    return math.max(0, math.min(score, 5000)), stars
 end
 
 function KE.mission.finish(pid, reason, zero)
@@ -12672,39 +12861,13 @@ function KE.mission.finish(pid, reason, zero)
     local distance = math.min(50000, finiteNum(m.distance) or 0)
     local startedAt = tonumber(m.accepted_at or m.started_at) or now
     local timeSec = math.max(0, now - startedAt)
-    local stars = math.max(0, math.min(5, math.floor(tonumber(m.stars) or 5)))
+    local stars = 0
     local score = 0
-    if zero then
-        stars = 0
-    else
-        local base = tonumber(m.fare_base)
-        if not base then
-            local tariff = KE.const.MISSION_TARIFFS[m.tariff]
-                or (m.format == "delivery" and KE.const.MISSION_TARIFFS.cargo or KE.const.MISSION_TARIFFS.econom)
-            base = tariff.base + (distance / 1000) * tariff.perKm
-        end
-        local timeFactor = 1
-        local limit = tonumber(m.trip_limit) or 0
-        if limit > 0 and m.trip_deadline then
-            local late = now - m.trip_deadline
-            if late <= 0 then
-                local early = math.max(0, -late) / limit
-                timeFactor = 1 + math.min(0.15, early * 0.3)
-            else
-                local steps = math.ceil(late / math.max(1, limit * 0.25))
-                timeFactor = math.max(0.5, 1 - 0.1 * steps)
-                stars = math.max(1, stars - 1 - (late > limit * 0.25 and 1 or 0))
-            end
-        end
-        local starMult = KE.const.MISSION_STAR_MULT[stars] or 0
-        local cargoFactor = 1
-        if m.format == "delivery" then
-            local damage = math.max(0, math.min(100, tonumber(m.damage_pct) or 0))
-            cargoFactor = (100 - damage) / 100
-        end
-        score = math.floor(base * starMult * timeFactor * cargoFactor)
+    if not zero then
+        local computedStars
+        score, computedStars = KE.mission.calcScore(m, now)
+        stars = computedStars or 0
     end
-    score = math.max(0, math.min(score, 5000))
     local key = KE.mission.playerKey(pid)
     local st = state.mission_stats[key]
     if not st then
@@ -12714,7 +12877,8 @@ function KE.mission.finish(pid, reason, zero)
     st.total = (st.total or 0) + 1
     st.score = (st.score or 0) + score
     st.stars_sum = (st.stars_sum or 0) + stars
-    if score == 0 then
+    local failed = zero == true or (reason or "") ~= "completed"
+    if failed then
         st.failures = (st.failures or 0) + 1
         st.streak = 0
     else
@@ -12733,9 +12897,19 @@ end
 
 function KE.mission.tick()
     if not moduleFlags.missions then return end
+    local phase = tostring(state.phase or "")
+    if phase == "ready" or phase == "countdown" or phase == "racing" then
+        -- A global race takes over the car/markers/timers: cancel solo missions
+        -- without adding failures, so nobody gets a timeout for racing.
+        for pid in pairs(state.missions or {}) do
+            state.missions[pid] = nil
+            KE.mission.send(pid, "abandoned|abandoned")
+        end
+        return
+    end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
-    local offerTimeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90
-    local activeTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
+    local defaultOfferTimeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90
+    local defaultActiveTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
     local now = os.time()
     if next(state.mission_routes or {}) then KE.mission.ensureMarket() end
     local offerTimeouts, activeTimeouts, waitTimeouts, browsing = {}, {}, {}, {}
@@ -12743,6 +12917,8 @@ function KE.mission.tick()
         if type(m) == "table" then
             local startedAt = tonumber(m.started_at) or now
             local elapsed = now - startedAt
+            local offerTimeout = tonumber(m.offer_timeout) or defaultOfferTimeout
+            local activeTimeout = tonumber(m.active_timeout) or defaultActiveTimeout
             if m.stage == "browsing" then
                 if elapsed > offerTimeout then
                     offerTimeouts[#offerTimeouts + 1] = pid
@@ -12760,7 +12936,7 @@ function KE.mission.tick()
     for _, pid in ipairs(offerTimeouts) do
         if state.missions[pid] then
             state.missions[pid] = nil
-            KE.mission.send(pid, "abandoned|timeout")
+            KE.mission.send(pid, "abandoned|browse_timeout")
         end
     end
     for _, pid in ipairs(waitTimeouts) do
@@ -12784,6 +12960,11 @@ end
 function ke_onMissionStart(playerID, data)
     if not moduleFlags.missions then return end
     KE.mission.loadConfig()
+    local phase = tostring(state.phase or "")
+    if phase == "ready" or phase == "countdown" or phase == "racing" then
+        MP.SendChatMessage(playerID, T("Соло-миссии недоступны во время заезда.", "Solo missions are unavailable during a race."))
+        return
+    end
     local players = MP.GetPlayers() or {}
     if not players[playerID] then return end
     local parts = KE.mission.split(data)
@@ -12813,10 +12994,15 @@ function ke_onMissionStart(playerID, data)
     end
     local origin = KE.mission.playerPos(playerID)
     if not origin then
+        local positions = KE.mission.playerPositions(playerID)
+        origin = positions[1]
+    end
+    if not origin then
         MP.SendChatMessage(playerID, T("Не удалось определить позицию автомобиля.", "Could not determine the vehicle position."))
         return
     end
     local now = os.time()
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
     state.missions[playerID] = {
         format = format,
         tariff = tariff,
@@ -12838,6 +13024,9 @@ function ke_onMissionStart(playerID, data)
         wait_deadline = nil,
         trip_deadline = nil,
         fill_deadline = nil,
+        offer_timeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90,
+        active_timeout = nil,
+        routes_accepted = 0,
     }
     KE.mission.send(playerID, string.format("request_route|200|3000|%.1f|%.1f|%.1f",
         origin.x, origin.y, origin.z))
@@ -12849,6 +13038,8 @@ function ke_onMissionRoute(playerID, data)
     if not m or m.stage ~= "browsing" then return end
     local serverPos = KE.mission.playerPos(playerID) or m.origin
     if not serverPos then return end
+    if (tonumber(m.routes_accepted) or 0) >= 3 then return end
+    if not KE.mission.routeAllowed(playerID) then return end
     local parts = KE.mission.split(data)
     local px = finiteNum(parts[1], -1e6, 1e6)
     local py = finiteNum(parts[2], -1e6, 1e6)
@@ -12856,25 +13047,31 @@ function ke_onMissionRoute(playerID, data)
     local dx = finiteNum(parts[5], -1e6, 1e6)
     local dy = finiteNum(parts[6], -1e6, 1e6)
     local dz = finiteNum(parts[7], -1e6, 1e6)
-    local dist = finiteNum(parts[9], 50, 15000)
-    local eta = finiteNum(parts[10], 10, 1800)
+    local dist = finiteNum(parts[9], 0, 1e9)
+    local eta = finiteNum(parts[10], 0, 1e9)
     if not (px and py and pz and dx and dy and dz and dist and eta) then return end
     local pickup = { x = px, y = py, z = pz }
     local dropoff = { x = dx, y = dy, z = dz }
-    if KE.mission.distance(serverPos, pickup) > 3500 then return end
+    local pickupDist = KE.mission.minDistanceToPlayer(playerID, pickup)
+    if not pickupDist then pickupDist = KE.mission.distance(serverPos, pickup) end
+    if pickupDist > 3500 then return end
     local straight = KE.mission.distance(pickup, dropoff)
     if straight > 4000 or straight < 50 then return end
-    if KE.mission.distance(serverPos, dropoff) > 12000 then return end
-    if dist < straight then dist = straight end
+    local dropDist = KE.mission.minDistanceToPlayer(playerID, dropoff)
+    if not dropDist then dropDist = KE.mission.distance(serverPos, dropoff) end
+    if dropDist > 12000 then return end
+    dist = KE.mission.clampRouteDistance(dist, straight)
+    eta = KE.mission.clampRouteEta(eta, dist)
     local route = {
         pickup = pickup,
         pickup_label = KE.mission.sanitizeLabel(parts[4]),
         dropoff = dropoff,
         destination = KE.mission.sanitizeLabel(parts[8]),
         distance = dist, eta = eta,
+        map_key = KE.mission.currentMapKey(),
     }
-    local stored, isNew = KE.mission.addRoute(route)
-    if isNew then KE.mission.makeOrder(stored, m.format) end
+    KE.mission.addRoute(route)
+    m.routes_accepted = (tonumber(m.routes_accepted) or 0) + 1
     KE.mission.refreshOffers(playerID, m)
 end
 
@@ -12888,15 +13085,35 @@ function ke_onMissionAccept(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m or m.stage ~= "browsing" then return end
-    local index = tonumber(data)
-    if not index or index ~= math.floor(index) or index < 1 then return end
-    local offers = m.offers
-    if type(offers) ~= "table" or #offers < index then return end
-    local order = state.mission_orders[offers[index]]
-    if not order or order.format ~= m.format then return end
+    local orderId = tonumber(data)
+    if not orderId or orderId ~= math.floor(orderId) or orderId <= 0 then return end
+    local mapKey = KE.mission.currentMapKey()
+    local function refreshAfterStale()
+        local now = os.time()
+        local kept = {}
+        for _, oid in ipairs(m.offers or {}) do
+            local o = state.mission_orders[oid]
+            if o and o.format == m.format and (o.map_key or "") == mapKey
+                and now <= (tonumber(o.expires_at) or 0) then
+                kept[#kept + 1] = oid
+            end
+        end
+        m.offers = kept
+        KE.mission.sendOffers(playerID, m)
+    end
+    local offered = false
+    for _, oid in ipairs(m.offers or {}) do
+        if oid == orderId then offered = true; break end
+    end
+    local order = offered and state.mission_orders[orderId] or nil
+    if not order or order.format ~= m.format or (order.map_key or "") ~= mapKey then
+        refreshAfterStale()
+        return
+    end
     local now = os.time()
     if now > (tonumber(order.expires_at) or now) then
         state.mission_orders[order.id] = nil
+        refreshAfterStale()
         return
     end
     -- Taking the order removes it from the shared market: the first driver wins.
@@ -12920,7 +13137,12 @@ function ke_onMissionAccept(playerID, data)
     m.offers = {}
     m.seen_orders = nil
     m.next_offer_at = nil
-    local pickupDist = KE.mission.distance(m.origin or m.pickup, m.pickup)
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    m.active_timeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
+    local pickupDist = KE.mission.minDistanceToPlayer(playerID, m.pickup)
+    if not pickupDist then
+        pickupDist = KE.mission.distance(m.origin or m.pickup, m.pickup)
+    end
     local waitLimit = math.max(KE.const.MISSION_WAIT_MIN or 30,
         math.ceil(pickupDist / (KE.const.MISSION_WAIT_SPEED or 12)))
     if m.urgent then
@@ -12945,6 +13167,11 @@ function ke_onMissionArrive(playerID, data)
     local m = state.missions[playerID]
     if not m then return end
     if m.stage ~= "to_pickup" and m.stage ~= "to_dropoff" then return end
+    if m.stage == "to_pickup" and m.wait_deadline and os.time() > m.wait_deadline then
+        KE.mission.send(playerID, "abandoned|wait_timeout")
+        KE.mission.finish(playerID, "wait_timeout", true)
+        return
+    end
     local parts = KE.mission.split(data)
     local x = finiteNum(parts[1], -1e6, 1e6)
     local y = finiteNum(parts[2], -1e6, 1e6)
@@ -12953,8 +13180,7 @@ function ke_onMissionArrive(playerID, data)
     local target = m.stage == "to_pickup" and m.pickup or m.dropoff
     if not target then return end
     local clientPos = { x = x, y = y, z = z }
-    local serverPos = KE.mission.playerPos(playerID)
-    if serverPos and KE.mission.distance2D(clientPos, serverPos) > 30 then return end
+    if not KE.mission.playerNear(playerID, clientPos, 30) then return end
     if KE.mission.distance2D(clientPos, target) > (KE.const.MISSION_ARRIVE_RADIUS or 10) then return end
     if m.stage == "to_pickup" then
         m.stage = "loading"
@@ -12972,23 +13198,31 @@ function ke_onMissionDoor(playerID, data)
     local m = state.missions[playerID]
     if not m then return end
     local action = tostring(data or ""):lower()
+    local inStage = m.stage == "loading" or m.stage == "unloading"
     if action == "open" then
-        if (m.stage == "loading" or m.stage == "unloading") and not m.door_open_at then
-            m.door_open_at = os.time()
+        if inStage then
+            if not m.door_open_at then m.door_open_at = os.time() end
             KE.mission.send(playerID, "prompt|wait_loading")
         end
         return
     end
     if action ~= "close" then return end
-    if not m.door_open_at then return end
+    if not inStage then return end
+    if not m.door_open_at then
+        KE.mission.send(playerID, "prompt|wait_loading")
+        return
+    end
     local target = nil
     if m.stage == "loading" then target = m.pickup
     elseif m.stage == "unloading" then target = m.dropoff end
-    if target then
-        local pos = KE.mission.playerPos(playerID)
-        if pos and KE.mission.distance2D(pos, target) > 25 then return end
+    if target and not KE.mission.playerNear(playerID, target, 25) then
+        KE.mission.send(playerID, "prompt|wait_loading")
+        return
     end
-    if not KE.io.allowAt(playerID, "ke_mission_door_close", 1) then return end
+    if not KE.io.allowAt(playerID, "ke_mission_door_close", 1) then
+        KE.mission.send(playerID, "prompt|wait_loading")
+        return
+    end
     if os.time() - m.door_open_at < (KE.const.MISSION_DOOR_SECONDS or 1) then
         KE.mission.send(playerID, "prompt|wait_loading")
         return
@@ -13031,6 +13265,11 @@ function ke_onMissionDamage(playerID, data)
     if penalize then
         m.stars = math.max(1, math.floor((tonumber(m.stars) or 5) - 1))
     end
+    local previewScore, previewStars = KE.mission.calcScore(m)
+    m.score = previewScore
+    KE.mission.send(playerID, string.format("state|%d|%d|%d",
+        math.floor(previewStars or 0), math.floor(previewScore or 0),
+        math.floor(tonumber(m.damage_pct) or 0)))
     if m.format == "taxi" and m.damage_pct > 50 then
         KE.mission.send(playerID, "abandoned|passenger_left")
         KE.mission.finish(playerID, "passenger_left", true)

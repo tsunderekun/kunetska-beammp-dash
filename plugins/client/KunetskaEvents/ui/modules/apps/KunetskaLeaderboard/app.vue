@@ -133,15 +133,15 @@
 
     <!-- Screen: Work (solo taxi/delivery missions). -->
     <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
-      <div v-if="modulesMissions && radioAvailable" class="km-radio" role="group" :aria-label="t('Радио водителя', 'Driver radio')">
+      <div v-if="modulesMissions && radioAvailable && hudPrefs.showMusic" class="km-radio" role="group" :aria-label="t('Радио водителя', 'Driver radio')">
         <button type="button" class="km-radio-btn" :aria-label="t('Предыдущий трек', 'Previous track')" :title="t('Предыдущий трек', 'Previous track')" @click="radioStep(-1)">‹</button>
-        <button type="button" class="km-radio-btn" :aria-label="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" :title="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" :aria-pressed="radioPlaying" @click="toggleRadio">{{ radioPlaying ? '⏸' : '▶' }}</button>
+        <button type="button" class="km-radio-btn" :aria-label="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" :title="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" @click="toggleRadio">{{ radioPlaying ? '⏸' : '▶' }}</button>
         <button type="button" class="km-radio-btn" :aria-label="t('Следующий трек', 'Next track')" :title="t('Следующий трек', 'Next track')" @click="radioStep(1)">›</button>
         <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span>
       </div>
       <div class="kl-work-content">
         <template v-if="modulesMissions && offersOpen && offersList.length > 0">
-          <div class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
+          <section class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
             <header class="km-head">
               <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
               <span class="km-title">{{ t('Выберите заказ', 'Choose an order') }}</span>
@@ -149,25 +149,25 @@
             <div class="km-offers-list">
               <button v-for="offer in offersList" :key="offer.index" type="button"
                 class="km-offer-card" :class="{ 'km-offer-card--urgent': offer.urgent }" :disabled="acceptBusy" :aria-busy="acceptBusy"
-                @click="acceptOffer(offer.index)">
+                @click="acceptOffer(offer.orderId || offer.index)">
                 <span class="km-offer-top">
                   <span class="km-offer-name" :title="offer.passenger">{{ offer.passenger }}</span>
-                  <span v-if="offer.urgent" class="km-urgent">⚡ {{ t('Срочно', 'Urgent') }}</span>
+                  <span v-if="offer.urgent" class="km-urgent"><span aria-hidden="true">⚡</span> {{ t('Срочно', 'Urgent') }}</span>
                   <span class="km-offer-dist">{{ formatOfferDistance(offer.distance) }}</span>
                 </span>
-                <span class="km-offer-route">{{ offer.pickupLabel || t('Точка на карте', 'Map point') }} → {{ offer.destination || t('Точка на карте', 'Map point') }}</span>
-                <span class="km-offer-bottom"><span>{{ formatOfferEta(offer.eta) }}</span><span class="km-offer-fare">{{ offer.fare }} ₽</span></span>
+                <span class="km-offer-route" :title="`${offer.pickupLabel || t('Точка на карте', 'Map point')} → ${offer.destination || t('Точка на карте', 'Map point')}`">{{ offer.pickupLabel || t('Точка на карте', 'Map point') }} → {{ offer.destination || t('Точка на карте', 'Map point') }}</span>
+                <span class="km-offer-bottom"><span>ETA {{ formatOfferEta(offer.eta) }}</span><span class="km-offer-fare">{{ offer.fare }} ₽</span></span>
               </button>
             </div>
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
-          </div>
+          </section>
         </template>
         <template v-else-if="modulesMissions && missionActive">
           <section class="km-active" role="region" aria-labelledby="km-mission-title">
             <header class="km-head">
               <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
               <span id="km-mission-title" class="km-title">{{ missionHeading }}</span>
-              <span v-if="missionUrgent" class="km-urgent">⚡ {{ t('Срочно', 'Urgent') }}</span>
+              <span v-if="missionUrgent" class="km-urgent"><span aria-hidden="true">⚡</span> {{ t('Срочно', 'Urgent') }}</span>
               <span class="km-sat"><span class="km-sat-label">{{ t('Довольность', 'Satisfaction') }}</span><span class="km-stars" role="img" :aria-label="t(`Оценка ${missionStars} из 5`, `${missionStars} of 5 stars`)">{{ starsDisplay }}</span></span>
             </header>
             <div class="km-body">
@@ -178,7 +178,7 @@
             <div v-if="timerTitle" class="km-timer" :class="{ 'km-timer-low': missionTimeLeft <= 10 }" role="timer"><span>{{ timerTitle }}</span><span class="km-timer-val">{{ timerLabel }}</span></div>
             <div class="km-stats">
               <div class="km-stat"><span class="km-stat-num">{{ distanceLabel }}</span><span class="km-stat-cap">{{ t('до цели', 'to target') }}</span></div>
-              <div v-if="fareAvailable" class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('оплата', 'fare') }}</span></div>
+              <div v-if="fareAvailable" class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('фикс. оплата', 'fixed fare') }}</span></div>
             </div>
             <div class="km-prompt" role="status" aria-live="polite">{{ promptLabel }}</div>
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
@@ -207,7 +207,7 @@
             </template>
           </section>
           <div v-if="!(modulesMissions && profileOpen)" class="kl-work-idle">
-            <p v-if="missionResultLabel" class="km-result" role="status">{{ missionResultLabel }}</p>
+            <p class="km-result" role="status">{{ missionResultLabel }}</p>
             <p class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
             <div v-if="modulesMissions" class="kl-work-actions">
               <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
