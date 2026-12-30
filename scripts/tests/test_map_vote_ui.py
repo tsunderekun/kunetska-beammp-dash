@@ -148,6 +148,17 @@ class MapVoteVueTests(unittest.TestCase):
             for marker in ('padding: 0;', 'flex: 0 0 auto;'):
                 self.assertIn(marker, block)
 
+    def test_lobby_action_order_puts_map_icon_last(self):
+        template = hud_assets().template
+        start = template.index('class="kl-lobby-actions"')
+        end = template.index('</div>', start)
+        row = template[start:end]
+        propose_pos = row.index('class="kl-propose"')
+        duel_pos = row.index('class="kl-propose kl-propose-duel"')
+        map_pos = row.index('class="kl-propose kl-propose-map"')
+        self.assertLess(propose_pos, duel_pos)
+        self.assertLess(duel_pos, map_pos)
+
     def test_map_vote_overlay_markup(self):
         for marker in (
             'v-if="mapVoteOpen"',
