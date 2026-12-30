@@ -83,6 +83,7 @@ EXPECTED_ROUTES = frozenset({
     '/api/p0/modules/bulk', '/api/p0/modules/presets',
     '/api/p0/modules/presets/<name>/apply', '/api/p0/modules/health',
     '/api/p0/history', '/api/p0/missions', '/api/p0/missions/config',
+    '/api/p0/missions/bus-routes', '/api/p0/missions/bus-routes/<int:route_id>',
     '/api/p0/missions/presets', '/api/p0/missions/presets/<preset_id>',
     '/api/p0/missions/presets/<preset_id>/apply',
     '/api/p0/analytics/summary', '/api/p0/analytics/players',

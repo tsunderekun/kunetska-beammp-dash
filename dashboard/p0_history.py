@@ -1,9 +1,10 @@
 """P0 race history ingest, suspicion detection, player/season APIs."""
 import re
+import secrets
 import statistics
 import time
 
-from flask import jsonify, request, session
+from flask import current_app, jsonify, request, session
 
 try:
     from . import p0_core as core
@@ -21,6 +22,8 @@ SUSPICION_MIN_PARTICIPANTS = 2
 SUSPICION_CUTS = 2
 SUSPICION_RESETS = 10
 MAX_SEASON_ID = 9223372036854775807
+BUS_ROUTES_SYNC_TIMEOUT = 2.0
+BUS_ROUTES_SYNC_INTERVAL = 0.1
 MISSION_PENALTIES_MAX_LENGTH = 200
 MISSION_PENALTY_TOKEN_MAX_LENGTH = 64
 _MISSION_PENALTY_TOKEN_RE = re.compile(r'[a-z][a-z_]*(?::\d+(?:\.\d+)?%?)?')
@@ -598,6 +601,30 @@ def _ingest(db_path, events_path):
     return events_journal.pump(db_path, events_path, _process_event)
 
 
+def _bus_routes_error(message, status, code):
+    return jsonify({'success': False, 'error': message, 'code': code}), status
+
+
+def _wait_bus_route_ack(req):
+    """Poll bus_routes_ack.txt until an ack for ``req`` arrives or timeout."""
+    deadline = time.monotonic() + BUS_ROUTES_SYNC_TIMEOUT
+    while True:
+        try:
+            ack = events_api.load_bus_route_ack(req)
+            if ack is not None:
+                return ack
+        except OSError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        delay = BUS_ROUTES_SYNC_INTERVAL
+        if delay > remaining:
+            delay = remaining
+        if delay > 0:
+            time.sleep(delay)
+
+
 def register_history_routes(app, runtime):
     db_path = runtime.db_path
 
@@ -766,6 +793,161 @@ def register_history_routes(app, runtime):
                 'chaining_enabled': cfg['chaining_enabled'],
             })
         return jsonify({'success': True, **events_api.mission_config_payload(cfg)})
+
+    @app.get('/api/p0/missions/bus-routes')
+    @runtime.p0_endpoint()
+    def p0_bus_routes():
+        try:
+            routes = events_api.load_bus_routes()
+        except OSError:
+            return _bus_routes_error(
+                'Unable to read bus routes', 503, 'bus_routes_read_failed')
+        maps = sorted({route['map_key'] for route in routes})
+        return jsonify({'success': True, 'routes': routes,
+                        'count': len(routes), 'maps': maps})
+
+    @app.delete('/api/p0/missions/bus-routes/<int:route_id>')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_bus_route_delete(route_id):
+        if route_id < 1 or route_id > 1000000000:
+            return core._response_error('Bus route not found', 404)
+        try:
+            routes = events_api.load_bus_routes()
+        except OSError:
+            return _bus_routes_error(
+                'Unable to read bus routes', 503, 'bus_routes_read_failed')
+        route = next((item for item in routes if item['id'] == route_id), None)
+        if route is None:
+            return core._response_error('Bus route not found', 404)
+        if hasattr(runtime, 'audited'):
+            try:
+                runtime.audited('missions.bus_route.delete.requested', {
+                    'id': route_id,
+                    'map_key': route.get('map_key'),
+                    'route_no': route.get('route_no'),
+                    'removed': 1,
+                })
+            except Exception:
+                current_app.logger.warning(
+                    'Failed to audit bus route delete request for id %s',
+                    route_id, exc_info=True)
+                return _bus_routes_error(
+                    'Unable to record bus route audit', 503,
+                    'bus_routes_audit_failed')
+        req = secrets.token_hex(8)
+        try:
+            sent = bool(events_api.send_events_cmd(
+                'BUS_ROUTE_DELETE|%d|%s' % (route_id, req)))
+        except Exception:
+            sent = False
+        if not sent:
+            return _bus_routes_error(
+                'Bus route command could not be sent', 503, 'bus_routes_cmd_failed')
+
+        ack = _wait_bus_route_ack(req)
+        if ack is None:
+            return _bus_routes_error(
+                'Server did not confirm bus route deletion', 503,
+                'bus_routes_sync_timeout')
+        if ack['status'] == 'missing':
+            return _bus_routes_error(
+                'Bus route not found', 404, 'bus_route_not_found')
+        if ack['status'] != 'ok':
+            return _bus_routes_error(
+                'Server could not apply bus route deletion', 503,
+                'bus_routes_apply_failed')
+        if hasattr(runtime, 'audited'):
+            try:
+                runtime.audited('missions.bus_route.delete', {
+                    'id': route_id,
+                    'map_key': route.get('map_key'),
+                    'route_no': route.get('route_no'),
+                    'removed': ack.get('removed', 1),
+                })
+            except Exception:
+                current_app.logger.warning(
+                    'Failed to write bus route delete audit for id %s',
+                    route_id, exc_info=True)
+        try:
+            latest = events_api.load_bus_routes()
+        except OSError:
+            return jsonify({'success': True, 'ok': True, 'id': route_id,
+                            'routes': None, 'refresh_failed': True})
+        return jsonify({'success': True, 'ok': True, 'id': route_id,
+                        'routes': latest, 'count': len(latest)})
+
+    @app.delete('/api/p0/missions/bus-routes')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_bus_routes_clear():
+        try:
+            routes = events_api.load_bus_routes()
+        except OSError:
+            return _bus_routes_error(
+                'Unable to read bus routes', 503, 'bus_routes_read_failed')
+        if not routes:
+            return jsonify({'success': True, 'ok': True, 'routes': [],
+                            'count': 0, 'removed': 0})
+        current_max_id = max(route['id'] for route in routes)
+        raw_snapshot = request.args.get('snapshot_max_id')
+        requested_snapshot = None
+        if raw_snapshot is not None:
+            try:
+                parsed_snapshot = int(str(raw_snapshot).strip())
+            except (TypeError, ValueError, OverflowError):
+                parsed_snapshot = None
+            if parsed_snapshot is not None and 1 <= parsed_snapshot <= 1000000000:
+                requested_snapshot = parsed_snapshot
+        snapshot_max_id = (current_max_id if requested_snapshot is None
+                           else min(requested_snapshot, current_max_id))
+        confirmed_count = sum(1 for route in routes
+                              if route['id'] <= snapshot_max_id)
+        if hasattr(runtime, 'audited'):
+            try:
+                runtime.audited('missions.bus_routes.clear.requested', {
+                    'removed': confirmed_count,
+                    'snapshot_max_id': snapshot_max_id,
+                })
+            except Exception:
+                current_app.logger.warning(
+                    'Failed to audit bus routes clear request', exc_info=True)
+                return _bus_routes_error(
+                    'Unable to record bus routes audit', 503,
+                    'bus_routes_audit_failed')
+        req = secrets.token_hex(8)
+        try:
+            sent = bool(events_api.send_events_cmd(
+                'BUS_ROUTES_CLEAR|%s|%d' % (req, snapshot_max_id)))
+        except Exception:
+            sent = False
+        if not sent:
+            return _bus_routes_error(
+                'Bus route command could not be sent', 503, 'bus_routes_cmd_failed')
+
+        ack = _wait_bus_route_ack(req)
+        if ack is None:
+            return _bus_routes_error(
+                'Server did not confirm bus route clearing', 503,
+                'bus_routes_sync_timeout')
+        if ack['status'] != 'ok':
+            return _bus_routes_error(
+                'Server could not apply bus routes clear', 503,
+                'bus_routes_apply_failed')
+        removed = ack.get('removed', 0)
+        if hasattr(runtime, 'audited'):
+            try:
+                runtime.audited('missions.bus_routes.clear', {
+                    'removed': removed,
+                })
+            except Exception:
+                current_app.logger.warning(
+                    'Failed to write bus routes clear audit', exc_info=True)
+        try:
+            latest = events_api.load_bus_routes()
+        except OSError:
+            return jsonify({'success': True, 'ok': True, 'routes': None,
+                            'removed': removed, 'refresh_failed': True})
+        return jsonify({'success': True, 'ok': True, 'routes': latest,
+                        'count': len(latest), 'removed': removed})
 
     @app.get('/api/p0/players')
     @runtime.p0_endpoint(requires_history=True)

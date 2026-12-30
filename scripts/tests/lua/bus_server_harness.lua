@@ -64,6 +64,7 @@ local runtime = "Resources/Server/KunetskaEvents/runtime/"
 local pluginDir = "Resources/Server/KunetskaEvents/"
 local configPath = pluginDir .. "mission_config.txt"
 local routesPath = runtime .. "bus_routes.txt"
+local ackPath = runtime .. "bus_routes_ack.txt"
 local mapPath = runtime .. "current_map.txt"
 local MAP_A_LINE = "/levels/test/info.json|0123456789abcdef|0123456789abcdef|algo|Test Map\n"
 local MAP_B_LINE = "/levels/testb/info.json|fedcba9876543210|fedcba9876543210|algo|Test Map B\n"
@@ -388,6 +389,7 @@ local function reset_state(clearRoutes)
   st.mission_stats_dirty = false
   st.mission_stats_flush_at = 0
   st.bus_missions = {}
+  st.bus_pending_acks = {}
   st.phase = "idle"
   st.participants = {}
   st.duel_active = false
@@ -1617,6 +1619,734 @@ do
       and state_ref().bus_line_next[mapKey] == 4,
     "mapB=" .. tostring(mapBOk) .. " total=" .. tostring(totalRoutes)
       .. " nextA=" .. tostring(state_ref().bus_line_next[mapKey]))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local mapKey = KE.bus.mapKey()
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers1 = submit_route(0, LINEAR)
+  local linearOffer = offers1[1]
+  local offers2 = submit_route(0, RING)
+  local ringOffer = offers2[2]
+  local st = state_ref()
+  local linearId, ringId = linearOffer.line_id, ringOffer.line_id
+  local linearSig = st.bus_routes[linearId].signature
+  local ringSig = st.bus_routes[ringId].signature
+
+  local kept = {}
+  local removed = false
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    local idToken = line:match("^r|([^|]+)")
+    if idToken and tonumber(idToken) == linearId then
+      removed = true
+    else
+      kept[#kept + 1] = line
+    end
+  end
+  write_file(routesPath, table.concat(kept, "\n") .. "\n")
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  st = state_ref()
+  local remainCount = 0
+  for _ in pairs(st.bus_routes) do remainCount = remainCount + 1 end
+  local afterDeleteOk = removed and remainCount == 1
+    and st.bus_routes[linearId] == nil and st.bus_routes[ringId] ~= nil
+    and st.bus_routes[ringId].line_no == 2
+    and st.bus_route_sigs[linearSig] == nil and st.bus_route_sigs[ringSig] ~= nil
+    and st.bus_line_next[mapKey] == 3
+
+  local offers3 = submit_route(0, LINEAR)
+  local newLinear = offers3[#offers3]
+  st = state_ref()
+  local newCount = 0
+  for _ in pairs(st.bus_routes) do newCount = newCount + 1 end
+  local nextOk = newLinear ~= nil and newLinear.line_no == 3
+    and newLinear.line_id ~= linearId
+    and st.bus_routes[newLinear.line_id] ~= nil
+    and st.bus_routes[newLinear.line_id].line_no == 3
+    and newCount == 2 and st.bus_line_next[mapKey] == 4
+
+  local metaOnly = {}
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    if line:sub(1, 2) ~= "r|" then metaOnly[#metaOnly + 1] = line end
+  end
+  write_file(routesPath, table.concat(metaOnly, "\n") .. "\n")
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  st = state_ref()
+  local emptyCount, emptySigs = 0, 0
+  for _ in pairs(st.bus_routes) do emptyCount = emptyCount + 1 end
+  for _ in pairs(st.bus_route_sigs) do emptySigs = emptySigs + 1 end
+  local metaFile = read_file(routesPath)
+  local metaKept = metaFile:find("^m|", 1) ~= nil
+    and metaFile:find("\ns|", 1, true) ~= nil
+  local clearOk = emptyCount == 0 and emptySigs == 0 and metaKept
+    and st.bus_line_next[mapKey] == 4
+  local clearedBrowsing = state_ref().bus_missions[0] == nil
+  start_bus(0, "bus", 20)
+  local offers4 = submit_route(0, RING)
+  local newRing = offers4[#offers4]
+  st = state_ref()
+  local finalCount = 0
+  for _ in pairs(st.bus_routes) do finalCount = finalCount + 1 end
+  local reuseOk = newRing ~= nil and newRing.line_no == 4
+    and newRing.line_id > newLinear.line_id and newRing.line_id ~= ringId
+    and finalCount == 1
+    and st.bus_routes[newRing.line_id] ~= nil
+    and st.bus_routes[newRing.line_id].line_no == 4
+    and st.bus_line_next[mapKey] == 5
+    and st.bus_route_seq == newRing.line_id
+  report("bus_routes_reload_command_syncs_library",
+    afterDeleteOk and nextOk and clearOk and clearedBrowsing and reuseOk,
+    "del=" .. tostring(afterDeleteOk) .. " next=" .. tostring(nextOk)
+      .. " clear=" .. tostring(clearOk) .. " reuse=" .. tostring(reuseOk)
+      .. " remain=" .. tostring(remainCount) .. " new=" .. tostring(newCount)
+      .. " empty=" .. tostring(emptyCount) .. " final=" .. tostring(finalCount))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local mapKey = KE.bus.mapKey()
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  local route = state_ref().bus_routes[offers[1].line_id]
+  local validLine = nil
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    if line:sub(1, 2) == "r|" then validLine = line end
+  end
+  write_file(routesPath, "m|" .. mapKey .. "|9\ns|7\nr|bad|line\n"
+    .. tostring(validLine) .. "\nr|999|" .. mapKey .. "|2|linear|sig|0|0|1|A|1700|300|bad|B|1700|300|bad\n"
+    .. "garbage\n")
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  local st = state_ref()
+  local validCount = 0
+  for _ in pairs(st.bus_routes) do validCount = validCount + 1 end
+  local corruptOk = validLine ~= nil and validCount == 1
+    and st.bus_routes[route.id] ~= nil
+    and st.bus_route_sigs[route.signature] ~= nil
+    and st.bus_line_next[mapKey] == 9 and st.bus_route_seq == 7
+
+  os.remove(routesPath)
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  st = state_ref()
+  local missingCount = 0
+  for _ in pairs(st.bus_routes) do missingCount = missingCount + 1 end
+  local missingOk = missingCount == 1 and st.bus_routes[route.id] ~= nil
+    and st.bus_route_sigs[route.signature] ~= nil
+    and st.bus_line_next[mapKey] == 9 and st.bus_route_seq == 7
+
+  local realOpen = io.open
+  io.open = function(path, ...)
+    if path == routesPath then return nil end
+    return realOpen(path, ...)
+  end
+  local unreadableOk = KE.bus.loadRoutes() == false
+  io.open = realOpen
+  unreadableOk = unreadableOk and st.bus_routes[route.id] ~= nil
+    and st.bus_route_sigs[route.signature] ~= nil
+    and st.bus_line_next[mapKey] == 9 and st.bus_route_seq == 7
+
+  write_file(routesPath, "")
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  st = state_ref()
+  local emptyOk = next(st.bus_routes) == nil and next(st.bus_route_sigs) == nil
+    and st.bus_line_next[mapKey] == 9 and st.bus_route_seq == 7
+  report("bus_routes_reload_empty_missing_corrupt",
+    corruptOk and missingOk and unreadableOk and emptyOk,
+    "corrupt=" .. tostring(corruptOk) .. " missing=" .. tostring(missingOk)
+      .. " unreadable=" .. tostring(unreadableOk) .. " empty=" .. tostring(emptyOk))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local mapKey = KE.bus.mapKey()
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers1 = submit_route(0, LINEAR)
+  local offers2 = submit_route(0, RING)
+  local linearId, ringId = offers1[1].line_id, offers2[2].line_id
+  local st = state_ref()
+  local linearSig = st.bus_routes[linearId].signature
+  local ringSig = st.bus_routes[ringId].signature
+  local seqBefore = st.bus_route_seq
+  local lineNextBefore = st.bus_line_next[mapKey]
+  local invalidOk = KE.bus.deleteRoute("abc") == false and KE.bus.deleteRoute(9999) == false
+
+  write_file(cmdPath, "BUS_ROUTE_DELETE|" .. tostring(linearId) .. "\n")
+  ke_onTick()
+  st = state_ref()
+  local countAfterDelete = 0
+  for _ in pairs(st.bus_routes) do countAfterDelete = countAfterDelete + 1 end
+  local hasDeletedLine, hasRingLine, hasSLine, hasMLine = false, false, false, false
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    if line:sub(1, 2) == "r|" then
+      local idTok = tonumber(line:match("^r|([^|]+)"))
+      if idTok == linearId then hasDeletedLine = true end
+      if idTok == ringId then hasRingLine = true end
+    elseif line:sub(1, 2) == "s|" then
+      if tonumber(line:match("^s|(.+)$")) == seqBefore then hasSLine = true end
+    elseif line:sub(1, 2) == "m|" then
+      hasMLine = true
+    end
+  end
+  local deleteOk = invalidOk and countAfterDelete == 1
+    and st.bus_routes[linearId] == nil and st.bus_routes[ringId] ~= nil
+    and st.bus_route_sigs[linearSig] == nil and st.bus_route_sigs[ringSig] ~= nil
+    and st.bus_line_next[mapKey] == lineNextBefore
+    and st.bus_route_seq == seqBefore
+    and hasMLine and hasRingLine and hasSLine and not hasDeletedLine
+
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loaded = KE.bus.loadRoutes()
+  st = state_ref()
+  local restartDeleteOk = loaded and next(st.bus_routes) ~= nil
+    and st.bus_routes[linearId] == nil and st.bus_routes[ringId] ~= nil
+    and st.bus_route_sigs[linearSig] == nil and st.bus_route_sigs[ringSig] ~= nil
+    and st.bus_line_next[mapKey] == lineNextBefore
+    and st.bus_route_seq == seqBefore
+
+  local offers3 = submit_route(0, LINEAR)
+  local newLinear = offers3[#offers3]
+  st = state_ref()
+  local nextAfterDeleteOk = newLinear ~= nil
+    and newLinear.line_no == lineNextBefore
+    and newLinear.line_id == seqBefore + 1
+    and st.bus_routes[newLinear.line_id] ~= nil
+    and st.bus_route_sigs[linearSig] == newLinear.line_id
+    and st.bus_line_next[mapKey] == lineNextBefore + 1
+    and st.bus_route_seq == newLinear.line_id
+
+  local seqBeforeClear = st.bus_route_seq
+  local lineNextBeforeClear = st.bus_line_next[mapKey]
+  write_file(cmdPath, "BUS_ROUTES_CLEAR\n")
+  ke_onTick()
+  st = state_ref()
+  local clearHasR, clearHasM, clearHasS = false, false, false
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    if line:sub(1, 2) == "r|" then clearHasR = true end
+    if line:sub(1, 2) == "m|" then clearHasM = true end
+    if line:sub(1, 2) == "s|"
+      and tonumber(line:match("^s|(.+)$")) == seqBeforeClear then clearHasS = true end
+  end
+  local clearOk = next(st.bus_routes) == nil and next(st.bus_route_sigs) == nil
+    and st.bus_line_next[mapKey] == lineNextBeforeClear
+    and st.bus_route_seq == seqBeforeClear
+    and not clearHasR and clearHasM and clearHasS
+
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loaded2 = KE.bus.loadRoutes()
+  st = state_ref()
+  local restartClearOk = loaded2 and next(st.bus_routes) == nil
+    and next(st.bus_route_sigs) == nil
+    and st.bus_line_next[mapKey] == lineNextBeforeClear
+    and st.bus_route_seq == seqBeforeClear
+    and st.bus_missions[0] == nil
+  start_bus(0, "bus", 20)
+  local offers4 = submit_route(0, RING)
+  local newRing = offers4[#offers4]
+  st = state_ref()
+  local nextAfterClearOk = newRing ~= nil
+    and newRing.line_no == lineNextBeforeClear
+    and newRing.line_id == seqBeforeClear + 1
+    and st.bus_routes[newRing.line_id] ~= nil
+    and st.bus_line_next[mapKey] == lineNextBeforeClear + 1
+    and st.bus_route_seq == newRing.line_id
+  report("bus_routes_delete_clear_commands_high_water",
+    deleteOk and restartDeleteOk and nextAfterDeleteOk
+      and clearOk and restartClearOk and nextAfterClearOk,
+    "delete=" .. tostring(deleteOk) .. " restartDel=" .. tostring(restartDeleteOk)
+      .. " nextDel=" .. tostring(nextAfterDeleteOk) .. " clear=" .. tostring(clearOk)
+      .. " restartClear=" .. tostring(restartClearOk)
+      .. " nextClear=" .. tostring(nextAfterClearOk))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local mapKey = KE.bus.mapKey()
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  local st = state_ref()
+  local route = st.bus_routes[offers[1].line_id]
+  local id, sig = route.id, route.signature
+  local seqBefore = st.bus_route_seq
+  local nextBefore = st.bus_line_next[mapKey]
+  local realPersist = KE.bus.persistRoutes
+  KE.bus.persistRoutes = function() return false end
+  local delFail = KE.bus.deleteRoute(id)
+  st = state_ref()
+  local delRollbackOk = delFail == false and st.bus_routes[id] == route
+    and st.bus_route_sigs[sig] ~= nil and KE.bus.sigIds(sig)[1] == id
+    and st.bus_route_seq == seqBefore and st.bus_line_next[mapKey] == nextBefore
+  local clearFail = KE.bus.clearRoutes()
+  st = state_ref()
+  local clearRollbackOk = clearFail == false and st.bus_routes[id] == route
+    and st.bus_route_sigs[sig] ~= nil and KE.bus.sigIds(sig)[1] == id
+    and st.bus_route_seq == seqBefore and st.bus_line_next[mapKey] == nextBefore
+  KE.bus.persistRoutes = realPersist
+  report("bus_routes_delete_clear_rollback",
+    delRollbackOk and clearRollbackOk,
+    "delete=" .. tostring(delRollbackOk) .. " clear=" .. tostring(clearRollbackOk))
+end
+
+do
+  reset_state(true)
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  offers = submit_route(0, RING)
+  local linearOffer, ringOffer = offers[1], offers[2]
+  local m = state_ref().bus_missions[0]
+  local attemptsBefore, acceptedBefore = m.route_attempts, m.routes_accepted
+  events = {}
+  write_file(cmdPath, "BUS_ROUTE_DELETE|" .. tostring(linearOffer.line_id) .. "\n")
+  ke_onTick()
+  local kept = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local afterDeleteOk = state_ref().bus_missions[0] == m
+    and #(m.offers or {}) == 1
+    and m.offers[1].offer_id == ringOffer.offer_id
+    and #kept == 1 and kept[1].offer_id == ringOffer.offer_id
+    and last_event_for(0, "bus_idle|") == nil
+    and m.route_attempts == attemptsBefore and m.routes_accepted == acceptedBefore
+  m.shift_trips, m.shift_total = 2, 345
+  events = {}
+  write_file(cmdPath, "BUS_ROUTES_CLEAR\n")
+  ke_onTick()
+  local empty = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local afterClearOk = state_ref().bus_missions[0] == nil
+    and #(m.offers or {}) == 0
+    and last_event_for(0, "bus_offers|") ~= nil and #empty == 0
+    and last_event_for(0, "bus_idle|2|345") ~= nil
+
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local only = submit_route(0, LINEAR)
+  local onlyMission = state_ref().bus_missions[0]
+  onlyMission.shift_trips, onlyMission.shift_total = 1, 222
+  events = {}
+  write_file(cmdPath, "BUS_ROUTE_DELETE|" .. tostring(only[1].line_id) .. "\n")
+  ke_onTick()
+  local singleOffers = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local singleOk = state_ref().bus_missions[0] == nil
+    and #(onlyMission.offers or {}) == 0
+    and last_event_for(0, "bus_offers|") ~= nil and #singleOffers == 0
+    and last_event_for(0, "bus_idle|1|222") ~= nil
+  report("bus_prune_browsing_offers",
+    afterDeleteOk and afterClearOk and singleOk,
+    "delete=" .. tostring(afterDeleteOk) .. " clear=" .. tostring(afterClearOk)
+      .. " single=" .. tostring(singleOk) .. " kept=" .. tostring(#kept)
+      .. " empty=" .. tostring(#empty))
+end
+
+do
+  local cmdPath = runtime .. "cmd.txt"
+  local function make_result()
+    reset_state(true)
+    start_bus(0, "bus", 20)
+    local offers = submit_route(0, LINEAR)
+    events = {}
+    local sp = accept_offer(0, offers, 1, 0)
+    events = {}
+    local res = complete_trip(0, sp, 21)
+    local cont = parse_bus_continuation(last_event_for(0, "bus_continuation|"))
+    return sp, res, cont
+  end
+  local sp, res, cont = make_result()
+  local m = state_ref().bus_missions[0]
+  local resultTrip = m.result and m.result.trip_id
+  events = {}
+  write_file(cmdPath, "BUS_ROUTE_DELETE|" .. tostring(sp.line_id) .. "\n")
+  ke_onTick()
+  local deleteOk = cont ~= nil and m.continuation == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+    and m.stage == "result" and m.result ~= nil
+    and m.result.trip_id == resultTrip and m.result.reason == "completed"
+
+  sp, res, cont = make_result()
+  m = state_ref().bus_missions[0]
+  events = {}
+  write_file(cmdPath, "BUS_ROUTES_CLEAR\n")
+  ke_onTick()
+  local clearOk = cont ~= nil and m.continuation == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+    and m.stage == "result" and m.result ~= nil
+    and m.result.trip_id == res.trip_id and m.result.reason == "completed"
+
+  sp, res, cont = make_result()
+  m = state_ref().bus_missions[0]
+  local meta = {}
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    if line:sub(1, 2) ~= "r|" then meta[#meta + 1] = line end
+  end
+  write_file(routesPath, table.concat(meta, "\n") .. "\n")
+  events = {}
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  local reloadOk = cont ~= nil and m.continuation == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+    and m.stage == "result" and m.result ~= nil
+    and m.result.trip_id == res.trip_id and m.result.reason == "completed"
+  report("bus_prune_continuations",
+    deleteOk and clearOk and reloadOk,
+    "delete=" .. tostring(deleteOk) .. " clear=" .. tostring(clearOk)
+      .. " reload=" .. tostring(reloadOk))
+end
+
+do
+  reset_state(true)
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  local m = state_ref().bus_missions[0]
+  local tripId = m.trip_id
+  events = {}
+  write_file(cmdPath, "BUS_ROUTE_DELETE|" .. tostring(sp.line_id) .. "\n")
+  ke_onTick()
+  local activeOk = m.stage == "active" and m.trip_id == tripId
+    and m.phase == "to_stop" and last_event_for(0, "bus_result|") == nil
+    and last_event_for(0, "bus_offers|") == nil
+    and last_event_for(0, "bus_continuation|none") == nil
+  local res = complete_trip(0, sp, 21)
+  local finishOk = activeOk and res ~= nil and res.reason == "completed"
+    and res.trip_id == tripId
+  report("bus_prune_keeps_active_trip",
+    activeOk and finishOk,
+    "active=" .. tostring(activeOk) .. " finish=" .. tostring(finishOk)
+      .. " reason=" .. tostring(res and res.reason))
+end
+
+do
+  local KE = ke_module()
+  local realPersist = KE.bus.persistRoutes
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  offers = submit_route(0, RING)
+  local browseMission = state_ref().bus_missions[0]
+  events = {}
+  KE.bus.persistRoutes = function() return false end
+  local delFail = KE.bus.deleteRoute(offers[1].line_id)
+  local clearFail = KE.bus.clearRoutes()
+  KE.bus.persistRoutes = realPersist
+  local browseOk = delFail == false and clearFail == false
+    and #(browseMission.offers or {}) == 2 and #events == 0
+    and state_ref().bus_routes[offers[1].line_id] ~= nil
+
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local resultOffers = submit_route(0, LINEAR)
+  events = {}
+  local sp = accept_offer(0, resultOffers, 1, 0)
+  events = {}
+  complete_trip(0, sp, 21)
+  local resultMission = state_ref().bus_missions[0]
+  local hadContinuation = resultMission.continuation ~= nil
+  events = {}
+  KE.bus.persistRoutes = function() return false end
+  local delFail2 = KE.bus.deleteRoute(sp.line_id)
+  local clearFail2 = KE.bus.clearRoutes()
+  KE.bus.persistRoutes = realPersist
+  local resultOk = hadContinuation and delFail2 == false and clearFail2 == false
+    and resultMission.continuation ~= nil
+    and resultMission.stage == "result" and #events == 0
+  report("bus_prune_rollback_no_notifications",
+    browseOk and resultOk,
+    "browse=" .. tostring(browseOk) .. " result=" .. tostring(resultOk)
+      .. " events=" .. tostring(#events))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local mapKey = KE.bus.mapKey()
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  local st = state_ref()
+  local routeId = offers[1].line_id
+  local sig = st.bus_routes[routeId].signature
+  st.bus_line_next[mapKey] = 5
+  st.bus_line_next["silent_map"] = 9
+  st.bus_route_seq = 20
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  st = state_ref()
+  local count = 0
+  for _ in pairs(st.bus_routes) do count = count + 1 end
+  local reloadOk = count == 1 and st.bus_routes[routeId] ~= nil
+    and st.bus_route_sigs[sig] ~= nil
+    and st.bus_line_next[mapKey] == 5
+    and st.bus_line_next["silent_map"] == 9
+    and st.bus_route_seq == 20
+  local offers2 = submit_route(0, RING)
+  local newOffer = offers2[#offers2]
+  st = state_ref()
+  local nextOk = newOffer ~= nil and newOffer.line_no == 5
+    and newOffer.line_id == 21
+    and st.bus_routes[21] ~= nil and st.bus_routes[21].line_no == 5
+    and st.bus_line_next[mapKey] == 6
+    and st.bus_line_next["silent_map"] == 9
+    and st.bus_route_seq == 21
+  report("bus_routes_reload_preserves_counters",
+    reloadOk and nextOk,
+    "reload=" .. tostring(reloadOk) .. " next=" .. tostring(nextOk)
+      .. " seq=" .. tostring(st.bus_route_seq)
+      .. " nextNo=" .. tostring(st.bus_line_next[mapKey]))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local mapKey = KE.bus.mapKey()
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  local routeId = offers[1].line_id
+  local st = state_ref()
+  st.bus_line_next[mapKey] = 7
+  st.bus_line_next["other_map"] = 11
+  st.bus_route_seq = 30
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  local hasM7, hasOther11, hasS30 = false, false, false
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    if line:sub(1, 2) == "m|" then
+      local p = KE.mission.split(line)
+      if p[2] == mapKey and tonumber(p[3]) == 7 then hasM7 = true end
+      if p[2] == "other_map" and tonumber(p[3]) == 11 then hasOther11 = true end
+    elseif line:sub(1, 2) == "s|" then
+      if tonumber(line:match("^s|(.+)$")) == 30 then hasS30 = true end
+    end
+  end
+  local fileOk = hasM7 and hasOther11 and hasS30
+
+  st = state_ref()
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local realPersist = KE.bus.persistRoutes
+  local persistCalled = false
+  KE.bus.persistRoutes = function()
+    persistCalled = true
+    return false
+  end
+  local loaded = KE.bus.loadRoutes()
+  KE.bus.persistRoutes = realPersist
+  st = state_ref()
+  local restartOk = loaded and not persistCalled
+    and st.bus_line_next[mapKey] == 7
+    and st.bus_line_next["other_map"] == 11
+    and st.bus_route_seq == 30
+    and st.bus_routes[routeId] ~= nil
+
+  st.bus_line_next[mapKey] = 99
+  st.bus_route_seq = 500
+  KE.bus.persistRoutes = function() return false end
+  local failLoad = KE.bus.loadRoutes()
+  KE.bus.persistRoutes = realPersist
+  st = state_ref()
+  local failOk = failLoad == false
+    and st.bus_line_next[mapKey] == 99
+    and st.bus_line_next["other_map"] == 11
+    and st.bus_route_seq == 500
+    and st.bus_routes[routeId] ~= nil
+  report("bus_routes_reload_persists_raised_counters",
+    fileOk and restartOk and failOk,
+    "file=" .. tostring(fileOk) .. " restart=" .. tostring(restartOk)
+      .. " fail=" .. tostring(failOk))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local cmdPath = runtime .. "cmd.txt"
+  os.remove(ackPath)
+  local function ack_lines()
+    local out = {}
+    for line in read_file(ackPath):gmatch("[^\n]+") do out[#out + 1] = line end
+    return out
+  end
+  local function last_ack()
+    local lines = ack_lines()
+    return lines[#lines]
+  end
+  local function send_cmd(cmd)
+    events = {}
+    write_file(cmdPath, cmd .. "\n")
+    ke_onTick()
+  end
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  offers = submit_route(0, RING)
+  local id1, id2 = offers[1].line_id, offers[2].line_id
+  local offers3 = submit_route(0, shifted_linear(1000))
+  local offer3 = offers3[#offers3]
+  local id3 = offer3.line_id
+  local st = state_ref()
+  local sig1 = st.bus_routes[id1].signature
+  local sig2 = st.bus_routes[id2].signature
+  local sig3 = st.bus_routes[id3].signature
+  events = {}
+  write_file(cmdPath, "BUS_ROUTES_CLEAR|snap1|2\n")
+  ke_onTick()
+  st = state_ref()
+  local remaining = 0
+  for _ in pairs(st.bus_routes) do remaining = remaining + 1 end
+  local m = st.bus_missions[0]
+  local offersAfter = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local fileR = {}
+  for line in read_file(routesPath):gmatch("[^\n]+") do
+    local rid = tonumber(line:match("^r|([^|]+)"))
+    if rid then fileR[#fileR + 1] = rid end
+  end
+  local snapshotOk = id1 <= 2 and id2 <= 2 and id3 > 2
+    and remaining == 1 and st.bus_routes[id3] ~= nil
+    and st.bus_routes[id1] == nil and st.bus_routes[id2] == nil
+    and st.bus_route_sigs[sig3] ~= nil and st.bus_route_sigs[sig1] == nil
+    and st.bus_route_sigs[sig2] == nil
+    and m ~= nil and #(m.offers or {}) == 1
+    and m.offers[1].offer_id == offer3.offer_id
+    and #offersAfter == 1 and offersAfter[1].offer_id == offer3.offer_id
+    and #fileR == 1 and fileR[1] == id3
+    and last_ack() == "snap1|ok|2"
+
+  send_cmd("BUS_ROUTE_DELETE|9999|miss1")
+  local missAck = last_ack() == "miss1|missing|0"
+  send_cmd("BUS_ROUTE_DELETE|abc|bad1")
+  local badAck = last_ack() == "bad1|missing|0"
+  send_cmd("BUS_ROUTE_DELETE|1|mal1|extra")
+  local malAck = last_ack() == "mal1|error|0"
+  send_cmd("BUS_ROUTES_CLEAR|mal2|oops")
+  local clearMalAck = last_ack() == "mal2|error|0"
+  send_cmd("BUS_ROUTES_CLEAR|mal3")
+  local clearMissingAck = last_ack() == "mal3|error|0"
+  local routesStill = state_ref().bus_routes[id3] ~= nil
+  send_cmd("BUS_ROUTE_DELETE|" .. tostring(id3) .. "|del1")
+  local delAck = last_ack() == "del1|ok|1"
+  local delClears = next(state_ref().bus_routes) == nil
+    and state_ref().bus_missions[0] == nil
+    and last_event_for(0, "bus_idle|") ~= nil
+
+  reset_state(true)
+  os.remove(ackPath)
+  start_bus(0, "bus", 20)
+  local lo = submit_route(0, LINEAR)
+  send_cmd("BUS_ROUTE_DELETE|" .. tostring(lo[1].line_id))
+  local legacyDel = next(state_ref().bus_routes) == nil
+    and read_file(ackPath) == ""
+  start_bus(0, "bus", 20)
+  submit_route(0, RING)
+  send_cmd("BUS_ROUTES_CLEAR")
+  local legacyClear = next(state_ref().bus_routes) == nil
+    and state_ref().bus_missions[0] == nil
+    and read_file(ackPath) == ""
+  report("bus_routes_ack_snapshot_clear",
+    snapshotOk and missAck and badAck and malAck and clearMalAck
+      and clearMissingAck and routesStill and delAck and delClears
+      and legacyDel and legacyClear,
+    "snap=" .. tostring(snapshotOk) .. " miss=" .. tostring(missAck)
+      .. " bad=" .. tostring(badAck) .. " mal=" .. tostring(malAck)
+      .. " clearMal=" .. tostring(clearMalAck)
+      .. " clearMissing=" .. tostring(clearMissingAck)
+      .. " del=" .. tostring(delAck) .. " delClears=" .. tostring(delClears)
+      .. " legacyDel=" .. tostring(legacyDel)
+      .. " legacyClear=" .. tostring(legacyClear))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  os.remove(ackPath)
+  local function ack_lines()
+    local out = {}
+    for line in read_file(ackPath):gmatch("[^\n]+") do out[#out + 1] = line end
+    return out
+  end
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  local m = state_ref().bus_missions[0]
+  local realPersist = KE.bus.persistRoutes
+  events = {}
+  KE.bus.persistRoutes = function() return false end
+  local failDel = KE.bus.deleteRoute(offers[1].line_id, "rbDel")
+  local failClear = KE.bus.clearRoutes(1, "rbClr")
+  KE.bus.persistRoutes = realPersist
+  local lines = ack_lines()
+  local rollbackOk = failDel == false and failClear == false
+    and state_ref().bus_routes[offers[1].line_id] ~= nil
+    and m ~= nil and #(m.offers or {}) == 1
+    and #events == 0
+    and lines[1] == "rbDel|error|0" and lines[2] == "rbClr|error|0"
+
+  os.remove(ackPath)
+  for i = 1, 25 do KE.bus.writeAck("cap" .. tostring(i), "ok", i) end
+  lines = ack_lines()
+  local capOk = #lines == 20 and lines[1] == "cap6|ok|6"
+    and lines[20] == "cap25|ok|25"
+  KE.bus.writeAck("bad req!", "ok", 1)
+  KE.bus.writeAck("", "ok", 1)
+  KE.bus.writeAck(string.rep("a", 33), "ok", 1)
+  local lines2 = ack_lines()
+  local invalidOk = #lines2 == 20 and lines2[20] == "cap25|ok|25"
+  report("bus_routes_ack_errors_and_limits",
+    rollbackOk and capOk and invalidOk,
+    "rollback=" .. tostring(rollbackOk) .. " cap=" .. tostring(capOk)
+      .. " invalid=" .. tostring(invalidOk))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  os.remove(ackPath)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  offers = submit_route(0, RING)
+  local id1 = offers[1].line_id
+  local realWriteAckFile = KE.bus.writeAckFile
+  KE.bus.writeAckFile = function() return false end
+  local delOk = KE.bus.deleteRoute(id1, "pDel")
+  local clrOk = KE.bus.clearRoutes(nil, "pClr")
+  local pending = state_ref().bus_pending_acks or {}
+  local routesFileAfter = read_file(routesPath)
+  local pendingOk = delOk == true and clrOk == true
+    and next(state_ref().bus_routes) == nil
+    and routesFileAfter:sub(1, 2) == "m|"
+    and routesFileAfter:find("\nr|", 1, true) == nil
+    and read_file(ackPath) == ""
+    and #pending == 2
+    and pending[1] == "pDel|ok|1" and pending[2] == "pClr|ok|1"
+  KE.bus.writeAckFile = realWriteAckFile
+  KE.bus.tick()
+  local pendingAfter = state_ref().bus_pending_acks or {}
+  local lines = {}
+  for line in read_file(ackPath):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  local flushedOk = #pendingAfter == 0 and #lines == 2
+    and lines[1] == "pDel|ok|1" and lines[2] == "pClr|ok|1"
+  local writeCalls = 0
+  local savedWrite = KE.bus.writeAckFile
+  KE.bus.writeAckFile = function(content)
+    writeCalls = writeCalls + 1
+    return savedWrite(content)
+  end
+  local emptyFlush = KE.bus.flushAcks()
+  KE.bus.writeAckFile = savedWrite
+  local emptyOk = emptyFlush == true and writeCalls == 0
+  report("bus_routes_ack_pending_retry",
+    pendingOk and flushedOk and emptyOk,
+    "pending=" .. tostring(pendingOk) .. " flushed=" .. tostring(flushedOk)
+      .. " empty=" .. tostring(emptyOk))
 end
 
 -- =====================================================================

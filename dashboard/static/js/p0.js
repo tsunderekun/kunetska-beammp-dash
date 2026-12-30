@@ -59,6 +59,9 @@
     missionsPendingRestart: false,
     missionsError: null,
     missionsLoaded: false,
+    busRoutes: [],
+    busRoutesLoaded: false,
+    busRoutesError: null,
     missionsConfig: null,
     missionsClasses: [],
     missionsModVehicles: [],
@@ -1162,6 +1165,7 @@
     if (presetName) presetName.disabled = !canOperate;
     if (state.missionsConfig) p0RenderMissionsConfig();
     p0SyncMissionPresetControls();
+    p0SyncBusRoutesControls();
   }
 
   function p0UserRole(payload) {
@@ -1580,6 +1584,7 @@
     'p0-season-body': ['Место:', 'Игрок:', 'Очки:'],
     'p0-missions-body': ['Дата:', 'Водитель:', 'Формат:', 'Тариф:', 'Звёзды:', 'Счёт:', 'Дистанция:', 'Время в пути:', 'Итог:', 'Штрафы:'],
     'p0-missions-top-body': ['Водитель:', 'Миссий:', 'Счёт:', 'Средний рейтинг:'],
+    'p0-bus-routes-body': ['№:', 'Тип:', 'Остановки:', 'Карта:', 'Дистанция:', 'Использований:', 'Создан:', ''],
     'modsTableBody': ['', '', '', 'Версия:', 'Размер:', 'Изменён:', 'Статус:', ''],
     'serverPluginsTableBody': ['', 'Описание:', 'Размер:', 'Статус:', '']
   };
@@ -4368,7 +4373,7 @@
   }
 
   function p0LoadMissions() {
-    return p0Guard('missions', function () {
+    var missionsPending = p0Guard('missions', function () {
       var pane = $('pane-missions');
       var refresh = $('p0-missions-refresh');
       if (pane) pane.setAttribute('aria-busy', 'true');
@@ -4405,16 +4410,369 @@
         p0Fail('p0-missions-note', err, p0T('Работа'));
       }).then(finish, finish);
     });
+    var routesPending = p0LoadBusRoutes();
+    return Promise.all([missionsPending, routesPending]).then(function (results) {
+      return results[0];
+    });
   }
 
   function p0InitMissionsTab() {
     var pane = $('pane-missions');
-    if (pane && pane.classList.contains('active')) { p0LoadMissions(); }
+    if (pane && pane.classList.contains('active')) {
+      p0LoadMissions();
+      p0LoadBusRoutes();
+    }
     var settingsPane = $('pane-mission-settings');
     if (settingsPane && settingsPane.classList.contains('active')) {
       p0LoadMissionsConfig();
       p0LoadMissionPresets();
     }
+  }
+
+  /* ----------------------------------------------------------- bus routes */
+
+  var busRoutesRequestSeq = 0;
+
+  function p0BusStopLabels(route, side) {
+    var list = side === 'b' ? route.stops_b : route.stops_a;
+    var labels = [];
+    if (Array.isArray(list)) {
+      labels = list.map(function (stop) {
+        if (typeof stop === 'string') return stop;
+        return stop && stop.label !== undefined && stop.label !== null ? String(stop.label) : '';
+      });
+    } else {
+      var fallback = side === 'b' ? route.labels_b : route.labels_a;
+      if (Array.isArray(fallback)) labels = fallback.map(String);
+    }
+    return labels.map(function (label) { return String(label || '').trim(); })
+      .filter(function (label) { return !!label; });
+  }
+
+  function p0BusStopsText(route, side) {
+    var labels = p0BusStopLabels(route, side);
+    return labels.length ? labels.join(' → ') : '—';
+  }
+
+  function p0BusRouteBusy() {
+    return state.busy['bus-routes'] === true ||
+      state.busy['bus-route-delete'] === true ||
+      state.busy['bus-routes-clear'] === true;
+  }
+
+  function p0BusRoutesErrorMessage(err) {
+    var status = err && err.status;
+    var code = err && err.data && err.data.code;
+    if (code === 'bus_routes_cmd_failed') return p0T('Не удалось отправить команду серверу');
+    if (code === 'bus_routes_sync_timeout') return p0T('Сервер не подтвердил изменение маршрутов');
+    if (code === 'bus_routes_read_failed') return p0T('Не удалось прочитать маршруты автобуса');
+    if (code === 'bus_routes_apply_failed') return p0T('Сервер не смог выполнить изменение маршрутов');
+    if (status === 404) return p0T('Маршрут не найден');
+    if (status === 403) return p0T('Недостаточно прав');
+    if (status === 503) return p0T('Сервер временно недоступен');
+    return p0T('Не удалось выполнить действие с маршрутами');
+  }
+
+  function p0BusRoutesFail(err, toastIt) {
+    var msg = p0BusRoutesErrorMessage(err);
+    p0BusRoutesNote(msg, 'error');
+    if (toastIt) p0Toast(msg, 'error');
+    return err;
+  }
+
+  function p0SyncBusRoutesControls() {
+    var canOperate = state.roleKnown && p0Can('operator');
+    var busy = p0BusRouteBusy();
+    var loading = state.busy['bus-routes'] === true;
+    var clearBtn = $('p0-bus-routes-clear');
+    if (clearBtn) {
+      clearBtn.disabled = !canOperate || busy || !state.busRoutes.length;
+      if (busy) clearBtn.setAttribute('aria-busy', 'true');
+      else clearBtn.removeAttribute('aria-busy');
+    }
+    var refresh = $('p0-bus-routes-refresh');
+    if (refresh) {
+      refresh.disabled = busy;
+      if (loading) refresh.setAttribute('aria-busy', 'true');
+      else refresh.removeAttribute('aria-busy');
+    }
+    var banner = $('p0-bus-routes-readonly');
+    if (banner) banner.hidden = canOperate;
+    if (typeof document.querySelectorAll === 'function') {
+      Array.prototype.slice.call(document.querySelectorAll(
+        '#p0-bus-routes-body [data-p0-action="bus-route-delete"]')).forEach(function (btn) {
+        if (!btn || typeof btn.setAttribute !== 'function') return;
+        if (typeof btn.getAttribute === 'function' && btn.getAttribute('data-busy')) return;
+        btn.disabled = !canOperate || busy;
+      });
+      Array.prototype.slice.call(document.querySelectorAll(
+        '#p0-bus-routes-body [data-p0-action="bus-routes-retry"]')).forEach(function (btn) {
+        if (!btn || typeof btn.setAttribute !== 'function') return;
+        btn.disabled = busy;
+      });
+    }
+  }
+
+  function p0FocusBusRoutesControl(nextRouteId) {
+    if (nextRouteId !== null && nextRouteId !== undefined &&
+        typeof document.querySelectorAll === 'function') {
+      var buttons = document.querySelectorAll(
+        '#p0-bus-routes-body [data-p0-action="bus-route-delete"]');
+      for (var i = 0; i < buttons.length; i++) {
+        var btn = buttons[i];
+        if (!btn || typeof btn.getAttribute !== 'function') continue;
+        if (btn.getAttribute('data-id') === String(nextRouteId) && !btn.disabled &&
+            typeof btn.focus === 'function') {
+          btn.focus();
+          return;
+        }
+      }
+    }
+    var refresh = $('p0-bus-routes-refresh');
+    if (refresh && !refresh.disabled && typeof refresh.focus === 'function') {
+      refresh.focus();
+      return;
+    }
+    var heading = typeof document.querySelector === 'function'
+      ? document.querySelector('#p0-bus-routes-card .card-title span') : null;
+    if (heading && typeof heading.focus === 'function') {
+      if (typeof heading.setAttribute === 'function') heading.setAttribute('tabindex', '-1');
+      heading.focus();
+    }
+  }
+
+  function p0RenderBusRoutes() {
+    var body = $('p0-bus-routes-body');
+    var canOperate = state.roleKnown && p0Can('operator');
+    var busy = p0BusRouteBusy();
+    if (body) {
+      var retry = '<button type="button" class="btn btn-sm" data-p0-action="bus-routes-retry"' +
+        (busy ? ' disabled' : '') + '>' + p0Esc(p0T('Повторить')) + '</button>';
+      if (state.busRoutesError) {
+        body.innerHTML = '<tr class="p0-empty"><td colspan="8"><span>' +
+          p0Esc(p0T('Не удалось загрузить маршруты автобуса')) + '</span> ' + retry + '</td></tr>';
+      } else if (!state.busRoutesLoaded) {
+        body.innerHTML = p0EmptyRow(8, p0T('Загрузка…'));
+      } else if (!state.busRoutes.length) {
+        body.innerHTML = p0EmptyRow(8, p0T('Сгенерированных маршрутов пока нет'));
+      } else {
+        body.innerHTML = state.busRoutes.map(function (route) {
+          var id = route.id !== undefined && route.id !== null ? route.id : '';
+          var kind = route.kind === 'ring' ? p0T('Кольцевой') : p0T('Линейный');
+          var routeNo = route.route_no !== undefined && route.route_no !== null && route.route_no !== ''
+            ? String(route.route_no)
+            : String(route.line_no !== undefined && route.line_no !== null ? route.line_no : id);
+          if (route.kind === 'ring' && routeNo && routeNo.slice(-1) !== 'К') routeNo += 'К';
+          var approx = route.approx === true || route.approx === 1 || route.approx === '1';
+          var routeLabel = (approx ? '≈ ' : '') + routeNo;
+          var mapKey = route.map_key ? String(route.map_key) : '—';
+          var distance = route.distance_a !== undefined ? route.distance_a : route.distance;
+          var created = route.created_at ? p0Date(route.created_at) : '—';
+          var deleteLabel = p0T('Удалить');
+          var deleteAction = p0T('Удалить маршрут {name}').replace('{name}', routeNo + ' · ' + mapKey);
+          var deleteBtn = '<button type="button" class="btn btn-sm btn-danger-ghost" data-p0-action="bus-route-delete" data-id="' +
+            p0Esc(id) + '" aria-label="' + p0Esc(deleteAction) + '" title="' + p0Esc(deleteAction) + '"' +
+            (canOperate && !busy ? '' : ' disabled') + '>' + P0_ICON_TRASH +
+            '<span class="btn-label">' + p0Esc(deleteLabel) + '</span></button>';
+          var stopsHtml = '<div class="p0-bus-stops">' +
+            '<div><span class="p0-bus-dir-tag">A</span> ' + p0Esc(p0BusStopsText(route, 'a')) + '</div>' +
+            '<div><span class="p0-bus-dir-tag">B</span> ' + p0Esc(p0BusStopsText(route, 'b')) + '</div>' +
+            '</div>';
+          return '<tr data-bus-route-id="' + p0Esc(id) + '">' +
+            '<td class="p0-mono p0-nowrap">' + p0Esc(routeLabel) + '</td>' +
+            '<td>' + p0Esc(kind) + '</td>' +
+            '<td>' + stopsHtml + '</td>' +
+            '<td><span class="p0-truncate" title="' + p0Esc(mapKey) + '">' + p0Esc(mapKey) + '</span></td>' +
+            '<td class="p0-mono p0-nowrap">' + p0Esc(p0MissionDistance(distance)) + '</td>' +
+            '<td class="p0-mono">' + p0Esc(p0Num(route.uses, 0)) + '</td>' +
+            '<td class="p0-mono p0-nowrap">' + p0Esc(created) + '</td>' +
+            '<td class="p0-actions">' + deleteBtn + '</td>' +
+            '</tr>';
+        }).join('');
+      }
+    }
+    p0SyncBusRoutesControls();
+  }
+
+  function p0LoadBusRoutes() {
+    if (p0BusRouteBusy()) return Promise.resolve(null);
+    var requestToken = ++busRoutesRequestSeq;
+    var pending = p0Guard('bus-routes', function () {
+      var card = $('p0-bus-routes-card');
+      if (card) card.setAttribute('aria-busy', 'true');
+      state.busRoutesError = null;
+      p0BusRoutesNote('', '');
+      p0RenderBusRoutes();
+      var finish = function () {
+        if (card) card.removeAttribute('aria-busy');
+      };
+      return Promise.resolve().then(function () {
+        return p0Api('/api/p0/missions/bus-routes');
+      }).then(function (data) {
+        if (requestToken !== busRoutesRequestSeq) return;
+        state.busRoutes = p0Array(data, ['routes']);
+        state.busRoutesLoaded = true;
+        state.busRoutesError = null;
+        p0RenderBusRoutes();
+      }).catch(function (err) {
+        if (requestToken !== busRoutesRequestSeq) return;
+        state.busRoutes = [];
+        state.busRoutesLoaded = false;
+        state.busRoutesError = err;
+        p0RenderBusRoutes();
+        p0BusRoutesFail(err, false);
+      }).then(finish, finish);
+    });
+    return pending.then(function (result) {
+      p0SyncBusRoutesControls();
+      return result;
+    });
+  }
+
+  function p0BusRoutesNote(text, kind) {
+    p0SetNote('p0-bus-routes-note', text, kind);
+  }
+
+  function p0BusRouteConfirm(options) {
+    var modal = $('p0ConfirmModal');
+    if (!modal || typeof modal.querySelector !== 'function') {
+      if (typeof window.confirm === 'function') {
+        return Promise.resolve(window.confirm((options.title || '') + '\n' + (options.text || '')));
+      }
+      return Promise.resolve(false);
+    }
+    return p0Confirm(options);
+  }
+
+  function p0DeleteBusRoute(id, button) {
+    if (!state.roleKnown || !p0Can('operator')) {
+      p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
+      return Promise.resolve(null);
+    }
+    if (p0BusRouteBusy()) return Promise.resolve(null);
+    var route = null;
+    (state.busRoutes || []).forEach(function (item) {
+      if (String(item.id) === String(id)) route = item;
+    });
+    if (!route) return Promise.resolve(null);
+    var routeNo = route.route_no ? String(route.route_no) : String(route.id);
+    var mapKey = route.map_key ? String(route.map_key) : '—';
+    var routeName = routeNo + ' · ' + mapKey;
+    return p0BusRouteConfirm({
+      title: p0T('Удалить маршрут?'),
+      text: p0T('Маршрут {name} будет удалён с сервера.').replace('{name}', routeName),
+      okLabel: p0T('Удалить'),
+      tone: 'danger'
+    }).then(function (ok) {
+      if (!ok || p0BusRouteBusy()) return null;
+      var focusNextId = null;
+      var deleted = false;
+      var token = ++busRoutesRequestSeq;
+      var pending = p0Guard('bus-route-delete', function () {
+        p0SyncBusRoutesControls();
+        return p0Api('/api/p0/missions/bus-routes/' + encodeURIComponent(String(id)),
+          { method: 'DELETE' }).then(function (data) {
+          if (token !== busRoutesRequestSeq) return;
+          var oldRoutes = state.busRoutes || [];
+          var oldIndex = -1;
+          for (var i = 0; i < oldRoutes.length; i++) {
+            if (String(oldRoutes[i].id) === String(id)) { oldIndex = i; break; }
+          }
+          deleted = true;
+          if (data && data.refresh_failed) {
+            focusNextId = null;
+            var warnMsg = p0T('Операция выполнена, но список не обновился — нажмите «Обновить».');
+            p0RenderBusRoutes();
+            p0BusRoutesNote(warnMsg, 'warn');
+            p0Toast(warnMsg, 'warning');
+            return;
+          }
+          var fresh = p0Array(data, ['routes']);
+          state.busRoutes = fresh;
+          state.busRoutesLoaded = true;
+          state.busRoutesError = null;
+          if (oldIndex >= 0 && oldIndex < fresh.length) {
+            var next = fresh[oldIndex];
+            if (next && next.id !== undefined && String(next.id) !== String(id)) {
+              focusNextId = next.id;
+            }
+          }
+          var msg = p0T('Маршрут удалён');
+          p0RenderBusRoutes();
+          p0BusRoutesNote(msg, 'ok');
+          p0Toast(msg, 'success');
+        }).catch(function (err) {
+          if (token !== busRoutesRequestSeq) return;
+          p0BusRoutesFail(err, true);
+        });
+      });
+      p0SyncBusRoutesControls();
+      return pending.then(function (result) {
+        p0SyncBusRoutesControls();
+        if (deleted) p0FocusBusRoutesControl(focusNextId);
+        return result;
+      });
+    });
+  }
+
+  function p0ClearBusRoutes(button) {
+    if (!state.roleKnown || !p0Can('operator')) {
+      p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
+      return Promise.resolve(null);
+    }
+    if (p0BusRouteBusy()) return Promise.resolve(null);
+    if (!state.busRoutes.length) return Promise.resolve(null);
+    var count = state.busRoutes.length;
+    var snapshotMaxId = 0;
+    (state.busRoutes || []).forEach(function (route) {
+      var routeId = Number(route && route.id);
+      if (isFinite(routeId) && routeId > snapshotMaxId) snapshotMaxId = routeId;
+    });
+    return p0BusRouteConfirm({
+      title: p0T('Очистить все маршруты?'),
+      text: p0T('Будет удалено маршрутов: {count}. Номера линий сохранятся.')
+        .replace('{count}', String(count)),
+      okLabel: p0T('Очистить все'),
+      tone: 'danger'
+    }).then(function (ok) {
+      if (!ok || p0BusRouteBusy()) return null;
+      var cleared = false;
+      var token = ++busRoutesRequestSeq;
+      var pending = p0Guard('bus-routes-clear', function () {
+        p0SyncBusRoutesControls();
+        var clearPath = '/api/p0/missions/bus-routes';
+        if (snapshotMaxId >= 1) {
+          clearPath += '?snapshot_max_id=' + encodeURIComponent(String(snapshotMaxId));
+        }
+        return p0Api(clearPath, { method: 'DELETE' }).then(function (data) {
+          if (token !== busRoutesRequestSeq) return;
+          cleared = true;
+          if (data && data.refresh_failed) {
+            var warnMsg = p0T('Операция выполнена, но список не обновился — нажмите «Обновить».');
+            p0BusRoutesNote(warnMsg, 'warn');
+            p0Toast(warnMsg, 'warning');
+            return;
+          }
+          state.busRoutes = p0Array(data, ['routes']);
+          state.busRoutesLoaded = true;
+          state.busRoutesError = null;
+          var removed = Math.max(0, p0Num(data && data.removed, 0));
+          var msg = p0T('Удалено маршрутов: {count}.').replace('{count}', String(removed));
+          p0RenderBusRoutes();
+          p0BusRoutesNote(msg, 'ok');
+          p0Toast(msg, 'success');
+        }).catch(function (err) {
+          if (token !== busRoutesRequestSeq) return;
+          p0BusRoutesFail(err, true);
+        });
+      });
+      p0SyncBusRoutesControls();
+      return pending.then(function (result) {
+        p0SyncBusRoutesControls();
+        if (cleared) p0FocusBusRoutesControl(null);
+        return result;
+      });
+    });
   }
 
   /* ------------------------------------------------------ work config presets */
@@ -6585,6 +6943,14 @@
       missionsConfigRefresh.addEventListener('click', function () { p0LoadMissionsConfig(); });
       missionsConfigRefresh.addEventListener('click', function () { p0LoadMissionPresets(); });
     }
+    var busRoutesRefresh = $('p0-bus-routes-refresh');
+    if (busRoutesRefresh) {
+      busRoutesRefresh.addEventListener('click', function () { p0LoadBusRoutes(); });
+    }
+    var busRoutesClear = $('p0-bus-routes-clear');
+    if (busRoutesClear) {
+      busRoutesClear.addEventListener('click', function () { p0ClearBusRoutes(busRoutesClear); });
+    }
     var missionsSettingsPane = $('pane-mission-settings');
     if (missionsSettingsPane) {
       missionsSettingsPane.addEventListener('input', p0OnMissionsConfigInput);
@@ -7055,6 +7421,10 @@
         p0SaveMissionsConfig(el);
       } else if (action === 'missions-config-retry') {
         p0LoadMissionsConfig();
+      } else if (action === 'bus-routes-retry') {
+        p0LoadBusRoutes();
+      } else if (action === 'bus-route-delete') {
+        p0DeleteBusRoute(el.getAttribute('data-id'), el);
       } else if (action === 'presets-retry') {
         p0LoadRacePresets();
       } else if (action === 'mission-presets-retry') {
@@ -7498,6 +7868,7 @@
     if (state.manifest) p0RenderMods(state.manifest);
     if (state.analyticsSummary) p0RenderAnalytics(state.analyticsSummary, state.analyticsPlayers);
     if (state.missionsLoaded || state.missionsError) p0RenderMissions();
+    if (state.busRoutesLoaded || state.busRoutesError) p0RenderBusRoutes();
     if (state.integritySummary) p0RenderIntegrity(state.integritySummary);
   });
 

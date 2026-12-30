@@ -101,6 +101,8 @@ EVENTS_CAR_PICK_MODE_DEFAULT = 'random'
 # settings.txt.  Vehicle classes are restricted per job type and mod models
 # can be overridden manually when the info.json heuristic misses a van/pickup.
 MISSION_CONFIG_FILE = 'mission_config.txt'
+BUS_ROUTES_FILE = 'bus_routes.txt'
+BUS_ROUTES_ACK_FILE = 'bus_routes_ack.txt'
 MISSION_TAXI_CLASSES_DEFAULT = ('passenger',)
 MISSION_DELIVERY_CLASSES_DEFAULT = ('pickup_van',)
 MISSION_OFFER_TIMEOUT_DEFAULT = 90
@@ -1379,6 +1381,213 @@ def default_mission_config():
 
 def _mission_config_path():
     return os.path.join(_dep.EVENTS_DIR, MISSION_CONFIG_FILE)
+
+
+# --------------------------------------------------------------- bus routes
+# Runtime library shared with KunetskaEvents:
+#   m|<map_key>|<next_line_no>
+#   r|<id>|<map_key>|<line_no>|<kind>|<signature>|<approx>|<created_at>|<uses>|
+#     <dirA>|<distA>|<etaA>|<stopsA>|<dirB>|<distB>|<etaB>|<stopsB>
+# Stops are ``x,y,z,flags,leg_m,label`` records joined with ``;``.
+# ``m|`` (next line numbers) and ``s|`` (high-water id) lines are metadata
+# owned by the server and ignored by the route parser.
+
+
+def _bus_routes_path():
+    return os.path.join(_dep.EVENTS_DIR, 'runtime', BUS_ROUTES_FILE)
+
+
+def _bus_routes_int(raw, low, high):
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(value) or value != int(value):
+        return None
+    value = int(value)
+    if value < low or value > high:
+        return None
+    return value
+
+
+def _bus_routes_number(raw, low, high):
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(value) or value < low or value > high:
+        return None
+    return value
+
+
+def _bus_parse_stops(raw):
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    stops = []
+    for record in raw.split(';'):
+        record = record.strip()
+        if not record:
+            continue
+        parts = record.split(',')
+        if len(parts) < 6:
+            return None
+        for index in (0, 1, 2):
+            if _bus_routes_number(parts[index], -1000000, 1000000) is None:
+                return None
+        if _bus_routes_number(parts[4], 0, 50000) is None:
+            return None
+        flags = parts[3].strip().lower()
+        if not re.fullmatch(r'[smf]+', flags or ''):
+            return None
+        label = ','.join(parts[5:]).strip()
+        if len(label) > 120:
+            label = label[:120]
+        stops.append({'label': label, 'flags': flags})
+    return stops or None
+
+
+def _bus_route_from_line(line):
+    if not isinstance(line, str):
+        return None
+    line = line.rstrip('\r\n')
+    if not line.startswith('r|'):
+        return None
+    parts = line.split('|')
+    if len(parts) != 17:
+        return None
+    rid = _bus_routes_int(parts[1], 1, 1000000000)
+    map_key = parts[2].strip()
+    line_no = _bus_routes_int(parts[3], 1, 999)
+    kind = parts[4].strip()
+    signature = parts[5].strip()
+    approx = _bus_routes_int(parts[6], 0, 1)
+    created_at = _bus_routes_int(parts[7], 0, 1000000000000)
+    uses = _bus_routes_int(parts[8], 0, 1000000000)
+    direction_a = parts[9].strip()
+    distance_a = _bus_routes_number(parts[10], 0, 1000000)
+    eta_a = _bus_routes_number(parts[11], 0, 1000000)
+    direction_b = parts[13].strip()
+    distance_b = _bus_routes_number(parts[14], 0, 1000000)
+    eta_b = _bus_routes_number(parts[15], 0, 1000000)
+    if (rid is None or not map_key or len(map_key) > 200 or line_no is None
+            or kind not in ('linear', 'ring') or not signature or len(signature) > 512
+            or approx is None or created_at is None or uses is None
+            or distance_a is None or eta_a is None
+            or distance_b is None or eta_b is None):
+        return None
+    stops_a = _bus_parse_stops(parts[12])
+    stops_b = _bus_parse_stops(parts[16])
+    if stops_a is None or stops_b is None:
+        return None
+    labels_a = [stop['label'] for stop in stops_a]
+    labels_b = [stop['label'] for stop in stops_b]
+    route_no = str(line_no) + ('К' if kind == 'ring' else '')
+    return {
+        'id': rid,
+        'map_key': map_key,
+        'line_no': line_no,
+        'route_no': route_no,
+        'kind': kind,
+        'approx': approx == 1,
+        'created_at': created_at,
+        'uses': uses,
+        'direction_a': direction_a,
+        'direction_b': direction_b,
+        'distance_a': distance_a,
+        'eta_a': eta_a,
+        'distance_b': distance_b,
+        'eta_b': eta_b,
+        'stops_a_count': len(stops_a),
+        'stops_b_count': len(stops_b),
+        'stops_a': stops_a,
+        'stops_b': stops_b,
+        'labels_a': labels_a,
+        'labels_b': labels_b,
+        'first_a': labels_a[0],
+        'last_a': labels_a[-1],
+        'via_a': labels_a[1:-1],
+        'first_b': labels_b[0],
+        'last_b': labels_b[-1],
+        'via_b': labels_b[1:-1],
+    }
+
+
+def _parse_bus_routes_lines(lines):
+    routes = []
+    seen = set()
+    for line in lines:
+        route = _bus_route_from_line(line)
+        if not route or route['id'] in seen:
+            continue
+        seen.add(route['id'])
+        routes.append(route)
+    routes.sort(key=lambda item: (item['map_key'], item['line_no'], item['id']))
+    return routes
+
+
+def _read_bus_route_lines():
+    with open(_bus_routes_path(), 'r', encoding='utf-8', errors='replace') as handle:
+        return handle.read().splitlines()
+
+
+def load_bus_routes():
+    """Read and sanitize the generated bus route library.
+
+    Missing files mean an empty library; any other read error propagates so
+    callers can report it instead of silently showing zero routes.
+    """
+    try:
+        lines = _read_bus_route_lines()
+    except FileNotFoundError:
+        return []
+    return _parse_bus_routes_lines(lines)
+
+
+def bus_route_line_count():
+    """Count raw ``r|`` lines; missing file means zero, other read errors propagate."""
+    try:
+        lines = _read_bus_route_lines()
+    except FileNotFoundError:
+        return 0
+    return sum(1 for line in lines if line.startswith('r|'))
+
+
+def _bus_routes_ack_path():
+    return os.path.join(_dep.EVENTS_DIR, 'runtime', BUS_ROUTES_ACK_FILE)
+
+
+def load_bus_route_ack(req):
+    """Return the newest ack ``{'status', 'removed'}`` for ``req`` or None.
+
+    Missing ack files mean no confirmation yet. Other read errors propagate so
+    callers can keep polling until the configured timeout.
+    """
+    if not isinstance(req, str) or not req:
+        return None
+    try:
+        with open(_bus_routes_ack_path(), 'r', encoding='utf-8', errors='replace') as handle:
+            lines = handle.read().splitlines()
+    except FileNotFoundError:
+        return None
+    found = None
+    for line in lines:
+        parts = line.strip().split('|')
+        if len(parts) < 3 or parts[0] != req:
+            continue
+        status = parts[1].strip()
+        if status not in ('ok', 'missing', 'error'):
+            continue
+        removed = _bus_routes_int(parts[2], 0, 1000000000)
+        if removed is None:
+            if status == 'ok':
+                continue
+            removed = 0
+        found = {'status': status, 'removed': removed}
+    return found
 
 
 def load_mission_config():

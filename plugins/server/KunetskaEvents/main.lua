@@ -76,6 +76,7 @@ KE.files.PLAYERS_FILE = runtimePath("players.json", "players.json")
 KE.files.MISSION_STATS_FILE = runtimePath("mission_stats.json", "mission_stats.json")
 KE.files.MISSION_ROUTES_FILE = runtimePath("mission_routes.txt", "mission_routes.txt")
 KE.files.BUS_ROUTES_FILE = runtimePath("bus_routes.txt", "bus_routes.txt")
+KE.files.BUS_ROUTES_ACK_FILE = runtimePath("bus_routes_ack.txt", "bus_routes_ack.txt")
 KE.files.MISSION_UID_SALT_FILE = PLUGIN_DIR .. "/mission_uid.salt"
 KE.files.FINISH_FILE = PLUGIN_DIR .. "/finish_point.txt"
 KE.const.NIGHT_TIME = "00:00"
@@ -11385,6 +11386,58 @@ local function processCommandLine(line)
     line = tostring(line or ""):gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if line == "" then return end
 
+    if line == "BUS_ROUTES_RELOAD" then
+        if KE.bus and KE.bus.ensureState and KE.bus.loadRoutes then
+            KE.bus.ensureState()
+            KE.bus.loadRoutes()
+        end
+        return
+    elseif line == "BUS_ROUTES_CLEAR" then
+        if KE.bus and KE.bus.clearRoutes then KE.bus.clearRoutes() end
+        return
+    elseif line:match("^BUS_ROUTES_CLEAR|") then
+        local parts = KE.mission.split(line)
+        local req = parts[2]
+        local reqOk = req ~= nil and #req >= 1 and #req <= 32
+            and req:match("^[%w_%-]+$") ~= nil
+        if #parts ~= 3 or not reqOk then
+            if reqOk and KE.bus and KE.bus.writeAck then
+                KE.bus.writeAck(req, "error", 0)
+            end
+            return
+        end
+        local snap = tonumber(parts[3])
+        if not snap or snap ~= math.floor(snap) or snap < 1 or snap > 1e9 then
+            if KE.bus and KE.bus.writeAck then KE.bus.writeAck(req, "error", 0) end
+            return
+        end
+        if KE.bus and KE.bus.clearRoutes then KE.bus.clearRoutes(math.floor(snap), req) end
+        return
+    elseif line:match("^BUS_ROUTE_DELETE|") then
+        local parts = KE.mission.split(line)
+        local idRaw = parts[2] or ""
+        local req = nil
+        if #parts >= 3 then req = parts[3] end
+        if req ~= nil then
+            local reqOk = #req >= 1 and #req <= 32 and req:match("^[%w_%-]+$") ~= nil
+            if not reqOk then return end
+            if #parts > 3 then
+                if KE.bus and KE.bus.writeAck then KE.bus.writeAck(req, "error", 0) end
+                return
+            end
+        elseif #parts > 2 then
+            return
+        end
+        if KE.bus and KE.bus.deleteRoute then
+            if req ~= nil then
+                KE.bus.deleteRoute(idRaw, req)
+            else
+                KE.bus.deleteRoute(idRaw)
+            end
+        end
+        return
+    end
+
     if not moduleFlags.time and (line:match("^TIME_FREEZE|")
         or line:match("^SET_DAY_LENGTH|") or line == "TIME_SYNC" or line:match("^SET_TIME|")) then
         print(T("[time] Модуль времени выключен", "[time] The time module is off"))
@@ -14830,6 +14883,7 @@ function KE.bus.ensureState()
     state.bus_route_seq = tonumber(state.bus_route_seq) or 0
     state.bus_offer_seq = tonumber(state.bus_offer_seq) or 0
     state.bus_trip_seq = tonumber(state.bus_trip_seq) or 0
+    state.bus_pending_acks = state.bus_pending_acks or {}
 end
 
 function KE.bus.isBusy(pid)
@@ -15062,6 +15116,7 @@ function KE.bus.persistRoutes()
         rows[#rows + 1] = string.format("m|%s|%d", KE.bus.cleanMapKey(mapKey),
             math.floor(tonumber(state.bus_line_next[mapKey]) or 1))
     end
+    rows[#rows + 1] = string.format("s|%d", math.floor(tonumber(state.bus_route_seq) or 0))
     local ids = {}
     for id in pairs(state.bus_routes or {}) do ids[#ids + 1] = id end
     table.sort(ids)
@@ -15089,20 +15144,33 @@ end
 
 function KE.bus.loadRoutes()
     KE.bus.ensureState()
-    state.bus_routes = {}
-    state.bus_route_sigs = {}
-    state.bus_line_next = {}
-    state.bus_route_seq = 0
     local f = io.open(KE.files.BUS_ROUTES_FILE, "r")
-    if not f then return end
+    if not f then return false end
+    local content = f:read("*a")
+    f:close()
+    if type(content) ~= "string" then return false end
+    local routes, sigs, lineNext = {}, {}, {}
+    local fileLineNext = {}
     local maxByMap = {}
-    for line in f:lines() do
+    local highWater, maxId = 0, 0
+    local sawS = false
+    for line in content:gmatch("[^\n]+") do
         line = line:gsub("\r$", "")
         local p = KE.mission.split(line)
         if p[1] == "m" then
             local mapKey = KE.bus.cleanMapKey(p[2] or "")
             local nextNo = finiteNum(p[3], 1, 100000)
-            if nextNo then state.bus_line_next[mapKey] = math.floor(nextNo) end
+            if nextNo then
+                local v = math.floor(nextNo)
+                lineNext[mapKey] = v
+                fileLineNext[mapKey] = v
+            end
+        elseif p[1] == "s" then
+            local seq = finiteNum(p[2], 0, 1e12)
+            if seq then
+                sawS = true
+                if seq > highWater then highWater = math.floor(seq) end
+            end
         elseif p[1] == "r" then
             local id = finiteNum(p[2], 1, 1e9)
             local mapKey = KE.bus.cleanMapKey(p[3] or "")
@@ -15132,21 +15200,255 @@ function KE.bus.loadRoutes()
                             eta = math.floor(etaB + 0.5), stops = stopsB },
                     },
                 }
-                if not state.bus_routes[route.id] then
-                    state.bus_routes[route.id] = route
-                    KE.bus.addSigId(signature, route.id)
-                    if route.id > state.bus_route_seq then state.bus_route_seq = route.id end
+                if not routes[route.id] then
+                    routes[route.id] = route
+                    local v = sigs[signature]
+                    if v == nil then
+                        sigs[signature] = route.id
+                    elseif type(v) == "table" then
+                        local dup = false
+                        for _, x in ipairs(v) do
+                            if x == route.id then dup = true; break end
+                        end
+                        if not dup then v[#v + 1] = route.id end
+                    elseif v ~= route.id then
+                        sigs[signature] = { v, route.id }
+                    end
+                    if route.id > maxId then maxId = route.id end
                     local prev = maxByMap[mapKey] or 0
                     if route.line_no > prev then maxByMap[mapKey] = route.line_no end
                 end
             end
         end
     end
-    f:close()
     for mapKey, maxNo in pairs(maxByMap) do
-        local cur = tonumber(state.bus_line_next[mapKey]) or 1
-        if cur <= maxNo then state.bus_line_next[mapKey] = maxNo + 1 end
+        local cur = tonumber(lineNext[mapKey]) or 1
+        if cur <= maxNo then lineNext[mapKey] = maxNo + 1 end
     end
+    for mapKey, curNo in pairs(state.bus_line_next or {}) do
+        local cur = tonumber(curNo) or 0
+        local loaded = tonumber(lineNext[mapKey]) or 0
+        if cur > loaded then lineNext[mapKey] = cur end
+    end
+    local nextSeq = math.max(highWater, maxId)
+    local curSeq = tonumber(state.bus_route_seq) or 0
+    if curSeq > nextSeq then nextSeq = curSeq end
+    local countersChanged = not sawS
+    if not countersChanged then
+        for mapKey, val in pairs(lineNext) do
+            if fileLineNext[mapKey] ~= val then
+                countersChanged = true
+                break
+            end
+        end
+    end
+    if not countersChanged and nextSeq ~= highWater then countersChanged = true end
+    local oldRoutes, oldSigs = state.bus_routes, state.bus_route_sigs
+    local oldLineNext, oldSeq = state.bus_line_next, state.bus_route_seq
+    state.bus_routes = routes
+    state.bus_route_sigs = sigs
+    state.bus_line_next = lineNext
+    state.bus_route_seq = nextSeq
+    if countersChanged then
+        if not KE.bus.persistRoutes() then
+            state.bus_routes = oldRoutes
+            state.bus_route_sigs = oldSigs
+            state.bus_line_next = oldLineNext
+            state.bus_route_seq = oldSeq
+            return false
+        end
+    end
+    if KE.bus.pruneMissions then KE.bus.pruneMissions() end
+    return true
+end
+
+function KE.bus.pruneMissions()
+    if not moduleFlags.missions then return end
+    local routes = state.bus_routes or {}
+    local pids = {}
+    for pid in pairs(state.bus_missions or {}) do pids[#pids + 1] = pid end
+    table.sort(pids)
+    for _, pid in ipairs(pids) do
+        local m = state.bus_missions and state.bus_missions[pid]
+        if type(m) == "table" and m.stage ~= "active" then
+            if m.stage == "browsing" then
+                local offers = m.offers or {}
+                local kept = {}
+                local changed = false
+                for i = 1, #offers do
+                    local offer = offers[i]
+                    local lineId = offer and offer.line_id
+                    if lineId ~= nil and type(routes[lineId]) == "table" then
+                        kept[#kept + 1] = offer
+                    else
+                        changed = true
+                    end
+                end
+                if changed then
+                    m.offers = kept
+                    KE.bus.sendOffers(pid, m)
+                    if #kept == 0 then
+                        state.bus_missions[pid] = nil
+                        KE.mission.send(pid, "bus_idle|"
+                            .. tostring(math.floor(tonumber(m.shift_trips) or 0)) .. "|"
+                            .. tostring(math.floor(tonumber(m.shift_total) or 0)))
+                    end
+                end
+            end
+            if m.continuation then
+                local contLine = m.continuation.line_id
+                if contLine == nil or type(routes[contLine]) ~= "table" then
+                    m.continuation = nil
+                    KE.mission.send(pid, "bus_continuation|none")
+                end
+            end
+        end
+    end
+end
+
+KE.bus.pruneDeletedRoutes = KE.bus.pruneMissions
+
+KE.bus.writeAckFile = function(content)
+    return KE.mission.writeFileAtomic(KE.files.BUS_ROUTES_ACK_FILE, content) == true
+end
+
+function KE.bus.ackReadLines()
+    local lines = {}
+    local f = io.open(KE.files.BUS_ROUTES_ACK_FILE, "r")
+    if f then
+        for line in f:lines() do
+            local clean = line:gsub("\r$", "")
+            if clean ~= "" then lines[#lines + 1] = clean end
+        end
+        f:close()
+    end
+    return lines
+end
+
+function KE.bus.writeAckBatch(entries)
+    local lines = KE.bus.ackReadLines()
+    for i = 1, #(entries or {}) do lines[#lines + 1] = tostring(entries[i]) end
+    while #lines > 20 do table.remove(lines, 1) end
+    local content = table.concat(lines, "\n")
+    if #lines > 0 then content = content .. "\n" end
+    return KE.bus.writeAckFile(content) == true
+end
+
+function KE.bus.flushAcks()
+    local pending = state.bus_pending_acks
+    if type(pending) ~= "table" or #pending == 0 then return true end
+    for _ = 1, 3 do
+        if KE.bus.writeAckBatch(pending) then
+            state.bus_pending_acks = {}
+            return true
+        end
+    end
+    return false
+end
+
+function KE.bus.writeAck(req, status, removed)
+    local id = tostring(req or "")
+    if #id < 1 or #id > 32 or not id:match("^[%w_%-]+$") then return false end
+    local st = tostring(status or "")
+    if st ~= "ok" and st ~= "missing" and st ~= "error" then st = "error" end
+    local n = math.floor(tonumber(removed) or 0)
+    if n < 0 then n = 0 end
+    KE.bus.ensureState()
+    state.bus_pending_acks = state.bus_pending_acks or {}
+    local entry = id .. "|" .. st .. "|" .. tostring(n)
+    local batch = {}
+    for i = 1, #state.bus_pending_acks do batch[#batch + 1] = state.bus_pending_acks[i] end
+    batch[#batch + 1] = entry
+    for _ = 1, 3 do
+        if KE.bus.writeAckBatch(batch) then
+            state.bus_pending_acks = {}
+            return true
+        end
+    end
+    state.bus_pending_acks[#state.bus_pending_acks + 1] = entry
+    return false
+end
+
+function KE.bus.deleteRoute(routeId, req)
+    KE.bus.ensureState()
+    local hasReq = req ~= nil
+    local id = tonumber(routeId)
+    if not id or id ~= math.floor(id) or id < 1 or id > 1e9 then
+        if hasReq then KE.bus.writeAck(req, "missing", 0) end
+        return false
+    end
+    id = math.floor(id)
+    local route = state.bus_routes[id]
+    if type(route) ~= "table" then
+        if hasReq then KE.bus.writeAck(req, "missing", 0) end
+        return false
+    end
+    local sig = route.signature
+    state.bus_routes[id] = nil
+    if sig and sig ~= "" then KE.bus.removeSigId(sig, id) end
+    if not KE.bus.persistRoutes() then
+        state.bus_routes[id] = route
+        if sig and sig ~= "" then KE.bus.addSigId(sig, id) end
+        if hasReq then KE.bus.writeAck(req, "error", 0) end
+        return false
+    end
+    KE.bus.pruneMissions()
+    if hasReq then KE.bus.writeAck(req, "ok", 1) end
+    return true
+end
+
+function KE.bus.clearRoutes(snapshotMaxId, req)
+    KE.bus.ensureState()
+    local hasReq = req ~= nil
+    local snap = nil
+    if snapshotMaxId ~= nil then
+        local n = tonumber(snapshotMaxId)
+        if not n or n ~= math.floor(n) or n < 1 or n > 1e9 then
+            if hasReq then KE.bus.writeAck(req, "error", 0) end
+            return false
+        end
+        snap = math.floor(n)
+    end
+    local oldRoutes, oldSigs = state.bus_routes, state.bus_route_sigs
+    local keptRoutes, keptIds = {}, {}
+    local removed = 0
+    if snap == nil then
+        for _, r in pairs(oldRoutes) do
+            if type(r) == "table" then removed = removed + 1 end
+        end
+        state.bus_routes = {}
+        state.bus_route_sigs = {}
+    else
+        for id, r in pairs(oldRoutes) do
+            if type(r) == "table" then
+                local rid = tonumber(r.id) or tonumber(id) or 0
+                if rid > snap then
+                    keptRoutes[id] = r
+                    keptIds[#keptIds + 1] = id
+                else
+                    removed = removed + 1
+                end
+            end
+        end
+        table.sort(keptIds)
+        state.bus_routes = keptRoutes
+        state.bus_route_sigs = {}
+        for _, id in ipairs(keptIds) do
+            local r = keptRoutes[id]
+            if type(r) == "table" and r.signature and r.signature ~= "" then
+                KE.bus.addSigId(r.signature, r.id)
+            end
+        end
+    end
+    if not KE.bus.persistRoutes() then
+        state.bus_routes = oldRoutes
+        state.bus_route_sigs = oldSigs
+        if hasReq then KE.bus.writeAck(req, "error", 0) end
+        return false
+    end
+    KE.bus.pruneMissions()
+    if hasReq then KE.bus.writeAck(req, "ok", removed) end
+    return true
 end
 
 function KE.bus.signature(route)
@@ -15849,6 +16151,7 @@ function KE.bus.findOffer(m, offerId)
 end
 
 function KE.bus.tick()
+    if KE.bus.flushAcks then KE.bus.flushAcks() end
     if not moduleFlags.missions then return end
     KE.bus.ensureState()
     local toCancel = {}

@@ -1954,9 +1954,13 @@
   min-height: 0;
   flex: 1 1 auto;
 }
+/* Work screen grows to its content instead of scrolling inside a fixed slot. */
+.kl-root.kl-work { height: auto; overflow: visible; }
+.kl-root.kl-work.kl-zoom-120 { height: auto; }
+.kl-root.kl-work .kl-work-content, .kl-root.kl-work .kl-work-idle { flex: 0 0 auto; }
 .kl-screen--work {
   gap: 0.4rem;
-  overflow-y: auto;
+  overflow: visible;
 }
 .kl-work-content {
   display: flex;

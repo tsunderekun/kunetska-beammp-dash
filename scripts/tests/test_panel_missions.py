@@ -1965,6 +1965,9 @@ window.api = function (path, options) {
       module_enabled: true, pending_restart: false
     })
   }
+  if (path === '/api/p0/missions/bus-routes') {
+    return Promise.resolve({ success: true, routes: [] })
+  }
   if (path === '/api/p0/missions/presets') {
     return Promise.resolve({ success: true, presets: [] })
   }
@@ -1980,11 +1983,13 @@ eval(fs.readFileSync(process.argv[2], 'utf8'))
 const P0 = window.P0
 ;(async function () {
   await P0.onShowMissions()
-  assert.deepStrictEqual(calls, ['/api/p0/missions?limit=50'])
+  assert.deepStrictEqual(calls, ['/api/p0/missions?limit=50', '/api/p0/missions/bus-routes'])
   assert.strictEqual(P0._state.busy.missions, undefined)
+  assert.strictEqual(P0._state.busy['bus-routes'], undefined)
   await P0.onShowMissionSettings()
   assert.deepStrictEqual(calls, [
     '/api/p0/missions?limit=50',
+    '/api/p0/missions/bus-routes',
     '/api/p0/missions/presets',
     '/api/p0/missions/config'
   ])

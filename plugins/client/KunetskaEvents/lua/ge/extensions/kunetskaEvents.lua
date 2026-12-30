@@ -4844,6 +4844,32 @@ end
 
 -- Travel direction at a race point: the route segment there, otherwise the
 -- car's heading. The ring marker needs it, or the hoop lies flat on the road.
+M._busStopDir = function(b, idx)
+    if type(b) ~= "table" or type(b.stops) ~= "table" then return nil end
+    local n = #b.stops
+    if n < 2 then return nil end
+    local i = tonumber(idx) or tonumber(b.stopIndex) or 1
+    i = math.max(1, math.min(n, math.floor(i)))
+    local a, c
+    if i >= n then
+        a, c = b.stops[i - 1], b.stops[i]
+    else
+        a, c = b.stops[i], b.stops[i + 1]
+    end
+    if type(a) ~= "table" or type(c) ~= "table" then return nil end
+    local dx = (tonumber(c.x) or 0) - (tonumber(a.x) or 0)
+    local dy = (tonumber(c.y) or 0) - (tonumber(a.y) or 0)
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len <= 0.01 then return nil end
+    return vec3(dx / len, dy / len, 0)
+end
+
+M._busMarkerDir = function(b, target)
+    local dir = M._busStopDir(b, b and b.stopIndex)
+    if dir then return dir end
+    return M._markerDir(target)
+end
+
 M._markerDir = function(pos)
     local route = M._racePath and M._racePath.route
     if route and #route > 1 and pos then
@@ -4953,9 +4979,9 @@ M._markerSync = function(force)
         local t = bus.target
         local key = string.format("%.1f|%.1f|%.1f", t.x, t.y, t.z)
         if key ~= st.busKey then
-            st.bus = st.bus or M._markerCreate("ringMarker")
+            st.bus = st.bus or M._markerCreate("sideColumnMarker")
             if st.bus then
-                M._markerApply(st.bus, t, 8, "final", M._markerDir(t), { 0.95, 0.62, 0.13 })
+                M._markerApply(st.bus, t, 15, "default", M._busMarkerDir(bus, t), { 0.95, 0.62, 0.13 })
                 st.busKey = key
             end
         end
@@ -9948,31 +9974,20 @@ M._resetMission()
 M._missionPoiName = function(px, py, pz)
     local name = ""
     pcall(function()
-        if not (gameplay_rawPois and gameplay_rawPois.getRawPoiListByLevel
-                and getCurrentLevelIdentifier) then return end
-        local list = gameplay_rawPois.getRawPoiListByLevel(getCurrentLevelIdentifier()) or {}
+        local list = M._busCollectPois and M._busCollectPois() or {}
         local bestD = 150 * 150
-        local raw = ""
-        for _, poi in ipairs(list) do
-            local bm = poi and poi.markerInfo and poi.markerInfo.bigmapMarker
-            if bm and bm.pos and bm.name and tostring(bm.name) ~= "" then
-                local dx, dy = bm.pos.x - px, bm.pos.y - py
+        local qx, qy = tonumber(px) or 0, tonumber(py) or 0
+        for _, p in ipairs(list) do
+            local label = p.label
+            if type(label) == "string" and label ~= "" and p.inherited ~= true then
+                local dx = (tonumber(p.x) or 0) - qx
+                local dy = (tonumber(p.y) or 0) - qy
                 local d = dx * dx + dy * dy
                 if d < bestD then
                     bestD = d
-                    raw = tostring(bm.name)
+                    name = label
                 end
             end
-        end
-        if raw == "" then return end
-        -- POI names are often localization keys (levels.* / ui.*), not display text.
-        if raw:find("%.") and type(_tr) == "function" then
-            local ok, translated = pcall(_tr, raw)
-            if ok and type(translated) == "string" and translated ~= "" and translated ~= raw then
-                name = translated
-            end
-        else
-            name = raw
         end
     end)
     name = name:gsub("[|\r\n]", " ")
@@ -11296,6 +11311,8 @@ M._busNewState = function(shiftTrips, shiftTotal, capacity)
         lastHudEmitAt = 0, routeRequests = 0, routeAttempts = 0,
         continuationDeadline = nil,
         browsing = false, target = nil, damageSeq = 0,
+        teleportTrip = nil, teleportVehId = nil, teleportGraceUntil = 0, teleportRetryAt = 0,
+        teleportPending = false, teleportPendingTrip = nil, teleportPendingPrevTrip = nil,
     }
 end
 
@@ -11324,6 +11341,159 @@ end
 M._busSyncNav = function(b)
     if type(b) == "table" then M._busSyncTarget(b) end
     if M._updateActiveGpsTarget then pcall(M._updateActiveGpsTarget) end
+end
+
+M._busTeleportBlocked = function()
+    local r = M._race
+    if type(r) == "table" then
+        if r.raceActive == true or r.finishPos ~= nil or r.localFinished == true then
+            return true
+        end
+    end
+    if M._raceFormatKey == "duel" and M._racePath and M._racePath.route ~= nil then
+        return true
+    end
+    return false
+end
+
+M._busTeleportToStart = function(b)
+    if type(b) ~= "table" or type(b.stops) ~= "table" then return false end
+    local stop = b.stops[1]
+    if type(stop) ~= "table" then return false end
+    local x, y, z = tonumber(stop.x), tonumber(stop.y), tonumber(stop.z or 0)
+    if not (x and y and z) then return false end
+    if M._busTeleportBlocked() then return false end
+    local veh = nil
+    pcall(function()
+        if be and be.getPlayerVehicle then veh = be:getPlayerVehicle(0) end
+    end)
+    if not veh then return false end
+    local vehId = nil
+    if M._missionVehId then
+        pcall(function() vehId = M._missionVehId(veh) end)
+    end
+    if b.teleportVehId == nil then
+        b.teleportVehId = vehId
+    elseif vehId ~= nil and b.teleportVehId ~= vehId then
+        b.teleportTrip = b.tripId
+        return true
+    end
+    local function distToStop()
+        local pos = nil
+        if veh.getPosition then
+            pcall(function() pos = veh:getPosition() end)
+        end
+        if pos == nil then return nil end
+        local px, py, pz = tonumber(pos.x), tonumber(pos.y), tonumber(pos.z)
+        if not (px and py and pz) then return nil end
+        local dx, dy, dz = px - x, py - y, pz - z
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    local before = distToStop()
+    if before and before <= 6 then
+        b.teleportTrip = b.tripId
+        return true
+    end
+    local dir = nil
+    local nextStop = b.stops[2]
+    if type(nextStop) == "table" then
+        local dx = (tonumber(nextStop.x) or x) - x
+        local dy = (tonumber(nextStop.y) or y) - y
+        local len = math.sqrt(dx * dx + dy * dy)
+        if len > 0.01 then dir = vec3(dx / len, dy / len, 0) end
+    end
+    if not dir and veh.getDirectionVector then
+        pcall(function()
+            local d = veh:getDirectionVector()
+            if d then
+                local len = math.sqrt((tonumber(d.x) or 0) ^ 2 + (tonumber(d.y) or 0) ^ 2)
+                if len > 0.01 then
+                    dir = vec3((tonumber(d.x) or 0) / len, (tonumber(d.y) or 0) / len, 0)
+                end
+            end
+        end)
+    end
+    if not dir then dir = vec3(0, 1, 0) end
+    local rot = quatFromDir(dir, vec3(0, 0, 1))
+    local attempted = false
+    local hardFail = false
+    if spawn and spawn.safeTeleport then
+        local okCall, res = pcall(spawn.safeTeleport, veh, vec3(x, y, z), rot, nil, nil, nil, nil, false)
+        if okCall and res == false then
+            hardFail = true
+        elseif okCall then
+            attempted = true
+        end
+    end
+    if not attempted and not hardFail then
+        pcall(function()
+            veh:setPositionRotation(x, y, z + 0.8, rot.x, rot.y, rot.z, rot.w or 1)
+        end)
+        attempted = true
+    end
+    if not attempted then return false end
+    local after = distToStop()
+    if not after or after > 10 then return false end
+    pcall(function()
+        if veh.queueLuaCommand then
+            veh:queueLuaCommand("if v and v.setVelocity then v:setVelocity(vec3(0,0,0)) end")
+        end
+    end)
+    pcall(function()
+        if veh.applyClusterVelocityScaleAdd then
+            local refNode = (veh.getRefNodeId and veh:getRefNodeId()) or 0
+            veh:applyClusterVelocityScaleAdd(refNode, 0, 0, 0, 0)
+        end
+    end)
+    local now = os.clock()
+    b.teleportGraceUntil = now + 2.0
+    b.dmgPrev = nil
+    b.serviceBaseline = false
+    b.lastDmgCheckAt = 0
+    b.lastVel = nil
+    b.lastPos = nil
+    b.sharp = 0
+    b.sharpCalmAt = nil
+    b.lastSharpReportAt = now
+    b.distanceNext = 0
+    b.routeDistKey = nil
+    b.routeDistAt = 0
+    b.arriveSent = false
+    b.arriveSentAt = nil
+    b.skipSent = nil
+    b.lastCheckAt = 0
+    b.teleportTrip = b.tripId
+    M._busSyncNav(b)
+    return true
+end
+
+M._busConsumeTeleportPending = function(b, tripId)
+    if type(b) ~= "table" then return end
+    local id = tostring(tripId or "")
+    if id == "" then return end
+    if b.teleportPending == true and id ~= tostring(b.teleportPendingPrevTrip or "") then
+        b.teleportPendingTrip = id
+        b.teleportPending = false
+        b.teleportPendingPrevTrip = nil
+    end
+end
+
+M._busMaybeTeleportStart = function(b, fromTick)
+    if type(b) ~= "table" or not b.active then return end
+    local tripId = tostring(b.tripId or "")
+    if tripId == "" or b.teleportTrip == tripId then return end
+    if b.teleportPendingTrip ~= tripId then return end
+    if tonumber(b.stopIndex) ~= 1 or b.phase ~= "to_stop" or b.serviceStarted then return end
+    local now = os.clock()
+    if fromTick and (b.teleportRetryAt or 0) <= 0 then return end
+    if now < (b.teleportRetryAt or 0) then return end
+    if M._busTeleportToStart(b) then
+        b.teleportTrip = tripId
+        b.teleportPendingTrip = nil
+        b.teleportRetryAt = 0
+    else
+        b.teleportRetryAt = now + 1.0
+    end
 end
 
 M._busDummyClear = function(b)
@@ -11771,6 +11941,9 @@ M._busHandleOffers = function(p)
     if #offers == 0 then
         b.offers = {}
         b.browsing = false
+        b.teleportPending = false
+        b.teleportPendingTrip = nil
+        b.teleportPendingPrevTrip = nil
         return true
     end
     b.offers = offers
@@ -11787,12 +11960,17 @@ M._busHandleStart = function(p)
     if sameTrip then
         b = old
     else
+        local pending = old.teleportPending == true
+        local pendingPrev = old.teleportPendingPrevTrip
         M._busCleanupVisual(old)
         b = M._busNewState(old.shiftTrips, old.shiftTotal, old.capacity)
+        b.teleportPending = pending
+        b.teleportPendingPrevTrip = pendingPrev
         M._bus = b
     end
     b.active = true
     b.tripId = tripId
+    if M._busConsumeTeleportPending then M._busConsumeTeleportPending(b, tripId) end
     b.lineId = tostring(p[3] or "")
     b.lineNo = tostring(p[4] or "")
     b.kind = tostring(p[5] or "linear")
@@ -11886,6 +12064,8 @@ M._busHandleState = function(p)
     if tostring(p[22] or "") == "1" or phase == "service" or stopIndex > 1 then
         b.serviceStarted = true
     end
+    if M._busConsumeTeleportPending then M._busConsumeTeleportPending(b, b.tripId) end
+    if M._busMaybeTeleportStart then M._busMaybeTeleportStart(b) end
     b.browsing = false
     M._busSyncNav(b)
     return true
@@ -11961,6 +12141,13 @@ M._busHandleResult = function(p)
     b.routeDistAt = 0
     b.distanceNext = 0
     b.doorLastPhase = nil
+    b.teleportTrip = nil
+    b.teleportVehId = nil
+    b.teleportGraceUntil = 0
+    b.teleportRetryAt = 0
+    b.teleportPending = false
+    b.teleportPendingTrip = nil
+    b.teleportPendingPrevTrip = nil
     M._busSyncNav(b)
     return true
 end
@@ -12072,6 +12259,13 @@ M._busHandleCancel = function(p)
     b.distanceNext = 0
     b.seq = -1
     b.doorLastPhase = nil
+    b.teleportTrip = nil
+    b.teleportVehId = nil
+    b.teleportGraceUntil = 0
+    b.teleportRetryAt = 0
+    b.teleportPending = false
+    b.teleportPendingTrip = nil
+    b.teleportPendingPrevTrip = nil
     M._busSyncNav(b)
     return true
 end
@@ -12080,6 +12274,9 @@ M._busHandleError = function(p)
     local b = M._busEnsure()
     b.error = { code = tostring(p[2] or ""), detail = tostring(p[3] or "") }
     b.browsing = false
+    b.teleportPending = false
+    b.teleportPendingTrip = nil
+    b.teleportPendingPrevTrip = nil
     return true
 end
 
@@ -12095,36 +12292,110 @@ M._busTranslate = function(raw)
     return s
 end
 
+M._busNameIndex = function(list, radius)
+    local cell = tonumber(radius) or 250
+    if cell <= 0 then cell = 250 end
+    local buckets = {}
+    for _, p in ipairs(list or {}) do
+        local label = p.label
+        if type(label) == "string" and label ~= "" and p.inherited ~= true then
+            local x, y = tonumber(p.x), tonumber(p.y)
+            if x and y then
+                local key = math.floor(x / cell) .. ":" .. math.floor(y / cell)
+                local b = buckets[key]
+                if not b then b = {}; buckets[key] = b end
+                b[#b + 1] = { x = x, y = y, z = tonumber(p.z), label = label }
+            end
+        end
+    end
+    return { cell = cell, buckets = buckets }
+end
+
+M._busNearestName = function(index, x, y, z)
+    if type(index) ~= "table" or type(index.buckets) ~= "table" then return "" end
+    local cell = tonumber(index.cell) or 250
+    local radius2 = cell * cell
+    local cx, cy = math.floor(x / cell), math.floor(y / cell)
+    local qz = tonumber(z)
+    local best, bestD = nil, nil
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local b = index.buckets[(cx + dx) .. ":" .. (cy + dy)]
+            if b then
+                for _, e in ipairs(b) do
+                    if qz ~= nil and e.z ~= nil and math.abs(e.z - qz) > 30 then
+                        -- height mismatch: not the same place
+                    else
+                        local ex, ey = e.x - x, e.y - y
+                        local d = ex * ex + ey * ey
+                        if d <= radius2 and (not best
+                            or d < bestD - 1e-6
+                            or (math.abs(d - bestD) <= 1e-6 and e.label < best)) then
+                            bestD = d
+                            best = e.label
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best or ""
+end
+
 M._busCollectPois = function()
     local out = {}
     pcall(function()
         if not (gameplay_rawPois and gameplay_rawPois.getRawPoiListByLevel
                 and getCurrentLevelIdentifier) then return end
         local list = gameplay_rawPois.getRawPoiListByLevel(getCurrentLevelIdentifier()) or {}
-        for idx, poi in ipairs(list) do
-            if type(poi) == "table" then
-                local mi = poi.markerInfo or {}
-                local data = poi.data or mi.data or (mi.missionMarker and mi.missionMarker.data) or {}
-                if type(data) ~= "table" then data = {} end
-                if data.type == nil and data.missionId == nil then
-                    local mt = mi.missionMarker or {}
-                    if mt.missionId ~= nil then data.missionId = mt.missionId end
-                    if data.missionId ~= nil then data.type = "mission" end
+        for _, poi in ipairs(list) do
+            local poiType = type(poi)
+            if poi ~= nil and (poiType == "table" or poiType == "userdata" or poiType == "cdata") then
+                local okMi, mi0 = pcall(function() return poi.markerInfo end)
+                local mi = (okMi and type(mi0) == "table") and mi0 or {}
+                local okD, d0 = pcall(function() return poi.data end)
+                local data = (okD and type(d0) == "table") and d0 or nil
+                if not data then
+                    local okMD, md = pcall(function() return mi.data end)
+                    data = (okMD and type(md) == "table") and md or nil
                 end
+                local mt = type(mi.missionMarker) == "table" and mi.missionMarker or nil
+                if not data and mt then
+                    local okMT, mtData = pcall(function() return mt.data end)
+                    data = (okMT and type(mtData) == "table") and mtData or nil
+                end
+                data = data or {}
+                local missionId = data.missionId
+                if missionId == nil and mt then missionId = mt.missionId end
+                if missionId == nil and mt and type(mt.data) == "table" then
+                    missionId = mt.data.missionId
+                end
+                if missionId == nil then
+                    local okPI, pid = pcall(function() return poi.missionId end)
+                    if okPI then missionId = pid end
+                end
+                local dataType = data.type
+                if dataType == nil and missionId ~= nil then dataType = "mission" end
                 local posX, posY, posZ = nil, nil, nil
                 local rawName = nil
                 local priority = 0
                 local function take(marker, weight)
-                    if type(marker) ~= "table" then return end
-                    local p = marker.pos
-                    if posX == nil and type(p) == "table" then
-                        local x, y, z = M._busNum(p.x, nil), M._busNum(p.y, nil), M._busNum(p.z, nil)
-                        if x and y and z then posX, posY, posZ = x, y, z end
-                    end
-                    if (rawName == nil or rawName == "")
-                        and marker.name ~= nil and tostring(marker.name) ~= "" then
-                        rawName = tostring(marker.name)
-                    end
+                    if marker == nil then return end
+                    local mk = type(marker)
+                    if mk ~= "table" and mk ~= "userdata" and mk ~= "cdata" then return end
+                    pcall(function()
+                        local p = marker.pos
+                        if posX == nil and p ~= nil then
+                            local x, y, z = M._busNum(p.x, nil), M._busNum(p.y, nil),
+                                M._busNum(p.z, nil)
+                            if x and y and z then posX, posY, posZ = x, y, z end
+                        end
+                        local nm = marker.name
+                        if (rawName == nil or rawName == "")
+                            and nm ~= nil and tostring(nm) ~= "" then
+                            rawName = tostring(nm)
+                        end
+                    end)
                     if weight and weight > priority then priority = weight end
                 end
                 take(mi.gasStationMarker, 4)
@@ -12134,26 +12405,31 @@ M._busCollectPois = function()
                 take(mi.crawlMarker, 2)
                 take(mi.bigmapMarker, 1)
                 take(mi.walkingMarker, 1)
-                if posX == nil and type(poi.pos) == "table" then
-                    local x, y, z = M._busNum(poi.pos.x, nil), M._busNum(poi.pos.y, nil),
-                        M._busNum(poi.pos.z, nil)
-                    if x and y and z then posX, posY, posZ = x, y, z end
+                if posX == nil then
+                    pcall(function()
+                        local p = poi.pos
+                        if p ~= nil then
+                            local x, y, z = M._busNum(p.x, nil), M._busNum(p.y, nil),
+                                M._busNum(p.z, nil)
+                            if x and y and z then posX, posY, posZ = x, y, z end
+                        end
+                    end)
                 end
                 if posX ~= nil then
                     local name = ""
                     if rawName ~= nil and tostring(rawName) ~= "" then
                         name = M._busTruncateLabel(M._busCleanText(M._busTranslate(rawName)))
                     end
-                    if name == "" and type(data) == "table" and data.type == "mission"
-                        and data.missionId ~= nil then
+                    if dataType == "mission" and missionId ~= nil then
                         pcall(function()
                             local mod = gameplay_missions_missions
                                 or (extensions and extensions.gameplay_missions_missions)
                             if mod and mod.getMissionById then
-                                local mission = mod.getMissionById(data.missionId)
+                                local mission = mod.getMissionById(missionId)
                                 if mission and mission.name ~= nil then
-                                    name = M._busTruncateLabel(
+                                    local mn = M._busTruncateLabel(
                                         M._busCleanText(M._busTranslate(mission.name)))
+                                    if mn ~= "" then name = mn end
                                 end
                             end
                         end)
@@ -12162,11 +12438,24 @@ M._busCollectPois = function()
                         x = posX, y = posY, z = posZ,
                         label = name, emptyLabel = (name == ""),
                         priority = priority, source = "poi",
+                        inherited = false,
                     }
                 end
             end
         end
     end)
+    local sourceIndex = M._busNameIndex(out, 250)
+    for _, c in ipairs(out) do
+        if c.label == nil or c.label == "" then
+            local best = M._busNearestName(sourceIndex,
+                tonumber(c.x) or 0, tonumber(c.y) or 0, tonumber(c.z))
+            if best ~= "" then
+                c.label = best
+                c.emptyLabel = false
+                c.inherited = true
+            end
+        end
+    end
     return out
 end
 
@@ -12179,11 +12468,11 @@ M._busDedupStops = function(list, radius)
         end
     end
     table.sort(sorted, function(a, b)
-        local pa, pb = tonumber(a.priority) or 0, tonumber(b.priority) or 0
-        if pa ~= pb then return pa > pb end
         local ea = (a.label == nil or a.label == "") and 1 or 0
         local eb = (b.label == nil or b.label == "") and 1 or 0
         if ea ~= eb then return ea < eb end
+        local pa, pb = tonumber(a.priority) or 0, tonumber(b.priority) or 0
+        if pa ~= pb then return pa > pb end
         return (a._order or 0) < (b._order or 0)
     end)
     local out = {}
@@ -12277,9 +12566,21 @@ M._busBindToRoad = function(c)
     }
 end
 
-M._busRoadFallback = function(origin)
+M._busRoadFallback = function(origin, pois)
     local out = {}
     local seen = {}
+    local names = pois
+    if type(names) ~= "table" then names = nil end
+    if names == nil and M._busCollectPois then
+        local ok, list = pcall(M._busCollectPois)
+        if ok and type(list) == "table" then names = list end
+    end
+    local nameIndex = M._busNameIndex(names or {}, 250)
+    local function nearbyLabel(x, y, z)
+        local best = M._busNearestName(nameIndex, x, y, z)
+        if best ~= "" then return M._busTruncateLabel(M._busCleanText(best)) end
+        return ""
+    end
     local function collect(minD, maxD, strict, preferAsphalt, ignoreComp)
         local roads = {}
         pcall(function()
@@ -12293,13 +12594,7 @@ M._busRoadFallback = function(origin)
                     local key = string.format("%.0f:%.0f", x, y)
                     if not seen[key] then
                         seen[key] = true
-                        local label = ""
-                        if M._missionPoiName then
-                            local ok, res = pcall(M._missionPoiName, x, y, z)
-                            if ok and type(res) == "string" and res ~= "" then
-                                label = M._busTruncateLabel(M._busCleanText(res))
-                            end
-                        end
+                        local label = nearbyLabel(x, y, z)
                         out[#out + 1] = {
                             x = x, y = y, z = z,
                             label = label, emptyLabel = (label == ""),
@@ -12323,64 +12618,82 @@ M._busRoadFallback = function(origin)
     return out
 end
 
-M._busSelectStops = function(list, start, minStops, maxStops, sep, maxRadius)
-    local others = {}
-    for _, c in ipairs(list or {}) do
-        if c ~= start then
-            local d0 = M._busStraight(start, c)
-            if d0 > 1 then others[#others + 1] = c end
-        end
+M._busInsertionOrders = function(start, pool, maxCount, sep, maxRadius)
+    local orders = { [1] = { start } }
+    local seq = { start }
+    local used = { [start] = true }
+    local count = 1
+    local function named(c)
+        return type(c.label) == "string" and c.label ~= ""
     end
-    local function attempt(minSep)
-        local sel = { start }
-        local used = {}
-        while #sel < maxStops do
-            local best, bestScore = nil, -1
-            for _, c in ipairs(others) do
-                if not used[c] then
-                    local minD = nil
-                    for _, s in ipairs(sel) do
-                        local d = M._busStraight2D(c, s)
-                        if not minD or d < minD then minD = d end
-                    end
-                    if minD and minD >= minSep and minD > bestScore then
-                        local dStart = M._busStraight2D(c, start)
-                        if (not maxRadius) or dStart <= maxRadius then
-                            best = c
-                            bestScore = minD
+    local function sepOk(c)
+        for i = 1, #seq do
+            if M._busStraight2D(c, seq[i]) < sep then return false end
+        end
+        return true
+    end
+    while count < maxCount do
+        local bestC, bestPos, bestCost = nil, nil, nil
+        for _, c in ipairs(pool or {}) do
+            if c ~= start and not used[c] then
+                local dStart = M._busStraight2D(c, start)
+                if (not maxRadius or dStart <= maxRadius) and sepOk(c) then
+                    for pos = 2, #seq + 1 do
+                        local prev, nxt = seq[pos - 1], seq[pos]
+                        local cost
+                        if not nxt then
+                            cost = M._busStraight2D(prev, c)
+                        else
+                            cost = M._busStraight2D(prev, c) + M._busStraight2D(c, nxt)
+                                - M._busStraight2D(prev, nxt)
+                        end
+                        if not bestCost or cost < bestCost - 1e-6 then
+                            bestC, bestPos, bestCost = c, pos, cost
+                        elseif math.abs(cost - bestCost) <= 1e-6 and named(c)
+                            and not named(bestC) then
+                            bestC, bestPos, bestCost = c, pos, cost
                         end
                     end
                 end
             end
-            if not best then break end
-            sel[#sel + 1] = best
-            used[best] = true
         end
-        return sel
+        if not bestC then break end
+        table.insert(seq, bestPos, bestC)
+        used[bestC] = true
+        count = count + 1
+        local snap = {}
+        for i = 1, #seq do snap[i] = seq[i] end
+        orders[count] = snap
     end
-    local sel = attempt(sep)
-    if #sel < minStops then
-        local s2 = attempt(sep * 0.5)
-        if #s2 > #sel then sel = s2 end
-    end
-    if #sel < minStops then
-        local extra = {}
-        for _, c in ipairs(others) do
-            local inSel = false
-            for _, s in ipairs(sel) do
-                if s == c then inSel = true; break end
+    return orders
+end
+
+M._busSelectStops = function(list, start, minStops, maxStops, sep, maxRadius)
+    local ranked = {}
+    for i, c in ipairs(list or {}) do
+        if c ~= start then
+            local d0 = M._busStraight(start, c)
+            if d0 > 1 then
+                ranked[#ranked + 1] = {
+                    c = c, d = d0, idx = i,
+                    named = (type(c.label) == "string" and c.label ~= "") and 0 or 1,
+                }
             end
-            if not inSel then
-                extra[#extra + 1] = { c = c, d = M._busStraight2D(c, start) }
-            end
-        end
-        table.sort(extra, function(a, b) return a.d < b.d end)
-        for _, e in ipairs(extra) do
-            if #sel >= minStops then break end
-            sel[#sel + 1] = e.c
         end
     end
-    return sel
+    table.sort(ranked, function(a, b)
+        if math.abs(a.d - b.d) > 1e-6 then return a.d < b.d end
+        if a.named ~= b.named then return a.named < b.named end
+        return a.idx < b.idx
+    end)
+    local pool = { start }
+    for i = 1, math.min(#ranked, 20) do pool[#pool + 1] = ranked[i].c end
+    local orders = M._busInsertionOrders(start, pool, maxStops, sep, maxRadius)
+    local best = { start }
+    for k = 2, maxStops do
+        if orders[k] then best = orders[k] else break end
+    end
+    return best
 end
 
 M._busPairDist = function(mode, a, b)
@@ -12667,6 +12980,97 @@ M._busSendLine = function(line)
     return ok
 end
 
+M._busLabelOrder = function(order)
+    local out = {}
+    for i, st in ipairs(order or {}) do
+        local empty = (st.label == nil or st.label == "")
+        local label = empty and M._busSanitizeLabel("", i)
+            or M._busSanitizeLabel(st.label, i)
+        out[#out + 1] = {
+            x = st.x, y = st.y, z = st.z,
+            label = label, emptyLabel = empty,
+        }
+    end
+    return out
+end
+
+M._busPlanCompact = function(pool, start, minStops, maxStops, sep, maxRadius, mode, maxDist)
+    local orders = M._busInsertionOrders(start, pool, maxStops, sep, maxRadius)
+    local validEntries = {}
+    local lastWhy = "no_route"
+    local overLimit = false
+    local detourLimit = (mode == "poi") and 1.7 or 2.0
+    for k = 2, maxStops do
+        local raw = orders[k]
+        if raw and #raw == k then
+            local ordered = M._busOrderStops(raw, mode)
+            if ordered then
+                local labeled = M._busLabelOrder(ordered)
+                local line, why = M._busTryBuildRoute("linear", labeled, mode, maxDist)
+                if line then
+                    local total = math.max(tonumber(line.distA) or 0, tonumber(line.distB) or 0)
+                    local chain = 0
+                    for i = 1, #labeled - 1 do
+                        chain = chain + M._busStraight(labeled[i], labeled[i + 1])
+                    end
+                    local ratio = total / math.max(chain, 1)
+                    if k == 2 or ratio <= detourLimit then
+                        local entry = {
+                            k = k, order = labeled, line = line,
+                            total = total, ratio = ratio,
+                        }
+                        local old = validEntries[k]
+                        if not old or entry.total < old.total - 1e-6
+                            or (math.abs(entry.total - old.total) <= 1e-6 and entry.ratio < old.ratio) then
+                            validEntries[k] = entry
+                        end
+                    else
+                        overLimit = true
+                    end
+                else
+                    lastWhy = why or lastWhy
+                end
+            end
+        end
+    end
+    local firstK = nil
+    for k = minStops, maxStops do
+        if validEntries[k] then firstK = k; break end
+    end
+    if not firstK then
+        for k = minStops - 1, 2, -1 do
+            if validEntries[k] then firstK = k; break end
+        end
+    end
+    if not firstK then
+        return nil, nil, nil, (overLimit and "detour" or lastWhy)
+    end
+    local chosen = validEntries[firstK]
+    for k = firstK + 1, maxStops do
+        local e = validEntries[k]
+        if not e then break end
+        local delta = e.total - chosen.total
+        local avg = chosen.total / math.max(1, chosen.k - 1)
+        if delta <= math.max(900, 2.0 * avg) then
+            chosen = e
+        else
+            break
+        end
+    end
+    local ringLine = nil
+    if chosen.k >= 3 then
+        local rl = M._busTryBuildRoute("ring", chosen.order, mode, maxDist)
+        if rl then
+            local linTotal = chosen.total
+            local ringTotal = math.max(tonumber(rl.distA) or 0, tonumber(rl.distB) or 0)
+            if linTotal > 0 and ringTotal > 0 and ringTotal <= linTotal * 1.6 then
+                ringLine = rl
+            end
+        end
+    end
+    return chosen.line, ringLine, chosen, ""
+end
+
 M._pickBusRoutes = function(minStops, maxStops, maxDistM)
     local b = M._busEnsure()
     b.routeRequests = (b.routeRequests or 0) + 1
@@ -12714,7 +13118,7 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
         end
         bound = M._busDedupStops(bound, 100)
         if #bound < minStops then
-            local roads = M._busRoadFallback(origin)
+            local roads = M._busRoadFallback(origin, pois)
             local merged = {}
             for _, c in ipairs(bound) do merged[#merged + 1] = c end
             for _, c in ipairs(roads) do merged[#merged + 1] = c end
@@ -12755,101 +13159,107 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
         return a.idx < b.idx
     end)
     local start = nil
+    local startOrigD = nil
     for _, item in ipairs(sortedOrigin) do
+        if start and item.d > startOrigD + 250 then break end
+        local reachable = false
         if mode == "poi" then
-            start = item.c
-            break
-        end
-        local nearOrigin = M._busStraight(origin, item.c) <= 1
-        local planned = false
-        if nearOrigin then
-            planned = true
+            reachable = true
         else
-            local _, okPlan = M._busPairDist("graph", origin, item.c)
-            planned = okPlan
+            local nearOrigin = M._busStraight(origin, item.c) <= 1
+            if nearOrigin then
+                reachable = true
+            else
+                local _, okPlan = M._busPairDist("graph", origin, item.c)
+                reachable = okPlan
+            end
         end
-        if planned then
-            start = item.c
-            break
+        if reachable then
+            if not start then
+                start = item.c
+                startOrigD = item.d
+            end
+            if type(item.c.label) == "string" and item.c.label ~= "" then
+                start = item.c
+                break
+            end
         end
     end
     if not start then
         return M._busFailRoute("route_failed", "no_start")
     end
     local withinDist = {}
-    for _, c in ipairs(candidates) do
-        if c == start then
+    local ranked = {}
+    for i, c in ipairs(candidates) do
+        local d, ok = 0, true
+        if c ~= start then d, ok = M._busPairDist(mode, start, c) end
+        if ok and d <= maxDist then
             withinDist[#withinDist + 1] = c
-        else
-            local d, ok = M._busPairDist(mode, start, c)
-            if ok and d <= maxDist then withinDist[#withinDist + 1] = c end
+            ranked[#ranked + 1] = {
+                c = c, d = d, idx = i,
+                named = (type(c.label) == "string" and c.label ~= "") and 0 or 1,
+            }
         end
     end
     candidates = withinDist
     if #candidates < 2 then
         return M._busFailRoute("route_failed", "max_dist")
     end
+    table.sort(ranked, function(a, b)
+        if math.abs(a.d - b.d) > 1e-6 then return a.d < b.d end
+        if a.named ~= b.named then return a.named < b.named end
+        return a.idx < b.idx
+    end)
+    local pool = { start }
+    local poolSeen = { [start] = true }
+    for _, it in ipairs(ranked) do
+        if not poolSeen[it.c] then
+            pool[#pool + 1] = it.c
+            poolSeen[it.c] = true
+        end
+        if #pool >= 20 then break end
+    end
     local availableCount = #candidates
     local minStopsEff = math.min(minStops, availableCount)
     if minStopsEff < 2 then minStopsEff = 2 end
     local maxStopsEff = math.min(maxStops, availableCount)
+    if maxStopsEff < minStopsEff then maxStopsEff = minStopsEff end
+    if maxStopsEff > #pool then maxStopsEff = #pool end
     if maxStopsEff < minStopsEff then maxStopsEff = minStopsEff end
     local sep = (mode == "poi") and 250 or 180
     local maxRadius = (mode == "poi") and 5000 or 6000
     local maxAttempts = 4
     local attempts = 0
     local linearLine, ringLine = nil, nil
+    local fallbackLine, fallbackRing, fallbackCount = nil, nil, 0
     local lastWhy = "route_failed"
     while attempts < maxAttempts do
         attempts = attempts + 1
         b.routeAttempts = (b.routeAttempts or 0) + 1
-        local selected = M._busSelectStops(candidates, start,
-            minStopsEff, maxStopsEff, sep, maxRadius)
-        if #selected >= 2 then
-            local tries = math.max(1, #selected - minStopsEff + 1)
-            local sel = {}
-            for si = 1, #selected do sel[si] = selected[si] end
-            for _ = 1, tries do
-                local order = M._busOrderStops(sel, mode)
-                if order then
-                    for i, st in ipairs(order) do
-                        if st.emptyLabel or st.label == nil or st.label == "" then
-                            st.label = M._busSanitizeLabel("", i)
-                        end
-                    end
-                    local line, why = M._busTryBuildRoute("linear", order, mode, maxDist)
-                    if line then
-                        linearLine = line
-                        ringLine = M._busTryBuildRoute("ring", order, mode, maxDist)
-                        break
-                    else
-                        lastWhy = why or lastWhy
-                    end
-                else
-                    lastWhy = "no_order"
-                end
-                if #sel > minStopsEff then
-                    local farI, farD = nil, -1
-                    for si = 2, #sel do
-                        local d = M._busStraight2D(sel[si], start)
-                        if d > farD then farD, farI = d, si end
-                    end
-                    if farI then table.remove(sel, farI) else table.remove(sel) end
-                else
-                    break
-                end
+        local line, ring, chosen, why = M._busPlanCompact(pool, start,
+            minStopsEff, maxStopsEff, sep, maxRadius, mode, maxDist)
+        if line and chosen then
+            local count = #(chosen.order or {})
+            if count >= minStopsEff then
+                linearLine, ringLine = line, ring
+                break
+            elseif count > fallbackCount then
+                fallbackLine, fallbackRing, fallbackCount = line, ring, count
             end
         else
-            lastWhy = "not_enough_stops"
+            lastWhy = why or lastWhy
         end
-        if linearLine then break end
         sep = sep * 0.6
         if sep < 40 then sep = 40 end
         maxRadius = maxRadius and (maxRadius * 0.75)
         if maxRadius and maxRadius < 1500 then maxRadius = 1500 end
     end
     if not linearLine then
-        return M._busFailRoute("route_failed", lastWhy)
+        if fallbackLine then
+            linearLine, ringLine = fallbackLine, fallbackRing
+        else
+            return M._busFailRoute("route_failed", lastWhy)
+        end
     end
     M._busSendLine(linearLine)
     if ringLine then M._busSendLine(ringLine) end
@@ -12901,6 +13311,7 @@ M._busTick = function(dt)
         return
     end
     if type(b) ~= "table" then b = M._busEnsure() end
+    if M._busMaybeTeleportStart then M._busMaybeTeleportStart(b, true) end
     local now = os.clock()
     local step = tonumber(dt) or 0
     local veh = be and be:getPlayerVehicle(0)
@@ -13047,7 +13458,15 @@ M._busTick = function(dt)
     M._busDummySync(b, veh, now, forceDummy)
 
     if b.serviceStarted then
-        if not b.serviceBaseline then
+        if now < (b.teleportGraceUntil or 0) then
+            b.serviceBaseline = false
+            b.dmgPrev = nil
+            b.lastDmgCheckAt = now
+            b.lastVel = nil
+            b.lastPos = pos and { x = pos.x, y = pos.y, z = pos.z } or nil
+            b.sharp = 0
+            b.sharpCalmAt = nil
+        elseif not b.serviceBaseline then
             b.serviceBaseline = true
             b.dmgPrev = M._missionCurrentDamage(veh) or 0
             b.lastDmgCheckAt = now
@@ -13187,6 +13606,10 @@ function ke_bus_accept(offerId)
         end
     end
     if TriggerServerEvent then
+        b.teleportPending = true
+        b.teleportPendingTrip = nil
+        b.teleportPendingPrevTrip = tostring(b.tripId or "")
+        b.teleportRetryAt = 0
         pcall(TriggerServerEvent, "ke_bus_accept", payload)
         return true
     end
@@ -13196,7 +13619,12 @@ M.ke_bus_accept = ke_bus_accept
 
 function ke_bus_continue(offerId)
     if M.modulesMissions == false then return false end
+    local b = M._busEnsure()
     if TriggerServerEvent then
+        b.teleportPending = true
+        b.teleportPendingTrip = nil
+        b.teleportPendingPrevTrip = tostring(b.tripId or "")
+        b.teleportRetryAt = 0
         pcall(TriggerServerEvent, "ke_bus_continue", tostring(offerId or ""))
         return true
     end

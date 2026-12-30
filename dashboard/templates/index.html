@@ -1719,6 +1719,37 @@
             </table>
           </div>
         </div>
+        <div class="card" id="p0-bus-routes-card">
+          <div class="card-title">
+            <span data-i18n="Маршруты автобуса">Маршруты автобуса</span>
+            <div class="p0-toolbar">
+              <button type="button" class="btn btn-sm btn-icon" id="p0-bus-routes-refresh" aria-label="Обновить" title="Обновить" data-i18n-aria="Обновить"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+              <button type="button" class="btn btn-sm btn-danger-ghost" id="p0-bus-routes-clear" data-p0-min-role="operator" disabled data-i18n="Очистить все">Очистить все</button>
+            </div>
+          </div>
+          <p class="p0-hint" data-i18n="Сгенерированные сервером автобусные маршруты.">Сгенерированные сервером автобусные маршруты.</p>
+          <div class="p0-readonly-banner" id="p0-bus-routes-readonly" role="status" hidden data-i18n="Только просмотр: роли viewer недоступно управление маршрутами.">Только просмотр: роли viewer недоступно управление маршрутами.</div>
+          <div class="table-container" role="region" aria-label="Маршруты автобуса" tabindex="0" data-i18n-aria="Маршруты автобуса">
+            <table aria-label="Маршруты автобуса" data-i18n-aria="Маршруты автобуса">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="№">№</th>
+                  <th scope="col" data-i18n="Тип">Тип</th>
+                  <th scope="col" data-i18n="Остановки">Остановки</th>
+                  <th scope="col" data-i18n="Карта">Карта</th>
+                  <th scope="col" data-i18n="Дистанция">Дистанция</th>
+                  <th scope="col" data-i18n="Использований">Использований</th>
+                  <th scope="col" data-i18n="Создан">Создан</th>
+                  <th scope="col" data-i18n="Действия">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="p0-bus-routes-body" data-i18n-skip>
+                <tr class="p0-empty"><td colspan="8">Загрузка…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="p0-note" id="p0-bus-routes-note" role="status" aria-live="polite" hidden></div>
+        </div>
       </section>
 
       <!-- ================= TAB: WORK SETTINGS (SOLO MISSIONS) ================= -->

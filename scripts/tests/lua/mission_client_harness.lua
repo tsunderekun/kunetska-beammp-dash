@@ -46,7 +46,11 @@ vecmt.__mul = function(a, b)
 end
 
 _G.vec3 = vec
-_G.quatFromDir = function() return vec(0, 0, 0) end
+local quatLogs = {}
+_G.quatFromDir = function(dir, up)
+  quatLogs[#quatLogs + 1] = { dir = dir, up = up }
+  return { x = dir and dir.x or 0, y = dir and dir.y or 0, z = dir and dir.z or 0, w = 1 }
+end
 _G.ColorF = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 _G.ColorI = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 
@@ -204,6 +208,14 @@ local function makeMissionPlanner()
         { pos = vec(mx, my, a.z) },
         { pos = vec(a.x, a.y, a.z) },
       }
+    elseif missionPlannerMode == "winding" then
+      local mx = (a.x + b.x) / 2 - dy / len * straight * 1.2
+      local my = (a.y + b.y) / 2 + dx / len * straight * 1.2
+      self.path = {
+        { pos = vec(a.x, a.y, a.z) },
+        { pos = vec(mx, my, a.z) },
+        { pos = vec(b.x, b.y, b.z) },
+      }
     elseif missionPlannerMode == "line" then
       self.path = {
         { pos = vec(a.x, a.y, a.z) },
@@ -263,6 +275,7 @@ local function makeVehicle(opts)
     vx = opts.vx or 0, vy = opts.vy or 0, vz = opts.vz or 0,
     sectionDamage = opts.sectionDamage,
     deformation = opts.deformation,
+    noTeleportMove = opts.noTeleportMove == true,
   }
   function v:getId() return self.id end
   function v:getJBeamFilename() return self.model end
@@ -272,6 +285,17 @@ local function makeVehicle(opts)
   function v:getSectionDamageSum() return self.sectionDamage end
   function v:getDeformation() return self.deformation or 0 end
   function v:queueLuaCommand(cmd) vehicleCommands[#vehicleCommands + 1] = tostring(cmd) end
+  function v:setPositionRotation(x, y, z, rx, ry, rz, rw)
+    self.teleportCalls = (self.teleportCalls or 0) + 1
+    if self.noTeleportMove then
+      self.lastTeleportAttempt = { x = x, y = y, z = z }
+      return
+    end
+    self.x, self.y, self.z = x, y, z
+    self.vx, self.vy, self.vz = 0, 0, 0
+    self.teleportCount = (self.teleportCount or 0) + 1
+    self.lastTeleport = { x = x, y = y, z = z, qx = rx, qy = ry, qz = rz, qw = rw }
+  end
   return v
 end
 
@@ -320,6 +344,8 @@ local function resetState()
   drawStats.cylinders = 0
   fakeClock = 100
   vehicle = nil
+  _G.spawn = nil
+  for i = #quatLogs, 1, -1 do quatLogs[i] = nil end
   M._missionRouteMemory = nil
   M._missionRoutePlannerInstance = nil
   missionPlannerMode = "detour"
@@ -3020,8 +3046,11 @@ do
   M.ke_modules("hud=1;time=1;missions=1")
 
   local function runBusNewTests()
-  local function busPoi(x, y, label)
-    return { markerInfo = { bigmapMarker = { pos = { x = x, y = y, z = 0 }, name = label } } }
+  local function busPoi(x, y, label, z)
+    return { markerInfo = { bigmapMarker = { pos = { x = x, y = y, z = z or 0 }, name = label } } }
+  end
+  local function namelessPoi(x, y, z)
+    return { markerInfo = { bigmapMarker = { pos = { x = x, y = y, z = z or 0 } } } }
   end
 
   -- 9.12 bus_request 4 fields: max_dist, max_stops <= 6, min clamp
@@ -3138,18 +3167,25 @@ do
   local pStart = navPaths[#navPaths]
   local busMarker = M._markerState.bus
   local appliedStart = markerLogs.applied[#markerLogs.applied]
+  local startInfo = appliedStart and appliedStart.info
+  local startDir = startInfo and startInfo.normal
   local navStartOk = M._bus.target and approx(M._bus.target.x, 100)
     and type(pStart) == "table" and pStart[1] and approx(pStart[1].x, 100)
-    and busMarker ~= nil and appliedStart and appliedStart.info
-    and appliedStart.info.pos and approx(appliedStart.info.pos.x, 100)
+    and busMarker ~= nil and busMarker.kind == "sideColumnMarker"
+    and startInfo and startInfo.pos and approx(startInfo.pos.x, 100)
+    and startInfo.mode == "default" and approx(startInfo.radius, 15)
+    and startDir and approx(startDir.x, 1) and approx(startDir.y, 0)
+    and approx(startDir.z, 0)
   M.onMission("bus_state|T|1|to_stop|2|3|paf|0|20|500|wait|20|30|5|0||0|closed|0|0")
   local pMove = navPaths[#navPaths]
   local appliedMove = markerLogs.applied[#markerLogs.applied]
+  local moveInfo = appliedMove and appliedMove.info
   local navMoveOk = M._bus.target and approx(M._bus.target.x, 500)
     and type(pMove) == "table" and pMove[1] and approx(pMove[1].x, 500)
     and M._markerState.bus == busMarker
-    and appliedMove and appliedMove.info and appliedMove.info.pos
-    and approx(appliedMove.info.pos.x, 500)
+    and moveInfo and moveInfo.pos and approx(moveInfo.pos.x, 500)
+    and moveInfo.mode == "default" and approx(moveInfo.radius, 15)
+    and moveInfo.normal and approx(moveInfo.normal.x, 1) and approx(moveInfo.normal.z, 0)
   M.onMission("bus_state|T|2|service|2|3|paf|3|20|0|dwell|10|20|5|0||0|open|0|0")
   local pService = navPaths[#navPaths]
   local navServiceOk = M._bus.target and approx(M._bus.target.x, 500)
@@ -3188,6 +3224,7 @@ do
   local pBack = prioPaths[#prioPaths]
   local busRestoreOk = type(pBack) == "table" and pBack[1] and approx(pBack[1].x, 100)
     and M._markerState.mission == nil and M._markerState.bus ~= nil
+    and M._markerState.bus.kind == "sideColumnMarker"
   M._race.raceActive = true
   M._race.checkpointsEnabled = true
   M._race.checkpoints = { vec3(777, 0, 0) }
@@ -3504,6 +3541,778 @@ do
     offerKeepErrOk and reqResetOk and emptyClearsOk,
     "keep=" .. tostring(offerKeepErrOk) .. " req=" .. tostring(reqResetOk)
       .. " empty=" .. tostring(emptyClearsOk))
+
+  -- 9.24 fresh trip start teleports car to first stop, faces next stop, zeroes velocity, arrives
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1, vx = 7, vy = 2, vz = 0 })
+  local tpStops = "100,200,5,s,0,A;300,200,5,m,200,B;500,250,0,f,200,C"
+  M.ke_bus_accept("TP")
+  M.onMission("bus_start|TTP|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  local noTeleportOnStartOnly = (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil
+  M.onMission("bus_state|TTP|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local tp = vehicle.lastTeleport
+  local qd = quatLogs[#quatLogs] and quatLogs[#quatLogs].dir
+  local velocityCmd = false
+  for _, cmd in ipairs(vehicleCommands) do
+    if tostring(cmd):find("setVelocity(vec3(0,0,0))", 1, true) then velocityCmd = true end
+  end
+  local tpOk = noTeleportOnStartOnly and vehicle.teleportCount == 1
+    and tp and approx(tp.x, 100) and approx(tp.y, 200) and approx(tp.z, 5.8)
+    and qd and approx(qd.x, 1) and approx(qd.y, 0) and approx(qd.z, 0)
+    and velocityCmd and M._bus.teleportTrip == "TTP"
+    and approx(M._bus.teleportGraceUntil, 102)
+  sent = {}
+  fakeClock = 100.1
+  M._busTick(0.1)
+  local tpArrive = sentData("ke_bus_arrive")
+  local arriveOk = #tpArrive == 1 and tpArrive[1]:sub(1, 4) == "TTP|"
+    and M._bus.arriveSent == true
+  report("bus_start_teleports_to_first_stop_and_arrives",
+    tpOk and arriveOk,
+    "tp=" .. tostring(tpOk) .. " arrive=" .. tostring(#tpArrive)
+      .. " pos=" .. tostring(tp and (tostring(tp.x) .. "," .. tostring(tp.y) .. "," .. tostring(tp.z)))
+      .. " qdir=" .. tostring(qd and (tostring(qd.x) .. "," .. tostring(qd.y))))
+
+  -- 9.25 same trip replay and mid-trip states never teleport
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("T1")
+  M.onMission("bus_start|T1|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|T1|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local once = vehicle.teleportCount == 1
+  M.onMission("bus_start|T1|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|T1|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local sameTripNoRepeat = vehicle.teleportCount == 1
+  M.onMission("bus_state|T1|2|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local sameTripNewSeqNoRepeat = vehicle.teleportCount == 1
+  M.ke_bus_accept("T2")
+  M.onMission("bus_start|T2|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|T2|1|to_stop|2|3|paf|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local midStopNoTeleport = vehicle.teleportCount == 1
+  M.ke_bus_accept("T3")
+  M.onMission("bus_start|T3|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|T3|1|service|1|3|aff|0|20|500|dwell|10|20|5|0||0|open|0|0")
+  local serviceNoTeleport = vehicle.teleportCount == 1
+  M.ke_bus_accept("T4")
+  M.onMission("bus_start|T4|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|T4|1|to_stop|1|3|aff|0|20|500|wait|10|20|5|0||0|closed|0|0|3|1")
+  local serviceStartedNoTeleport = vehicle.teleportCount == 1
+  report("bus_teleport_once_per_trip_and_not_mid_trip",
+    once and sameTripNoRepeat and sameTripNewSeqNoRepeat and midStopNoTeleport
+      and serviceNoTeleport and serviceStartedNoTeleport,
+    "count=" .. tostring(vehicle.teleportCount) .. " once=" .. tostring(once)
+      .. " repeat=" .. tostring(sameTripNoRepeat)
+      .. " seq=" .. tostring(sameTripNewSeqNoRepeat)
+      .. " mid=" .. tostring(midStopNoTeleport)
+      .. " svc=" .. tostring(serviceNoTeleport)
+      .. " started=" .. tostring(serviceStartedNoTeleport))
+
+  -- 9.26 continuation with new trip id teleports to new route's first stop
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
+  local fwdStops = "100,200,5,s,0,A;300,200,5,f,200,B"
+  local revStops = "300,200,5,s,0,B;100,200,5,f,200,A"
+  M.ke_bus_accept("TF")
+  M.onMission("bus_start|TF|L|1|linear|0|A → B|B|2|200|100|100|0|" .. fwdStops)
+  M.onMission("bus_state|TF|1|to_stop|1|2|af|0|20|0|wait|5|10|5|0||0|closed|0|0")
+  local fwdOk = vehicle.teleportCount == 1
+    and approx(vehicle.x, 100) and approx(vehicle.y, 200)
+  M.onMission("bus_result|TF|L|1|linear|0|A → B|B|completed|100|5|2|2|0|0||0|0")
+  M.ke_bus_continue("TR")
+  M.onMission("bus_start|TR|L|1|linear|1|B → A|A|2|200|100|100|0|" .. revStops)
+  M.onMission("bus_state|TR|1|to_stop|1|2|af|0|20|0|wait|5|10|5|0||0|closed|0|0")
+  local rev = vehicle.lastTeleport
+  local revQ = quatLogs[#quatLogs] and quatLogs[#quatLogs].dir
+  local revOk = vehicle.teleportCount == 2
+    and rev and approx(rev.x, 300) and approx(rev.y, 200)
+    and revQ and approx(revQ.x, -1) and approx(revQ.y, 0)
+    and M._bus.teleportTrip == "TR"
+  report("bus_teleport_new_trip_continue_reverse",
+    fwdOk and revOk,
+    "fwd=" .. tostring(fwdOk) .. " rev=" .. tostring(revOk)
+      .. " count=" .. tostring(vehicle.teleportCount))
+
+  -- 9.27 taxi mission never teleports the car
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-taxi", x = 50, y = 60, z = 1 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("prompt|wait_loading")
+  M.onMission("loaded|300|400|6|Drop")
+  local taxiNoTp = (vehicle.teleportCount or 0) == 0
+    and vehicle.x == 50 and vehicle.y == 60 and vehicle.z == 1
+  report("bus_teleport_does_not_touch_taxi",
+    taxiNoTp,
+    "count=" .. tostring(vehicle.teleportCount) .. " pos="
+      .. tostring(vehicle.x) .. "," .. tostring(vehicle.y))
+
+  -- 9.28 teleport grace suppresses damage/harsh for 2s, then rebaselines and resumes
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1,
+    sectionDamage = 0, deformation = 0, vx = 8 })
+  M.ke_bus_accept("TG")
+  M.onMission("bus_start|TG|L|1|linear|0|A → D|D|4|1500|100|100|0|" .. stops4)
+  M.onMission("bus_state|TG|1|to_stop|1|4|afff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local graceSet = approx(M._bus.teleportGraceUntil, 102)
+  fakeClock = 101
+  M.onMission("bus_state|TG|2|service|1|4|afff|0|20|0|dwell|5|10|5|0||0|open|0|0")
+  vehicle.sectionDamage = 5
+  vehicle.vx = 50
+  sent = {}
+  fakeClock = 101.5
+  M._busTick(0.05)
+  local silentInGrace = countSent("ke_bus_damage") == 0
+    and M._bus.serviceBaseline == false and M._bus.dmgPrev == nil
+  fakeClock = 102.1
+  M._busTick(0.05)
+  local rebaselined = countSent("ke_bus_damage") == 0
+    and M._bus.serviceBaseline == true and approx(M._bus.dmgPrev, 5)
+  vehicle.sectionDamage = 6.5
+  fakeClock = 104.2
+  M._busTick(0.05)
+  local afterGuardDmg = sentData("ke_bus_damage")
+  local resumed = #afterGuardDmg == 1 and afterGuardDmg[1] == "TG|1|1.5"
+  report("bus_teleport_grace_blocks_damage_then_resumes",
+    graceSet and silentInGrace and rebaselined and resumed,
+    "grace=" .. tostring(graceSet) .. " silent=" .. tostring(silentInGrace)
+      .. " base=" .. tostring(rebaselined) .. " dmg="
+      .. table.concat(afterGuardDmg, ","))
+
+  -- 9.29 bus stop checkpoint marker normal follows route direction on turns
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local turnStops = "100,0,0,s,0,A;100,200,0,m,200,B;500,200,0,f,400,C"
+  M.onMission("bus_start|TM|L|1|linear|0|A → C|C|3|900|100|100|0|" .. turnStops)
+  local turnMarker = M._markerState.bus
+  local turnApplied1 = markerLogs.applied[#markerLogs.applied]
+  local turnDir1 = turnApplied1 and turnApplied1.info and turnApplied1.info.normal
+  local turnOk1 = turnMarker and turnMarker.kind == "sideColumnMarker"
+    and turnApplied1.info.mode == "default" and approx(turnApplied1.info.radius, 15)
+    and turnDir1 and approx(turnDir1.x, 0) and approx(turnDir1.y, 1) and approx(turnDir1.z, 0)
+  M.onMission("bus_state|TM|1|to_stop|2|3|paf|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local turnApplied2 = markerLogs.applied[#markerLogs.applied]
+  local turnDir2 = turnApplied2 and turnApplied2.info and turnApplied2.info.normal
+  local turnOk2 = M._markerState.bus == turnMarker
+    and turnApplied2.info and approx(turnApplied2.info.pos.x, 100)
+    and approx(turnApplied2.info.pos.y, 200)
+    and turnDir2 and approx(turnDir2.x, 1) and approx(turnDir2.y, 0) and approx(turnDir2.z, 0)
+  report("bus_marker_checkpoint_direction_follows_route",
+    turnOk1 and turnOk2,
+    "first=" .. tostring(turnOk1) .. " second=" .. tostring(turnOk2)
+      .. " dir2=" .. tostring(turnDir2 and (tostring(turnDir2.x) .. "," .. tostring(turnDir2.y))))
+
+  -- 9.30 POI collect: vec3-like userdata pos, bigmap/trigger/mission names, road label
+  resetState()
+  local function udPos(x, y, z)
+    local u = nil
+    pcall(function()
+      if io and io.tmpfile and debug and debug.setmetatable then
+        local f = io.tmpfile()
+        if f then
+          debug.setmetatable(f, { __index = function(_, k)
+            if k == "x" then return x elseif k == "y" then return y elseif k == "z" then return z end
+          end })
+          if type(f) ~= "table" then
+            local okx, vx = pcall(function() return f.x end)
+            if okx and vx == x then u = f end
+          end
+        end
+      end
+    end)
+    if u then return u end
+    return { x = x, y = y, z = z }
+  end
+  local p1, p2, p3, p4 = udPos(100, 100, 5), udPos(600, 100, 5),
+    udPos(600, 600, 5), udPos(100, 600, 5)
+  local nonTablePos = type(p1) ~= "table"
+  _G._tr = function(key)
+    if key == "poi.airstrip" then return "Airstrip" end
+    return key
+  end
+  _G.gameplay_missions_missions = {
+    getMissionById = function(id)
+      if id == 42 then return { name = "Airfield" } end
+      return nil
+    end,
+  }
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        { markerInfo = {
+            gasStationMarker = { pos = p1 },
+            bigmapMarker = { pos = p1, name = "poi.airstrip" },
+          } },
+        { markerInfo = { vehicleTrigger = { pos = p2, name = "Fuel Depot" } } },
+        { markerInfo = { missionMarker = { pos = p3 } }, data = { type = "mission", missionId = 42 } },
+        { markerInfo = { bigmapMarker = { pos = p4, name = "poi.missing.key" } } },
+      }
+    end,
+  }
+  local collected = M._busCollectPois()
+  local byLabel = {}
+  local emptyCount = 0
+  for _, c in ipairs(collected) do
+    byLabel[c.label] = c
+    if c.label == nil or c.label == "" then emptyCount = emptyCount + 1 end
+  end
+  local collectOk = #collected == 4 and emptyCount == 0
+    and byLabel["Airstrip"] ~= nil and approx(byLabel["Airstrip"].x, 100)
+    and byLabel["Fuel Depot"] ~= nil and approx(byLabel["Fuel Depot"].x, 600)
+    and byLabel["Airfield"] ~= nil and approx(byLabel["Airfield"].y, 600)
+    and byLabel["poi.missing.key"] ~= nil
+  local poiNameOk = M._missionPoiName(105, 105, 5) == "Airstrip"
+    and M._missionPoiName(101, 600, 5) == "poi.missing.key"
+  mapData.nodes = {
+    r1 = { pos = { x = 110, y = 105, z = 0 }, links = { r2 = { drivability = 1 } } },
+    r2 = { pos = { x = 230, y = 105, z = 0 }, links = { r1 = { drivability = 1 } } },
+  }
+  local roads = M._busRoadFallback({ x = 0, y = 0, z = 0 }, collected)
+  local roadNamed = false
+  for _, r in ipairs(roads) do
+    if r.label == "Airstrip" then roadNamed = true end
+  end
+  report("bus_poi_collect_userdata_pos_and_names",
+    collectOk and poiNameOk and roadNamed,
+    "nonTable=" .. tostring(nonTablePos) .. " n=" .. tostring(#collected)
+      .. " empty=" .. tostring(emptyCount) .. " roads=" .. tostring(roadNamed))
+
+  -- 9.31 compact POI route: near cluster first, far hooks clipped, long ring skipped
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(100, 0, "Depot"),
+        busPoi(500, 0, "Cafe"),
+        busPoi(900, 0, "Garage"),
+        busPoi(1300, 0, "Shop"),
+        busPoi(100, 4000, "Far North"),
+        busPoi(100, -4000, "Far South"),
+        busPoi(5000, 0, "Far East"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|6|15000")
+  local compactRoutes = sentData("ke_bus_route")
+  local cLinParts = compactRoutes[1] and split(compactRoutes[1]) or {}
+  local cRecs = busStopRecords(cLinParts[6])
+  local cLabels = {}
+  local cRealNames = true
+  local minX, maxX = 1e9, 0
+  for _, rec in ipairs(cRecs) do
+    local label = rec[6] or ""
+    cLabels[label] = true
+    if label:find("Остановка", 1, true) or label == "Far North"
+      or label == "Far South" or label == "Far East" then
+      cRealNames = false
+    end
+    local x = tonumber(rec[1]) or 0
+    if x < minX then minX = x end
+    if x > maxX then maxX = x end
+  end
+  local cTotal = sumLegs(cRecs)
+  local compactOk = #compactRoutes == 1 and cLinParts[1] == "linear"
+    and #cRecs >= 3 and #cRecs <= 4 and cRealNames
+    and cLabels["Depot"] and cLabels["Shop"]
+    and minX >= 100 and maxX <= 1300 and cTotal <= 2000
+    and approx(tonumber(cLinParts[4]) or 0, cTotal)
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(200, 200, "Loop A"),
+        busPoi(600, 200, "Loop B"),
+        busPoi(600, 600, "Loop C"),
+        busPoi(200, 600, "Loop D"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|15000")
+  local loopRoutes = sentData("ke_bus_route")
+  local loopRingSent = #loopRoutes == 2 and split(loopRoutes[2])[1] == "ring"
+  report("bus_compact_route_prefers_near_poi_cluster",
+    compactOk and loopRingSent,
+    "compact=" .. tostring(compactOk) .. " stops=" .. tostring(#cRecs)
+      .. " len=" .. tostring(cTotal) .. " ring=" .. tostring(loopRingSent))
+
+  -- 9.32 compact graph route: nearest road cluster, far nodes not hooked
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local graphXs = { 0, 350, 700, 1050, 3000, 5000 }
+  local clusterNodes = {}
+  for i, x in ipairs(graphXs) do
+    clusterNodes["g" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, #graphXs do
+    for j = 1, #graphXs do
+      if i ~= j then clusterNodes["g" .. i].links["g" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = clusterNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "Depot"),
+        busPoi(350, 0, "Market"),
+        busPoi(700, 0, "School"),
+        busPoi(1050, 0, "Terminal"),
+        busPoi(3000, 0, "Quarry"),
+        busPoi(5000, 0, "Mine"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|5|15000")
+  local gRoutes = sentData("ke_bus_route")
+  local gLin = gRoutes[1] and split(gRoutes[1]) or {}
+  local gRecs = busStopRecords(gLin[6])
+  local gLabels = {}
+  local gOk = #gRecs >= 3 and #gRecs <= 4 and gLin[1] == "linear" and gLin[2] == "0"
+  for _, rec in ipairs(gRecs) do
+    local label = rec[6] or ""
+    gLabels[label] = true
+    if label == "Quarry" or label == "Mine" or label:find("Остановка", 1, true) then
+      gOk = false
+    end
+  end
+  gOk = gOk and gLabels["Depot"] and gLabels["Terminal"]
+    and sumLegs(gRecs) <= 1400 and #gRoutes == 1
+  report("bus_compact_graph_prefers_near_cluster",
+    gOk,
+    "stops=" .. tostring(#gRecs) .. " len=" .. tostring(sumLegs(gRecs))
+      .. " routes=" .. tostring(#gRoutes))
+
+  do
+  -- 9.33 single POI scan per bus route request with road fallback
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local scanNodes = {}
+  for i, x in ipairs({ 0, 400, 800, 1200 }) do
+    scanNodes["s" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, 4 do
+    for j = 1, 4 do
+      if i ~= j then scanNodes["s" .. i].links["s" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = scanNodes
+  local poiScans = 0
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      poiScans = poiScans + 1
+      return { busPoi(0, 0, "Depot") }
+    end,
+  }
+  local origMissionPoiName = M._missionPoiName
+  local missionPoiCalls = 0
+  M._missionPoiName = function(...)
+    missionPoiCalls = missionPoiCalls + 1
+    return origMissionPoiName(...)
+  end
+  sent = {}
+  M.onMission("bus_request|4|4|15000")
+  M._missionPoiName = origMissionPoiName
+  local scanRoutes = sentData("ke_bus_route")
+  report("bus_route_single_poi_scan_on_road_fallback",
+    #scanRoutes >= 1 and poiScans == 1 and missionPoiCalls == 0,
+    "routes=" .. tostring(#scanRoutes) .. " scans=" .. tostring(poiScans)
+      .. " mission=" .. tostring(missionPoiCalls))
+
+  -- 9.34 teleport failure (safeTeleport false / silent setPositionRotation) retries
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
+  local safeCalls = 0
+  _G.spawn = {
+    safeTeleport = function()
+      safeCalls = safeCalls + 1
+      return false
+    end,
+  }
+  M.ke_bus_accept("TF")
+  M.onMission("bus_start|TF|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TF|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local safeFailOk = safeCalls == 1 and (vehicle.teleportCalls or 0) == 0
+    and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == nil
+    and approx(vehicle.x, 50) and approx(M._bus.teleportRetryAt, 101)
+  _G.spawn = nil
+  vehicle.noTeleportMove = true
+  fakeClock = 101.1
+  M._busTick(0.1)
+  local noMoveRetryOk = vehicle.teleportCalls == 1 and (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil and approx(vehicle.x, 50)
+    and approx(M._bus.teleportRetryAt, 102.1)
+  vehicle.noTeleportMove = false
+  fakeClock = 102.2
+  M._busTick(0.1)
+  local retryOk = vehicle.teleportCalls == 2 and vehicle.teleportCount == 1
+    and M._bus.teleportTrip == "TF" and approx(vehicle.x, 100)
+    and approx(vehicle.y, 200) and approx(M._bus.teleportGraceUntil, 104.2)
+  report("bus_teleport_failure_retries",
+    safeFailOk and noMoveRetryOk and retryOk,
+    "safe=" .. tostring(safeFailOk) .. " nomove=" .. tostring(noMoveRetryOk)
+      .. " retry=" .. tostring(retryOk) .. " calls=" .. tostring(safeCalls))
+
+  -- 9.35 vehicle already at first stop: handled without movement
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 100, y = 200, z = 5 })
+  M.ke_bus_accept("TS")
+  M.onMission("bus_start|TS|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TS|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local nearStartOk = (vehicle.teleportCalls or 0) == 0
+    and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == "TS"
+    and M._bus.teleportVehId == "veh-bus"
+  sent = {}
+  fakeClock = 100.1
+  M._busTick(0.1)
+  local nearArriveOk = #sentData("ke_bus_arrive") == 1
+  report("bus_teleport_skips_when_already_at_start",
+    nearStartOk and nearArriveOk,
+    "start=" .. tostring(nearStartOk) .. " arrive=" .. tostring(nearArriveOk))
+
+  -- 9.36 teleport blocked during race/duel, retries after race state clears
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("TB")
+  M.onMission("bus_start|TB|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M._race.raceActive = true
+  M.onMission("bus_state|TB|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local raceBlocked = (vehicle.teleportCalls or 0) == 0
+    and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == nil
+    and approx(vehicle.x, 50)
+  M._race.raceActive = false
+  M._race.finishPos = vec3(250, 250, 0)
+  fakeClock = 101.1
+  M.onMission("bus_state|TB|2|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local duelBlocked = (vehicle.teleportCalls or 0) == 0
+    and M._bus.teleportTrip == nil and approx(vehicle.x, 50)
+  M._race.finishPos = nil
+  fakeClock = 102.2
+  M._busTick(0.1)
+  local afterRaceOk = vehicle.teleportCount == 1
+    and M._bus.teleportTrip == "TB" and approx(vehicle.x, 100)
+  report("bus_teleport_blocked_during_race_or_duel",
+    raceBlocked and duelBlocked and afterRaceOk,
+    "race=" .. tostring(raceBlocked) .. " duel=" .. tostring(duelBlocked)
+      .. " after=" .. tostring(afterRaceOk))
+
+  -- 9.37 vehicle change on same trip is not teleported; new trip resets binding
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-old", x = 50, y = 60, z = 1, noTeleportMove = true })
+  M.ke_bus_accept("TV")
+  M.onMission("bus_start|TV|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TV|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local boundOld = M._bus.teleportVehId == "veh-old" and M._bus.teleportTrip == nil
+  local newVeh = makeVehicle({ id = "veh-new", x = 500, y = 600, z = 1 })
+  vehicle = newVeh
+  fakeClock = 101.1
+  M.onMission("bus_state|TV|2|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local newVehSkipped = (newVeh.teleportCalls or 0) == 0
+    and (newVeh.teleportCount or 0) == 0 and approx(newVeh.x, 500)
+    and M._bus.teleportTrip == "TV"
+  M.onMission("bus_result|TV|L|1|linear|0|A → C|C|completed|100|5|3|3|0|0||0|0")
+  local nextVeh = makeVehicle({ id = "veh-next", x = 700, y = 800, z = 1 })
+  vehicle = nextVeh
+  M.ke_bus_continue("TV2")
+  M.onMission("bus_start|TV2|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TV2|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local nextTripMoved = nextVeh.teleportCount == 1
+    and M._bus.teleportTrip == "TV2" and M._bus.teleportVehId == "veh-next"
+    and approx(nextVeh.x, 100) and approx(nextVeh.y, 200)
+  report("bus_teleport_vehicle_change_same_trip_skipped",
+    boundOld and newVehSkipped and nextTripMoved,
+    "bound=" .. tostring(boundOld) .. " skipped=" .. tostring(newVehSkipped)
+      .. " next=" .. tostring(nextTripMoved))
+  end
+
+  do
+  -- 9.38 teleport requires explicit accept/continue (hello replay no longer teleports)
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-hello", x = 50, y = 60, z = 1 })
+  M.onMission("bus_start|THELLO|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|THELLO|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local helloNoTp = (vehicle.teleportCalls or 0) == 0
+    and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == nil
+    and approx(vehicle.x, 50)
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-acc", x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("O1")
+  M.onMission("bus_start|TACC|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TACC|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local acceptTp = vehicle.teleportCount == 1
+    and M._bus.teleportTrip == "TACC" and approx(vehicle.x, 100)
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-con", x = 50, y = 60, z = 1 })
+  M.ke_bus_continue("O2")
+  M.onMission("bus_start|TCON|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TCON|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local continueTp = vehicle.teleportCount == 1
+    and M._bus.teleportTrip == "TCON" and approx(vehicle.x, 100)
+  report("bus_teleport_requires_accept_or_continue",
+    helloNoTp and acceptTp and continueTp,
+    "hello=" .. tostring(helloNoTp) .. " accept=" .. tostring(acceptTp)
+      .. " continue=" .. tostring(continueTp))
+  end
+
+  do
+  -- 9.39 pending teleport cleared by error/offers/old result
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("O1")
+  M.onMission("bus_error|route_failed|no_route")
+  M.onMission("bus_start|TERR|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TERR|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local errorCleared = (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil and approx(vehicle.x, 50)
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("O1")
+  M.onMission("bus_offers|")
+  M.onMission("bus_start|TOFF|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TOFF|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local offersCleared = (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil and approx(vehicle.x, 50)
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 50, y = 60, z = 1 })
+  M.onMission("bus_start|TOLD|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TOLD|1|service|1|3|aff|0|20|500|dwell|10|20|5|0||0|open|0|0")
+  M.ke_bus_accept("O2")
+  M.onMission("bus_result|TOLD|L|1|linear|0|A → C|C|completed|100|5|3|3|0|0||0|0")
+  M.onMission("bus_start|TNEW|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TNEW|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local resultCleared = (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil and approx(vehicle.x, 50)
+  report("bus_teleport_pending_cleared_on_error_offers_result",
+    errorCleared and offersCleared and resultCleared,
+    "error=" .. tostring(errorCleared) .. " offers=" .. tostring(offersCleared)
+      .. " result=" .. tostring(resultCleared))
+  end
+
+  do
+  -- 9.39b non-empty offers update keeps pending; empty offers clears it
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-off", x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("O1")
+  local refreshedOffer = "O9,L9,9,linear,0,A → C,C,3,900,100,100,0,100,200,5,A"
+  M.onMission("bus_offers|" .. refreshedOffer)
+  M.onMission("bus_start|TSURV|L|9|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TSURV|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local offersKeptPending = vehicle.teleportCount == 1
+    and M._bus.teleportTrip == "TSURV" and approx(vehicle.x, 100)
+  report("bus_teleport_survives_nonempty_offers_update",
+    offersKeptPending,
+    "moved=" .. tostring(vehicle.teleportCount) .. " trip="
+      .. tostring(M._bus.teleportTrip))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-eoff", x = 50, y = 60, z = 1 })
+  M.ke_bus_accept("O1")
+  M.onMission("bus_offers|")
+  local emptyClearedState = M._bus.teleportPending == false
+    and M._bus.teleportPendingTrip == nil
+  M.onMission("bus_start|TECL|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TECL|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local emptyOffersCleared = emptyClearedState
+    and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == nil
+    and approx(vehicle.x, 50)
+  report("bus_teleport_empty_offers_clears_pending",
+    emptyOffersCleared,
+    "cleared=" .. tostring(emptyClearedState) .. " count="
+      .. tostring(vehicle.teleportCount))
+  end
+
+  do
+  -- 9.40 pending teleport binds to a new trip id, not old trip replay
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-old", x = 50, y = 60, z = 1 })
+  M.onMission("bus_start|TOLD|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.ke_bus_accept("O2")
+  M.onMission("bus_start|TOLD|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TOLD|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local oldTripSkipped = (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil and M._bus.teleportPending == true
+    and approx(vehicle.x, 50)
+  M.onMission("bus_start|TNEW|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TNEW|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local newTripTp = vehicle.teleportCount == 1
+    and M._bus.teleportTrip == "TNEW" and approx(vehicle.x, 100)
+  report("bus_teleport_pending_ignores_previous_trip",
+    oldTripSkipped and newTripTp,
+    "old=" .. tostring(oldTripSkipped) .. " new=" .. tostring(newTripTp))
+  end
+
+  do
+  -- 9.41 strict detour limit rejects over-limit multi-stop routes (2 stops exempt)
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("winding")
+  local detNodes = {}
+  for i, x in ipairs({ 0, 400, 800, 1200 }) do
+    detNodes["d" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, 4 do
+    for j = 1, 4 do
+      if i ~= j then detNodes["d" .. i].links["d" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = detNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "A"),
+        busPoi(400, 0, "B"),
+        busPoi(800, 0, "C"),
+        busPoi(1200, 0, "D"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|15000")
+  local shortRoutes = sentData("ke_bus_route")
+  local shortFails = sentData("ke_bus_route_failed")
+  local shortRecs = shortRoutes[1] and busStopRecords(split(shortRoutes[1])[6]) or {}
+  local shortFallbackOk = #shortRoutes == 1 and #shortFails == 0
+    and split(shortRoutes[1])[1] == "linear" and #shortRecs == 2
+  sent = {}
+  M.onMission("bus_request|2|4|15000")
+  local twoStopRoutes = sentData("ke_bus_route")
+  local twoStopFails = sentData("ke_bus_route_failed")
+  local twoStopRecs = twoStopRoutes[1] and busStopRecords(split(twoStopRoutes[1])[6]) or {}
+  local twoStopOk = #twoStopRoutes == 1 and #twoStopFails == 0
+    and #twoStopRecs == 2
+  report("bus_detour_limit_rejects_over_limit",
+    shortFallbackOk and twoStopOk,
+    "short=" .. tostring(shortFallbackOk) .. " two=" .. tostring(twoStopOk)
+      .. " stops=" .. tostring(#shortRecs) .. " fails=" .. table.concat(shortFails, ","))
+  end
+
+  do
+  -- 9.41b no valid 2-stop fallback: route_failed instead of over-limit route
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("winding")
+  local badNodes = {}
+  for i, x in ipairs({ 0, 400, 800, 1200 }) do
+    badNodes["b" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, 4 do
+    for j = 1, 4 do
+      if i ~= j then badNodes["b" .. i].links["b" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = badNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "A"),
+        busPoi(400, 0, "B"),
+        busPoi(800, 0, "C"),
+        busPoi(1200, 0, "D"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|300")
+  local badRoutes = sentData("ke_bus_route")
+  local badFails = sentData("ke_bus_route_failed")
+  local noFallbackOk = #badRoutes == 0 and #badFails >= 1
+    and badFails[1] == "route_failed|max_dist"
+    and M._bus.error and M._bus.error.code == "route_failed"
+  report("bus_detour_limit_no_two_stop_fallback_fails",
+    noFallbackOk,
+    "routes=" .. tostring(#badRoutes) .. " fails=" .. table.concat(badFails, ","))
+  end
+
+  do
+  -- 9.42 inherited POI names do not chain, regardless of POI order
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        namelessPoi(400, 0, 0),
+        namelessPoi(200, 0, 0),
+        busPoi(0, 0, "A", 0),
+      }
+    end,
+  }
+  local chainPois = M._busCollectPois()
+  local chainByX = {}
+  for _, c in ipairs(chainPois) do chainByX[c.x] = c end
+  local chainOk = chainByX[0] and chainByX[0].label == "A"
+    and chainByX[200] and chainByX[200].label == "A"
+    and chainByX[200].inherited == true
+    and chainByX[400] and (chainByX[400].label == "" or chainByX[400].label == nil)
+    and chainByX[400].inherited ~= true
+  mapData.nodes = {
+    r1 = { pos = { x = 330, y = 0, z = 0 }, links = { r2 = { drivability = 1 } } },
+    r2 = { pos = { x = 500, y = 0, z = 0 }, links = { r1 = { drivability = 1 } } },
+  }
+  local chainRoads = M._busRoadFallback({ x = 0, y = 0, z = 0 }, chainPois)
+  local roadInherited = false
+  local road330 = nil
+  for _, r in ipairs(chainRoads) do
+    if r.x == 330 then road330 = r end
+    if r.x == 330 and r.label == "A" then roadInherited = true end
+  end
+  local roadOk = not roadInherited and road330 and road330.label == ""
+  report("bus_poi_name_inheritance_no_chain",
+    chainOk and roadOk,
+    "chain=" .. tostring(chainOk) .. " road=" .. tostring(roadOk)
+      .. " c400=" .. tostring(chainByX[400] and chainByX[400].label))
+  end
+
+  do
+  -- 9.43 inherited POI name requires height within 30 m
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        namelessPoi(100, 0, 100),
+        busPoi(0, 0, "A", 0),
+      }
+    end,
+  }
+  local heightPois = M._busCollectPois()
+  local heightByX = {}
+  for _, c in ipairs(heightPois) do heightByX[c.x] = c end
+  local heightOk = heightByX[0] and heightByX[0].label == "A"
+    and heightByX[100] and (heightByX[100].label == "" or heightByX[100].label == nil)
+    and heightByX[100].inherited ~= true
+  report("bus_poi_name_inheritance_height_limit",
+    heightOk,
+    "h100=" .. tostring(heightByX[100] and heightByX[100].label))
+  end
   end
   runBusNewTests()
 end

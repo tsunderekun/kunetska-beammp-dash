@@ -222,6 +222,54 @@ lang = 'ru'
 assert.ok(!b.busPenaltyItems.value.join('|').includes('late_pickup'))
 lang = 'en'
 lang = 'ru'
+// An empty Lua array arrives as {}: it must parse to [] and never render [object Object].
+b.applyBusMission({ ...activeSnapshot, penalties: {} })
+assert.deepEqual(b.busPenalties.value, [])
+assert.deepEqual(b.busPenaltyItems.value, [])
+assert.ok(!b.busPenaltyItems.value.join('|').includes('[object Object]'))
+// Numeric-key objects from Lua still parse into penalty tokens.
+b.applyBusMission({ ...activeSnapshot, penalties: { 1: 'damage:5', 2: 'harsh' } })
+assert.deepEqual(b.busPenalties.value, ['damage:5', 'harsh'])
+assert.deepEqual(b.busPenaltyItems.value, ['Урон: 5', 'Резкое вождение'])
+// Named penalty objects become kind:value tokens; unsupported structures are dropped.
+b.applyBusMission({ ...activeSnapshot, penalties: { damage: 5, harsh: '2' } })
+assert.deepEqual(b.busPenalties.value, ['damage:5', 'harsh:2'])
+assert.deepEqual(b.busPenaltyItems.value, ['Урон: 5', 'Резкое вождение: 2'])
+lang = 'en'
+assert.deepEqual(b.busPenaltyItems.value, ['Damage: 5', 'Harsh driving: 2'])
+lang = 'ru'
+assert.deepEqual(b.parsePenaltyTokens({ missed_stop: 2 }), ['missed_stop:2'])
+assert.deepEqual(b.parsePenaltyTokens({ damage: { nested: 1 } }), [])
+assert.deepEqual(b.parsePenaltyTokens({ foo: true }), [])
+assert.deepEqual(b.parsePenaltyTokens({ foo: null }), [])
+assert.deepEqual(b.parsePenaltyTokens('[object Object]'), [])
+assert.deepEqual(b.parsePenaltyTokens('[object Array]'), [])
+// Semicolon strings, arrays and primitives keep working.
+b.applyBusMission({ ...activeSnapshot, penalties: 'damage:5; late_pickup:15%' })
+assert.deepEqual(b.busPenaltyItems.value, ['Урон: 5', 'Поздняя подача: 15%'])
+assert.deepEqual(b.parsePenaltyTokens(['damage:5', ['harsh:2']]), ['damage:5', 'harsh:2'])
+assert.deepEqual(b.parsePenaltyTokens(null), [])
+assert.deepEqual(b.parsePenaltyTokens(undefined), [])
+assert.deepEqual(b.parsePenaltyTokens(false), [])
+assert.deepEqual(b.parsePenaltyTokens({}), [])
+assert.equal(b.formatPenaltyToken('[object Object]'), '')
+assert.equal(b.formatPenaltyToken('[object Array]'), '')
+// Result penalties use the same parser: empty {} yields no chips, keyed objects localize.
+b.applyBusMission({
+  ...activeSnapshot, penalties: {},
+  result: { trip_id: 't1', line_no: 24, reason: 'completed', penalties: {} },
+})
+assert.deepEqual(b.busResultPenaltyItems.value, [])
+b.applyBusMission({
+  ...activeSnapshot, penalties: {},
+  result: { trip_id: 't1', line_no: 24, reason: 'completed', penalties: { 1: 'harsh:2', 2: 'damage:5' } },
+})
+assert.deepEqual(b.busResultPenaltyItems.value, ['Резкое вождение: 2', 'Урон: 5'])
+b.applyBusMission({
+  ...activeSnapshot, penalties: {},
+  result: { trip_id: 't1', line_no: 24, reason: 'completed', penalties: { damage: 5 } },
+})
+assert.deepEqual(b.busResultPenaltyItems.value, ['Урон: 5'])
 b.applyBusMission({ ...activeSnapshot, phase: 'service', doors: 'open', onboard: 18, capacity: 40 })
 assert.equal(b.busPhaseLabel.value, 'Обслуживание остановки')
 lang = 'en'
@@ -1054,6 +1102,34 @@ globalThis.clearTimeout = savedClearTimeout
         self.assertIn('.km-bus-offers .km-cancel', coarse)
         coarse_bus = coarse[coarse.index('.km-bus-offer,'):]
         self.assertIn('min-height: 44px;', coarse_bus)
+
+    def test_work_screen_auto_height_without_inner_scroll(self):
+        self.assertIn('class="kl-root"', self.template)
+        self.assertIn("'kl-work': hudScreen === 'work'", self.template)
+        style = self.style
+        root = style[style.index('.kl-root {'):style.index('}', style.index('.kl-root {')) + 1]
+        self.assertIn('height: 100%;', root)
+        work_root = style[style.index('.kl-root.kl-work {'):style.index('}', style.index('.kl-root.kl-work {')) + 1]
+        self.assertIn('height: auto;', work_root)
+        self.assertIn('overflow: visible;', work_root)
+        self.assertIn('.kl-root.kl-work.kl-zoom-120 { height: auto; }', style)
+        self.assertIn('.kl-root.kl-work .kl-work-content, .kl-root.kl-work .kl-work-idle { flex: 0 0 auto; }', style)
+        work_screen = style[style.index('.kl-screen--work {'):style.index('}', style.index('.kl-screen--work {')) + 1]
+        self.assertIn('gap: 0.4rem;', work_screen)
+        self.assertIn('overflow: visible;', work_screen)
+        self.assertNotIn('overflow-y: auto', work_screen)
+        for selector in ('.kl-table {', '.kr-table {', '.krm-list {', '.kcp-panel {', '.kcp-list { display: grid; grid-template-columns: repeat(3'):
+            block = style[style.index(selector):style.index('}', style.index(selector)) + 1]
+            self.assertIn('overflow-y: auto;', block, selector)
+
+    def test_profile_button_disabled_outside_work_idle(self):
+        self.assertIn(
+            ':disabled="missionActive || (offersOpen && offersList.length > 0) || busViewKey !== \'idle\' || busBusy"',
+            self.template)
+        self.assertIn('@click="profileOpen ? closeProfile() : requestProfile()"', self.template)
+        # Profile panel only shows in the idle branch; bus views and the profile stay mutually exclusive.
+        self.assertIn('<div v-if="!(modulesMissions && profileOpen)" class="kl-work-idle">', self.template)
+        self.assertIn('<section v-show="modulesMissions && profileOpen" id="km-profile-panel"', self.template)
 
     def test_bus_budgets(self):
         self.assertLessEqual(len(self.assets.app_vue.splitlines()), HUD_BUDGETS['app_vue'])

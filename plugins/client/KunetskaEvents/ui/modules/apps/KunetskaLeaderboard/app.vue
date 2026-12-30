@@ -1,12 +1,12 @@
 ﻿<template>
-  <div v-if="modulesHud" class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`, `kl-format-${raceFormat || 'none'}`, `kl-zoom-${hudPrefs.scale}`, { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen }]" :style="hudStyleVars">
+  <div v-if="modulesHud" class="kl-root" :class="[`kl-mode-${mode}`, `kl-phase-${phase}`, `kl-format-${raceFormat || 'none'}`, `kl-zoom-${hudPrefs.scale}`, { 'kl-compact': isCompact, 'kl-settings-open': settingsOpen, 'kl-work': hudScreen === 'work' }]" :style="hudStyleVars">
     <header class="kl-header">
       <div class="kl-head-main">
         <div v-if="hudScreen === 'races'" class="kl-head-left">
           <span class="kl-mode">{{ headerTitle }}</span>
           <span class="kl-phase">{{ phaseLabel }}</span>
         </div>
-        <button v-if="hudScreen === 'work' && modulesMissions" type="button" class="kl-profile-btn" :class="{ 'kl-profile-btn-on': profileOpen }" :aria-expanded="profileOpen" aria-controls="km-profile-panel" :aria-label="t('Профиль водителя', 'Driver profile')" :title="profileOpen ? t('Скрыть профиль', 'Hide profile') : t('Профиль водителя', 'Driver profile')" :aria-busy="profileBusy && !profileData" :disabled="missionActive || (offersOpen && offersList.length > 0)" @click="profileOpen ? closeProfile() : requestProfile()"
+        <button v-if="hudScreen === 'work' && modulesMissions" type="button" class="kl-profile-btn" :class="{ 'kl-profile-btn-on': profileOpen }" :aria-expanded="profileOpen" aria-controls="km-profile-panel" :aria-label="t('Профиль водителя', 'Driver profile')" :title="profileOpen ? t('Скрыть профиль', 'Hide profile') : t('Профиль водителя', 'Driver profile')" :aria-busy="profileBusy && !profileData" :disabled="missionActive || (offersOpen && offersList.length > 0) || busViewKey !== 'idle' || busBusy" @click="profileOpen ? closeProfile() : requestProfile()"
         ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 8a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span class="kl-profile-label">{{ t('Профиль', 'Profile') }}</span></button>
         <div class="kl-head-right">
           <ElapsedClock v-if="hudScreen === 'races'" :source="elapsedSource" />

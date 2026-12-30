@@ -62,8 +62,16 @@ function formatTimer(seconds) {
 }
 const formatMoney = value => String(Math.max(0, Math.round(num(value, 0)))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 function parsePenaltyTokens(value) {
+  if (value == null || typeof value === 'boolean') return []
   if (Array.isArray(value)) return value.flatMap(item => parsePenaltyTokens(item))
-  return String(value == null ? '' : value).split(';').map(token => token.trim()).filter(Boolean)
+  if (typeof value === 'object') return Object.entries(value).flatMap(([key, item]) => {
+    if (/^\d+$/.test(key)) return parsePenaltyTokens(item)
+    const amount = typeof item === 'number' ? (Number.isFinite(item) ? String(item) : '') : (typeof item === 'string' ? item.trim() : '')
+    return key && amount ? parsePenaltyTokens(`${key}:${amount}`) : []
+  })
+  const text = String(value).trim()
+  if (!text || text === '[object Object]' || text === '[object Array]') return []
+  return text.split(';').map(token => token.trim()).filter(Boolean)
 }
 const parseStopState = value => { const state = String(value == null ? '' : value); return STOP_STATES.includes(state) ? state : '' }
 function normalizeStop(raw, i) {
@@ -254,7 +262,7 @@ export function createBus(core) {
   const formatApproxFare = value => `≈ ${formatMoney(value)} ₽`
   function formatPenaltyToken(token) {
     const raw = String(token == null ? '' : token).trim()
-    if (!raw) return ''
+    if (!raw || raw === '[object Object]' || raw === '[object Array]') return ''
     const idx = raw.indexOf(':'), kind = (idx >= 0 ? raw.slice(0, idx) : raw).trim()
     const value = idx >= 0 ? raw.slice(idx + 1).trim() : ''
     if (kind === 'missed_stop' || kind === 'missed_stops') {
@@ -380,7 +388,7 @@ export function createBus(core) {
   const busPenaltyItems = computed(() => parsePenaltyTokens(busPenalties.value).map(formatPenaltyToken).filter(Boolean))
   const busResultPenaltyItems = computed(() => {
     const result = busResult.value
-    return result ? result.penalties.map(formatPenaltyToken).filter(Boolean) : []
+    return result ? parsePenaltyTokens(result.penalties).map(formatPenaltyToken).filter(Boolean) : []
   })
 
   const busOfferItems = computed(() => (busOffers.value || []).map(offer => {
