@@ -1298,6 +1298,7 @@
 
   function p0MissionReasonLabel(reason) {
     var label = ({ completed: 'Завершена', timeout: 'Таймаут', abandoned: 'Прервана',
+      wait_timeout: 'Клиент не дождался',
       passenger_left: 'Пассажир ушёл', cargo_destroyed: 'Груз уничтожен' })[reason];
     return label ? p0T(label) : p0T('Нет данных');
   }

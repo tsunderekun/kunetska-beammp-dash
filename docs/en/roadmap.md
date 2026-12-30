@@ -89,22 +89,14 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## Work HUD
 
-Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel; an abnormal-completion reason is shown; delivery damage no longer aborts the order (payment drops proportionally to damage); Work settings in the panel — vehicle classes for taxi/delivery, offer and active mission timeouts, manual mod vehicle class overrides (plus a `Van`/`Фургон` → `pickup_van` heuristic).
+Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel; an abnormal-completion reason is shown; delivery damage no longer aborts the order (payment drops proportionally to damage); Work settings in the panel — vehicle classes for taxi/delivery, offer and active mission timeouts, manual mod vehicle class overrides (plus a `Van`/`Фургон` → `pickup_van` heuristic); shared server customer base and order market; route library `runtime/mission_routes.txt` with reuse and deduplication; gradual offers (one by one, up to three); an offer already contains pickup + dropoff, POI labels, route distance, ETA, fixed fare and urgency; urgent orders (purple label and lightning, ×1.1–2.0 coefficient, shorter wait and trip limit); client wait timer and trip timer (early finish gives up to +15% score, lateness penalises score down to −50% and takes 1–2★); fixed fare over the full route and tariff; client satisfaction indicator (stars = satisfaction = fare multiplier); penalties for damage and harsh driving (stars/cargo condition).
 
 Planned:
 - Doors: `latchesOpen`/`latchesClose` open all doors, the hood and the trunk (also on delivery); only the required door/trunk should open via per-part animation.
-- Driver wait timer for taxi/delivery: the passenger/cargo waits for the driver to reach the pickup point; expiry cancels/fails the order.
-- Order completion timer: estimated route time; faster gives a score and rating bonus, slower applies a penalty to score and rating.
-- Fare calculation during the trip should stay stable (fixed from tariff and route), not decrease as the target gets closer; it should drop only for lateness, damage and bad driving.
-- Urgent orders: purple label and lightning icon, coefficient ×1.1–2.0 of the normal tariff; they pay more but have shorter wait and trip time than a regular order.
-- Orders should appear gradually, simulating a real app (not all three offers at once).
-- The server should generate orders from a shared customer base so all players see a common order market instead of per-player offers on request.
-- A route database for Work/missions, like the one for races: routes are stored and reused instead of being generated every time; the same principles as race tracks apply.
 - Driver radio: same music as races, but local controls (switch, pause, etc.) with no synchronisation with other players.
 - Extend Work settings in the panel: tariffs, penalties and the new timers (driver wait, order completion).
-- A client satisfaction indicator.
-- Work out the penalty system for careless driving and vehicle damage.
-- Analyse the algorithms of real taxi apps (order matching, rating, tariffs, waiting, distribution) and pick what fits the game experience.
+- Refine the penalty system for careless driving and vehicle damage (basic penalties through stars and cargo condition are in place).
+- Deepen the analysis of real taxi-app algorithms (order distribution, rating, waiting) and pick extra mechanics for the game experience.
 
 ## What we do not do
 

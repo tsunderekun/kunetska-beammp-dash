@@ -469,6 +469,69 @@ do
   M._missionPoiName = originalPoi
   local verified = labelled:sub(-#"|Main Street") == "|Main Street"
   report("poi_name_used_in_sent_point", verified, labelled)
+
+  resetState()
+  sent = {}
+  M.onMission("request_route|200|3000|100|200|5")
+  local routesSent = sentData("ke_mission_route")
+  local routeShape = #routesSent == 3
+  for _, raw in ipairs(routesSent) do
+    local parts = split(raw)
+    if #parts < 10 then routeShape = false end
+    local dist = tonumber(parts[9]) or 0
+    local eta = tonumber(parts[10]) or 0
+    if dist < 50 or eta < 10 then routeShape = false end
+  end
+  report("route_request_contributes_three_routes",
+    routeShape, "sent=" .. tostring(#routesSent))
+
+  resetState()
+  local offer1 = "101|Anna|Start POI|End POI|150|200|5|750|200|5|1100|95|456|1"
+  local offer2 = "102|Boris|Start 2|End 2|160|210|5|760|210|5|900|80|300|0"
+  M.onMission("offers|taxi|comfort|" .. offer1 .. "|" .. offer2)
+  local marketOffers = lastGui("KunetskaMissionOffers")
+  local mo = marketOffers and marketOffers.offers or {}
+  report("offers_market_fields_parsed",
+    #mo == 2 and mo[1].order_id == "101" and mo[1].pickup_label == "Start POI"
+      and mo[1].destination == "End POI" and mo[1].dx == 750 and mo[1].dy == 200
+      and mo[1].dz == 5 and mo[1].eta == 95 and mo[1].fare == 456 and mo[1].urgent == true
+      and mo[2].order_id == "102" and mo[2].urgent == false and mo[2].fare == 300,
+    "count=" .. tostring(#mo) .. " fare=" .. tostring(mo[1] and mo[1].fare))
+
+  resetState()
+  local hudCountBefore = countGui("KunetskaMissionOffers")
+  M.onMission("offers|taxi|comfort|")
+  local emptyOffers = lastGui("KunetskaMissionOffers")
+  report("offers_empty_clears_cards",
+    emptyOffers ~= nil and #(emptyOffers.offers or {}) == 0,
+    "events=" .. tostring(countGui("KunetskaMissionOffers") - hudCountBefore))
+
+  resetState()
+  fakeClock = 100
+  M.onMission("start|taxi|comfort|Anna|150|200|5|750|200|5|End POI|1100|95|456|1|47|67")
+  local extHud = lastGui("KunetskaMission")
+  local startOk = M._mission.active and M._mission.dropoff
+    and approx(M._mission.dropoff.x, 750) and M._mission.destination == "End POI"
+    and approx(M._mission.fare, 456) and M._mission.urgent == true
+    and approx(M._mission.waitLimit, 47) and approx(M._mission.tripLimit, 67)
+    and extHud and approx(extHud.fare_estimate, 456) and extHud.urgent == true
+    and extHud.timer_kind == "wait" and extHud.timer_left > 46 and extHud.timer_left <= 47
+  fakeClock = 130
+  M._emitMissionHud()
+  local waitHud = lastGui("KunetskaMission")
+  local waitTicks = waitHud and waitHud.timer_kind == "wait" and waitHud.timer_left <= 17.1
+  M.onMission("prompt|wait_loading")
+  local loadingHud = lastGui("KunetskaMission")
+  local waitStopped = loadingHud and loadingHud.timer_kind == "" and M._mission.waitDeadline == nil
+  M.onMission("loaded|750|200|5|End POI")
+  fakeClock = 140
+  M._emitMissionHud()
+  local tripHud = lastGui("KunetskaMission")
+  report("start_extended_fields_and_timers",
+    startOk and waitTicks and waitStopped and tripHud
+      and tripHud.timer_kind == "trip" and tripHud.timer_left > 56 and tripHud.timer_left <= 57
+      and approx(M._mission.fare, 456),
+    tostring(startOk) .. "/" .. tostring(waitTicks) .. "/" .. tostring(waitStopped))
 end
 
 -- ===========================================================================

@@ -9855,6 +9855,9 @@ M._resetMission = function(emit)
         active = false, format = nil, tariff = nil,
         stage = nil, pickup = nil, dropoff = nil,
         passenger = nil, destination = nil, offers = nil,
+        pickupLabel = nil, routeDistance = 0, eta = 0, fare = nil,
+        urgent = false, waitDeadline = nil, tripDeadline = nil,
+        waitLimit = 0, tripLimit = 0, timerKind = "", timeLeft = 0,
         stars = 5, score = 0, target = nil, distance_to_target = 0,
         doorOpenAt = nil, damage = 0, sharp = 0,
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
@@ -9959,18 +9962,81 @@ M._missionPickRoadPoint = function(pointType, minDist, maxDist, ox, oy, oz)
     pick(mn, mx)
 end
 
+M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
+    local x0 = tonumber(ox) or 0
+    local y0 = tonumber(oy) or 0
+    local z0 = tonumber(oz) or 0
+    local function fallbackPoint(cx, cy, cz, mn, mx)
+        local angle = math.random() * math.pi * 2
+        local radius = mn + math.random() * math.max(0, mx - mn)
+        return { x = cx + math.cos(angle) * radius, y = cy + math.sin(angle) * radius, z = cz }
+    end
+    local function pickRoad(cx, cy, cz, mn, mx, strict)
+        local result = nil
+        pcall(function()
+            local roads = collectRoadCandidates(vec3(cx, cy, cz), mn, mx, strict == true)
+            if #roads > 0 then
+                local item = roads[math.random(1, #roads)]
+                if item and item.pos then
+                    result = { x = item.pos.x, y = item.pos.y, z = item.pos.z }
+                end
+            end
+        end)
+        if not result then result = fallbackPoint(cx, cy, cz, mn, mx) end
+        return result
+    end
+    local rings = { { 200, 500 }, { 500, 1200 }, { 1200, 3000 } }
+    for _, ring in ipairs(rings) do
+        local pickup = pickRoad(x0, y0, z0, ring[1], ring[2], true)
+        local dropoff = pickRoad(pickup.x, pickup.y, pickup.z, 700, 2800, false)
+        local dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
+        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if straight < 50 then
+            dropoff = fallbackPoint(pickup.x, pickup.y, pickup.z, 700, 2200)
+            dx, dy, dz = dropoff.x - pickup.x, dropoff.y - pickup.y, dropoff.z - pickup.z
+            straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+        end
+        local dist = math.max(50, math.min(15000, straight * 1.3))
+        local eta = math.max(10, math.min(1800, math.floor(dist / 12 + 0.5)))
+        local plabel = M._missionPoiName and M._missionPoiName(pickup.x, pickup.y, pickup.z) or ""
+        local dlabel = M._missionPoiName and M._missionPoiName(dropoff.x, dropoff.y, dropoff.z) or ""
+        pcall(TriggerServerEvent, "ke_mission_route", string.format(
+            "%.2f|%.2f|%.2f|%s|%.2f|%.2f|%.2f|%s|%.0f|%d",
+            pickup.x, pickup.y, pickup.z, plabel,
+            dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta))
+    end
+end
+
 M._emitMissionHud = function()
     local m = M._mission
     if not m then return end
+    local now = os.clock()
+    local timerKind, timeLeft = "", 0
+    if m.waitDeadline and m.stage == "to_pickup" then
+        timerKind = "wait"
+        timeLeft = math.max(0, m.waitDeadline - now)
+    elseif m.tripDeadline and (m.stage == "to_dropoff" or m.stage == "unloading") then
+        timerKind = "trip"
+        timeLeft = math.max(0, m.tripDeadline - now)
+    end
+    m.timerKind = timerKind
+    m.timeLeft = timeLeft
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaMission", {
                 active = m.active, format = m.format,
                 tariff = m.tariff, stage = m.stage,
                 passenger = m.passenger, destination = m.destination,
+                pickup_label = m.pickupLabel,
                 stars = m.stars, score = m.score,
                 prompt = m.prompt,
                 distance_to_target = m.distance_to_target or 0,
+                fare_estimate = m.fare,
+                route_distance = m.routeDistance or 0,
+                eta = m.eta or 0,
+                urgent = m.urgent == true,
+                timer_kind = timerKind,
+                timer_left = timeLeft,
             })
         end
     end)
@@ -9978,7 +10044,7 @@ end
 
 M._emitMissionOffers = function()
     local m = M._mission
-    if not m or type(m.offers) ~= "table" or #m.offers == 0 then return end
+    if not m or type(m.offers) ~= "table" then return end
     pcall(function()
         if guihooks and guihooks.trigger then
             guihooks.trigger("KunetskaMissionOffers", {
@@ -10002,16 +10068,42 @@ function M.onMission(raw)
         m.format = p[2] or ""
         m.tariff = p[3] or ""
         local offers = {}
-        for n = 1, 3 do
-            local base = 4 + (n - 1) * 5
-            if p[base] ~= nil and p[base + 4] ~= nil then
+        local total = #p
+        if total >= 17 and tonumber(p[4]) ~= nil and (total - 3) % 14 == 0 then
+            local base = 4
+            while base + 13 <= total do
                 offers[#offers + 1] = {
-                    passenger = tostring(p[base] or ""),
-                    distance = tonumber(p[base + 1]) or 0,
-                    x = tonumber(p[base + 2]) or 0,
-                    y = tonumber(p[base + 3]) or 0,
-                    z = tonumber(p[base + 4]) or 0,
+                    index = #offers + 1,
+                    order_id = tostring(p[base] or ""),
+                    passenger = tostring(p[base + 1] or ""),
+                    pickup_label = tostring(p[base + 2] or ""),
+                    destination = tostring(p[base + 3] or ""),
+                    x = tonumber(p[base + 4]) or 0,
+                    y = tonumber(p[base + 5]) or 0,
+                    z = tonumber(p[base + 6]) or 0,
+                    dx = tonumber(p[base + 7]) or 0,
+                    dy = tonumber(p[base + 8]) or 0,
+                    dz = tonumber(p[base + 9]) or 0,
+                    distance = tonumber(p[base + 10]) or 0,
+                    eta = tonumber(p[base + 11]) or 0,
+                    fare = tonumber(p[base + 12]) or 0,
+                    urgent = p[base + 13] == "1",
                 }
+                base = base + 14
+            end
+        elseif total >= 4 then
+            for n = 1, 3 do
+                local base = 4 + (n - 1) * 5
+                if base + 4 <= total and p[base] ~= nil and p[base + 4] ~= nil then
+                    offers[#offers + 1] = {
+                        index = n,
+                        passenger = tostring(p[base] or ""),
+                        distance = tonumber(p[base + 1]) or 0,
+                        x = tonumber(p[base + 2]) or 0,
+                        y = tonumber(p[base + 3]) or 0,
+                        z = tonumber(p[base + 4]) or 0,
+                    }
+                end
             end
         end
         m.offers = offers
@@ -10025,6 +10117,17 @@ function M.onMission(raw)
         m.passenger = p[4] or ""
         local px, py, pz = tonumber(p[5]) or 0, tonumber(p[6]) or 0, tonumber(p[7]) or 0
         m.pickup = { x = px, y = py, z = pz }
+        if p[8] and p[9] and p[10] then
+            m.dropoff = { x = tonumber(p[8]) or 0, y = tonumber(p[9]) or 0, z = tonumber(p[10]) or 0 }
+        end
+        m.destination = p[11] or ""
+        m.routeDistance = tonumber(p[12]) or 0
+        m.eta = tonumber(p[13]) or 0
+        if tonumber(p[14]) then m.fare = tonumber(p[14]) end
+        m.urgent = p[15] == "1"
+        m.waitLimit = tonumber(p[16]) or 0
+        m.tripLimit = tonumber(p[17]) or 0
+        if m.waitLimit > 0 then m.waitDeadline = os.clock() + m.waitLimit end
         m.stage = "to_pickup"
         m.target = m.pickup
         m.arriveSent = false
@@ -10040,6 +10143,10 @@ function M.onMission(raw)
         m.target = m.dropoff
         m.stage = "to_dropoff"
         m.prompt = nil
+        m.waitDeadline = nil
+        if m.tripLimit and m.tripLimit > 0 then
+            m.tripDeadline = os.clock() + m.tripLimit
+        end
         m.arriveSent = false
         m.arriveSentAt = nil
         m.doorStartedAt = nil
@@ -10058,6 +10165,7 @@ function M.onMission(raw)
         if m.prompt == "wait_loading" then
             if m.stage == "to_pickup" then
                 m.stage = "loading"
+                m.waitDeadline = nil
             elseif m.stage == "to_dropoff" then
                 m.stage = "unloading"
                 if M._missionDummyClear then M._missionDummyClear() end
@@ -10119,6 +10227,9 @@ function M.onMission(raw)
                 guihooks.trigger("KunetskaMissionProfile", prof)
             end
         end)
+    elseif kind == "request_route" then
+        M._missionPickRoutes(tonumber(p[2]) or 200, tonumber(p[3]) or 3000,
+            tonumber(p[4]) or 0, tonumber(p[5]) or 0, tonumber(p[6]) or 0)
     elseif kind == "request_point" then
         M._missionPickRoadPoint(p[2] or "pickup", p[3], p[4], p[5], p[6], p[7])
     end

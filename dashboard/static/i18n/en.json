@@ -1613,5 +1613,6 @@
   "Не удалось загрузить настройки работы.": "Could not load Work settings.",
   "Не удалось сохранить настройки работы.": "Could not save Work settings.",
   "Выберите хотя бы один класс для такси.": "Select at least one class for taxi.",
-  "Выберите хотя бы один класс для доставки.": "Select at least one class for delivery."
+  "Выберите хотя бы один класс для доставки.": "Select at least one class for delivery.",
+  "Клиент не дождался": "Client gave up waiting"
 }

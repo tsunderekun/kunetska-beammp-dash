@@ -2797,7 +2797,6 @@
   .kst-seg-btn,
   .kst-reset,
   .km-offer-card,
-  .km-offer-card::after,
   .km-cancel,
   .kr-count {
     transition: none !important;
@@ -2805,183 +2804,53 @@
 }
 
 /* ===== Solo missions: Beam.Taxi / Beam.Delivery ===== */
-.km-active {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.88);
-  color: #f0f0f0;
-  font-size: 0.78rem;
-  overflow: hidden;
-  pointer-events: auto;
-  user-select: none;
-}
+
+.km-active { box-sizing: border-box; display: flex; flex-direction: column; border-radius: 8px; background: rgba(0, 0, 0, 0.88); color: #f0f0f0; font-size: 0.78rem; overflow: hidden; pointer-events: auto; user-select: none; }
 .km-active, .km-head, .km-title { font-family: "Overpass", system-ui, -apple-system, "Segoe UI", sans-serif; }
-.km-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.6rem 0.85rem;
-  background: rgba(255, 255, 255, 0.05);
-}
-.km-dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ff6600;
-}
+.km-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0.85rem; background: rgba(255, 255, 255, 0.05); }
+.km-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #ff6600; }
 .km-dot--delivery { background: rgba(255, 255, 255, 0.55); }
-.km-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: #fff;
-}
-.km-stars { flex: 0 0 auto; margin-left: auto; font-size: 0.72rem; letter-spacing: 0.08em; color: #ffa64d; }
-.km-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  padding: 0.55rem 0.85rem;
-}
-.km-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-}
-.km-label {
-  flex: 0 0 auto;
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.72);
-}
-.km-value {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  text-align: right;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.92);
-}
-.km-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-  gap: 0.35rem;
-  padding: 0 0.85rem 0.55rem;
-}
-.km-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.1rem;
-  padding: 0.45rem 0.4rem;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-}
-.km-stat-num {
-  font-family: "Overpass Mono", var(--fnt-mono), monospace;
-  font-size: 1.05rem;
-  font-weight: 800;
-  color: #ffa64d;
-}
-.km-stat-cap {
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.72);
-}
-.km-prompt {
-  padding: 0 0.85rem 0.55rem;
-  text-align: center;
-  font-size: 0.78rem;
-  color: rgba(255, 255, 255, 0.78);
-}
+.km-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 0.92rem; font-weight: 700; color: #fff; }
+.km-sat { display: flex; flex-direction: column; align-items: flex-end; gap: 0.05rem; margin-left: auto; flex: 0 0 auto; }
+.km-sat-label { font-size: 0.7rem; color: rgba(255, 255, 255, 0.65); white-space: nowrap; }
+.km-stars { flex: 0 0 auto; font-size: 0.72rem; letter-spacing: 0.08em; color: #ffa64d; }
+.km-body { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.55rem 0.85rem; }
+.km-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.km-label { flex: 0 0 auto; font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
+.km-value { min-width: 0; overflow-wrap: anywhere; text-align: right; font-size: 0.82rem; font-weight: 600; color: rgba(255, 255, 255, 0.92); }
+.km-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 0.35rem; padding: 0 0.85rem 0.55rem; }
+.km-stat { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; padding: 0.45rem 0.4rem; border-radius: 6px; background: rgba(255, 255, 255, 0.06); }
+.km-stat-num { font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 1.05rem; font-weight: 800; color: #ffa64d; }
+.km-stat-cap { font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
+.km-timer { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; margin: 0 0.85rem 0.55rem; padding: 0.35rem 0.55rem; border-radius: 6px; background: rgba(255, 255, 255, 0.06); font-size: 0.72rem; color: rgba(255, 255, 255, 0.78); }
+.km-timer-val { font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.95rem; font-weight: 800; color: #ffa64d; font-variant-numeric: tabular-nums; }
+.km-timer-low .km-timer-val { color: #ff9a9a; }
+.km-prompt { padding: 0 0.85rem 0.55rem; text-align: center; font-size: 0.78rem; color: rgba(255, 255, 255, 0.78); }
 .km-prompt:empty { padding: 0; }
-.km-cancel {
-  width: 100%;
-  min-height: 36px;
-  padding: 0.5rem 0.85rem;
-  border: 0;
-  background: rgba(255, 255, 255, 0.04);
-  color: #ff9a9a;
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
-}
+.km-cancel { width: 100%; min-height: 36px; padding: 0.5rem 0.85rem; border: 0; background: rgba(255, 255, 255, 0.04); color: #ff9a9a; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 .km-cancel:active:not(:disabled) { transform: scale(0.985); }
-.km-offers-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.6rem 0.75rem 0.2rem;
-}
-.km-offer-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  width: 100%;
-  padding: 0.7rem 0.85rem;
-  border: 0;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.92);
-  font: inherit;
-  font-size: 0.84rem;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
-}
+.km-offers-list { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.55rem 0.75rem 0.25rem; }
+.km-offer-card { display: flex; flex-direction: column; align-items: stretch; gap: 0.22rem; width: 100%; padding: 0.55rem 0.75rem; border: 0; border-radius: 6px; background: rgba(255, 255, 255, 0.06); color: rgba(255, 255, 255, 0.92); font: inherit; font-size: 0.84rem; text-align: left; cursor: pointer; transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+.km-offer-card--urgent { border-left: 3px solid #b388ff; background: rgba(147, 88, 255, 0.12); }
 .km-offer-card:active:not(:disabled) { transform: scale(0.985); background: rgba(255, 255, 255, 0.12); }
-.km-cancel:disabled, .km-offer-card:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.km-offer-name { min-width: 0; overflow-wrap: anywhere; font-size: 0.88rem; font-weight: 700; color: #fff; }
-.km-offer-dist {
-  flex: 0 0 auto;
-  margin-left: auto;
-  padding-left: 0.75rem;
-  font-family: "Overpass Mono", var(--fnt-mono), monospace;
-  font-size: 0.76rem;
-  color: rgba(255, 255, 255, 0.72);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.km-offer-card::after {
-  content: '›';
-  flex: 0 0 auto;
-  font-size: 1rem;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.55);
-  opacity: 0.75;
-  transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
-}
+.km-cancel:disabled, .km-offer-card:disabled { opacity: 0.6; cursor: default; }
+.km-offer-top { display: flex; align-items: center; gap: 0.4rem; width: 100%; }
+.km-offer-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 0.88rem; font-weight: 700; color: #fff; }
+.km-offer-dist { flex: 0 0 auto; margin-left: auto; font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.76rem; color: rgba(255, 255, 255, 0.72); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.km-offer-route { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
+.km-offer-bottom { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; width: 100%; font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
+.km-offer-fare { font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.82rem; font-weight: 800; color: #ffa64d; font-variant-numeric: tabular-nums; }
+.km-offer-card--urgent .km-offer-fare { color: #d7b8ff; }
+.km-urgent { display: inline-flex; align-items: center; gap: 0.15rem; padding: 0.05rem 0.3rem; border: 1px solid rgba(179, 136, 255, 0.55); border-radius: 3px; background: rgba(147, 88, 255, 0.18); color: #d7b8ff; font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
   .kl-profile-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); color: #ffb380; }
   .kl-work-tile:hover:not(:disabled) { background: rgba(255, 102, 0, 0.24); border-color: rgba(255, 102, 0, 0.8); }
   .kl-work-tile--delivery:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.4); }
-  .km-offer-card:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.11);
-  }
-  .km-offer-card:hover:not(:disabled)::after {
-    opacity: 1;
-    transform: translateX(2px);
-  }
-  .km-cancel:hover:not(:disabled) {
-    background: rgba(255, 92, 92, 0.12);
-    color: #ffb3b3;
-  }
+  .km-offer-card:hover:not(:disabled) { background: rgba(255, 255, 255, 0.11); }
+  .km-cancel:hover:not(:disabled) { background: rgba(255, 92, 92, 0.12); color: #ffb3b3; }
 }
 .km-offer-card:focus-visible,
-.km-cancel:focus-visible {
-  outline: 2px solid #ffa64d;
-  outline-offset: -2px;
-}
+.km-cancel:focus-visible { outline: 2px solid #ffa64d; outline-offset: -2px; }
 .km-profile { border: 1px solid rgba(255, 255, 255, 0.09); animation: km-profile-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 @keyframes km-profile-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .km-profile-msg { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0; padding: 0.65rem 0.85rem; font-size: 0.76rem; color: rgba(255, 255, 255, 0.78); }

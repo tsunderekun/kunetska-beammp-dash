@@ -46,25 +46,47 @@ const core = {
 }
 const m = createMissions(core)
 
-// Active taxi mission: heading, passenger label, distance and stage.
+// Active taxi mission: heading, passenger label, distance, timer and stable fare.
 m.applyMission({
   active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
   passenger: 'Ivan', stars: 4, score: 10, distance_to_target: 250,
+  route_distance: 1200, eta: 300, fare_estimate: 456, urgent: true,
+  timer_kind: 'wait', timer_left: 42,
 })
 assert.equal(m.missionActive.value, true)
 assert.equal(m.missionHeading.value, 'Taxi · Economy')
 assert.equal(m.passengerLabel.value, 'Passenger')
 assert.equal(m.distanceLabel.value, '250 m')
 assert.equal(m.stageLabel.value, 'To passenger')
-assert.equal(m.estimatedFare.value, 56)
-assert.equal(m.fareAvailable.value, false)
+assert.equal(m.estimatedFare.value, 456)
+assert.equal(m.fareAvailable.value, true)
+assert.equal(m.missionUrgent.value, true)
+assert.equal(m.timerTitle.value, 'Client waiting')
+assert.equal(m.timerLabel.value, '0:42')
+// The fare stays fixed while approaching the target.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  distance_to_target: 40, route_distance: 1200, eta: 300, fare_estimate: 456,
+  timer_kind: 'wait', timer_left: 12,
+})
+assert.equal(m.estimatedFare.value, 456)
+assert.equal(m.timerLabel.value, '0:12')
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff',
+  distance_to_target: 400, route_distance: 1200, fare_estimate: 456,
+  timer_kind: 'trip', timer_left: 55,
+})
+assert.equal(m.timerTitle.value, 'Trip time')
+assert.equal(m.timerLabel.value, '0:55')
 
-// Offers carry format/tariff, format distances and hide the active card.
+// Offers carry format/tariff, both points, ETA, fare and urgency.
 m.profileOpen.value = true
 m.applyMissionOffers({
   format: 'delivery', tariff: 'cargo',
   offers: [
-    { passenger: 'Cargo A', distance: 1000, x: 1, y: 2, z: 3 },
+    { order_id: '101', passenger: 'Cargo A', pickup_label: 'Start', destination: 'End',
+      distance: 1000, eta: 120, fare: 420, urgent: true, x: 1, y: 2, z: 3,
+      dx: 4, dy: 5, dz: 6 },
     { passenger: 'Cargo B', distance: 1450 },
   ],
 })
@@ -74,7 +96,15 @@ assert.equal(m.offersOpen.value, true)
 assert.equal(m.profileOpen.value, false)
 assert.equal(m.offersList.value.length, 2)
 assert.equal(m.offersList.value[0].index, 1)
+assert.equal(m.offersList.value[0].orderId, '101')
+assert.equal(m.offersList.value[0].pickupLabel, 'Start')
+assert.equal(m.offersList.value[0].destination, 'End')
+assert.equal(m.offersList.value[0].eta, 120)
+assert.equal(m.offersList.value[0].fare, 420)
+assert.equal(m.offersList.value[0].urgent, true)
+assert.equal(m.offersList.value[0].dx, 4)
 assert.equal(m.offersList.value[0].distance, 1000)
+assert.equal(m.offersList.value[1].urgent, false)
 assert.equal(m.missionActive.value, false)
 assert.equal(m.passengerLabel.value, 'Cargo')
 assert.equal(m.missionHeading.value, 'Delivery · Cargo')
@@ -83,9 +113,13 @@ assert.equal(m.formatOfferDistance(2000), '2 km')
 assert.equal(m.formatOfferDistance(1450), '1.5 km')
 assert.equal(m.formatOfferDistance(999), '999 m')
 assert.equal(m.formatOfferDistance(0), '0 m')
+assert.equal(m.formatOfferEta(120), '2 min')
+assert.equal(m.formatOfferEta(30), '30 s')
+assert.equal(m.formatOfferEta(0), '')
 lang = 'ru'
 assert.equal(m.formatOfferDistance(1000), '1 км')
 assert.equal(m.formatOfferDistance(0), '0 м')
+assert.equal(m.formatOfferEta(120), '2 мин')
 assert.equal(m.missionHeading.value, 'Доставка · Груз')
 assert.equal(m.passengerLabel.value, 'Груз')
 lang = 'en'
@@ -113,6 +147,8 @@ m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pick
 assert.equal(m.missionResultLabel.value, '')
 m.applyMission({ active: false, ended: true, reason: 'timeout' })
 assert.equal(m.missionResultLabel.value, 'Time is up — order cancelled')
+m.applyMission({ active: false, ended: true, reason: 'wait_timeout' })
+assert.equal(m.missionResultLabel.value, 'Client gave up waiting — order cancelled')
 m.applyMission({ active: false, abandoned: true, reason: 'cargo_destroyed' })
 assert.equal(m.missionResultLabel.value, 'Cargo was damaged')
 m.applyMission({ active: false, ended: true, reason: 'completed' })
@@ -134,18 +170,19 @@ assert.equal(m.promptLabel.value, 'Cargo loading…')
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'unloading', prompt: 'wait_loading' })
 assert.equal(m.promptLabel.value, 'Passenger exiting…')
 
-// Fare estimate only appears after pickup (or when the server sends one).
-m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', distance_to_target: 3000 })
-assert.equal(m.fareAvailable.value, false)
-m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', distance_to_target: 3000 })
+// Fare fallback uses the full route distance and stays stable while driving;
+// a server fare_estimate always wins.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', distance_to_target: 3000, route_distance: 3000 })
 assert.equal(m.fareAvailable.value, true)
 assert.equal(m.estimatedFare.value, 125)
-m.applyMission({ active: true, format: 'taxi', tariff: 'unknown', stage: 'to_dropoff', distance_to_target: 3000 })
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_dropoff', distance_to_target: 500, route_distance: 3000 })
+assert.equal(m.estimatedFare.value, 125)
+m.applyMission({ active: true, format: 'taxi', tariff: 'unknown', stage: 'to_dropoff', distance_to_target: 3000, route_distance: 3000 })
 assert.equal(m.fareAvailable.value, false)
 assert.equal(m.estimatedFare.value, 0)
 m.applyMission({
   active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup',
-  distance_to_target: 1000, fare_estimate: 777,
+  distance_to_target: 1000, route_distance: 2000, fare_estimate: 777,
 })
 assert.equal(m.fareAvailable.value, true)
 assert.equal(m.estimatedFare.value, 777)
@@ -268,6 +305,16 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
             'v-if="fareAvailable"',
             '<p v-if="missionResultLabel" class="km-result" role="status">{{ missionResultLabel }}</p>',
             "{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★",
+            'class="km-urgent"',
+            'class="km-sat"',
+            'class="km-sat-label"',
+            'class="km-timer"',
+            'class="km-offer-route"',
+            'class="km-offer-fare"',
+            'offer.pickupLabel',
+            'offer.destination',
+            'formatOfferEta(offer.eta)',
+            'v-if="timerTitle"',
             "t('Выберите заказ', 'Choose an order')",
             "t('Выберите тип заказа', 'Choose an order type')",
             "{{ t('Профиль водителя', 'Driver profile') }}",
@@ -325,10 +372,10 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
                       'opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);', offer)
         self.assertNotIn('background-color', offer)
         self.assertIn('.km-offer-card:active:not(:disabled) { transform: scale(0.985);', style)
-        after = style[style.index('.km-offer-card::after {'):]
-        after = after[:after.index('}') + 1]
-        self.assertIn('transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), '
-                      'transform 140ms cubic-bezier(0.23, 1, 0.32, 1);', after)
+        self.assertNotIn('.km-offer-card::after', style)
+        self.assertIn('border-left: 3px solid #b388ff;', self._block(style, '.km-offer-card--urgent'))
+        self.assertIn('color: #d7b8ff;', self._block(style, '.km-urgent'))
+        self.assertIn('Overpass Mono', self._block(style, '.km-timer-val'))
         hover_start = style.index('@media (hover: hover) and (pointer: fine) {')
         hover = style[hover_start:]
         self.assertIn('.km-offer-card:hover:not(:disabled)', hover)
@@ -337,7 +384,7 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
         self.assertIn('.kl-profile-btn:hover:not(:disabled)', hover)
         motion = style[style.index('@media (prefers-reduced-motion: reduce)'):]
         motion = motion[:motion.index('/* ===== Solo missions')]
-        for selector in ('.km-offer-card', '.km-offer-card::after', '.km-cancel',
+        for selector in ('.km-offer-card', '.km-cancel',
                          '.kl-work-tile', '.kl-profile-btn', '.km-profile'):
             with self.subTest(motion=selector):
                 self.assertIn(selector, motion)

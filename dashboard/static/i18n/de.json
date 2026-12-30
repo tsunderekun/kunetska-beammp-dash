@@ -1613,5 +1613,6 @@
   "Не удалось загрузить настройки работы.": "Arbeitseinstellungen konnten nicht geladen werden.",
   "Не удалось сохранить настройки работы.": "Arbeitseinstellungen konnten nicht gespeichert werden.",
   "Выберите хотя бы один класс для такси.": "Wählen Sie mindestens eine Klasse für Taxi.",
-  "Выберите хотя бы один класс для доставки.": "Wählen Sie mindestens eine Klasse für Lieferung."
+  "Выберите хотя бы один класс для доставки.": "Wählen Sie mindestens eine Klasse für Lieferung.",
+  "Клиент не дождался": "Kunde wartete nicht mehr"
 }

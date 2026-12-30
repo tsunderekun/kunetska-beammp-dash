@@ -142,10 +142,15 @@
             </header>
             <div class="km-offers-list">
               <button v-for="offer in offersList" :key="offer.index" type="button"
-                class="km-offer-card" :disabled="acceptBusy" :aria-busy="acceptBusy"
+                class="km-offer-card" :class="{ 'km-offer-card--urgent': offer.urgent }" :disabled="acceptBusy" :aria-busy="acceptBusy"
                 @click="acceptOffer(offer.index)">
-                <span class="km-offer-name" :title="offer.passenger">{{ offer.passenger }}</span>
-                <span class="km-offer-dist">{{ formatOfferDistance(offer.distance) }}</span>
+                <span class="km-offer-top">
+                  <span class="km-offer-name" :title="offer.passenger">{{ offer.passenger }}</span>
+                  <span v-if="offer.urgent" class="km-urgent">⚡ {{ t('Срочно', 'Urgent') }}</span>
+                  <span class="km-offer-dist">{{ formatOfferDistance(offer.distance) }}</span>
+                </span>
+                <span class="km-offer-route">{{ offer.pickupLabel || t('Точка на карте', 'Map point') }} → {{ offer.destination || t('Точка на карте', 'Map point') }}</span>
+                <span class="km-offer-bottom"><span>{{ formatOfferEta(offer.eta) }}</span><span class="km-offer-fare">{{ offer.fare }} ₽</span></span>
               </button>
             </div>
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="declineOffers">{{ t('Отказаться', 'Decline') }}</button>
@@ -156,16 +161,18 @@
             <header class="km-head">
               <span class="km-dot" :class="{ 'km-dot--delivery': missionFormat === 'delivery' }"></span>
               <span id="km-mission-title" class="km-title">{{ missionHeading }}</span>
-              <span class="km-stars" role="img" :aria-label="t(`Оценка ${missionStars} из 5`, `${missionStars} of 5 stars`)">{{ starsDisplay }}</span>
+              <span v-if="missionUrgent" class="km-urgent">⚡ {{ t('Срочно', 'Urgent') }}</span>
+              <span class="km-sat"><span class="km-sat-label">{{ t('Довольность', 'Satisfaction') }}</span><span class="km-stars" role="img" :aria-label="t(`Оценка ${missionStars} из 5`, `${missionStars} of 5 stars`)">{{ starsDisplay }}</span></span>
             </header>
             <div class="km-body">
               <div class="km-row"><span class="km-label">{{ passengerLabel }}</span><span class="km-value">{{ missionPassenger }}</span></div>
-              <div v-if="missionDestination && missionStage !== 'to_pickup'" class="km-row"><span class="km-label">{{ t('До', 'To') }}</span><span class="km-value">{{ missionDestination }}</span></div>
+              <div v-if="missionDestination" class="km-row"><span class="km-label">{{ t('До', 'To') }}</span><span class="km-value">{{ missionDestination }}</span></div>
               <div class="km-row"><span class="km-label">{{ t('Стадия', 'Stage') }}</span><span class="km-value">{{ stageLabel }}</span></div>
             </div>
+            <div v-if="timerTitle" class="km-timer" :class="{ 'km-timer-low': missionTimeLeft <= 10 }" role="timer"><span>{{ timerTitle }}</span><span class="km-timer-val">{{ timerLabel }}</span></div>
             <div class="km-stats">
               <div class="km-stat"><span class="km-stat-num">{{ distanceLabel }}</span><span class="km-stat-cap">{{ t('до цели', 'to target') }}</span></div>
-              <div v-if="fareAvailable" class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('расчёт', 'estimate') }}</span></div>
+              <div v-if="fareAvailable" class="km-stat"><span class="km-stat-num">{{ estimatedFare }} ₽</span><span class="km-stat-cap">{{ t('оплата', 'fare') }}</span></div>
             </div>
             <div class="km-prompt" role="status" aria-live="polite">{{ promptLabel }}</div>
             <button type="button" class="km-cancel" :disabled="cancelBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
@@ -975,10 +982,8 @@ import { createCarVote } from './hud/carVote.js'
 import { createRace } from './hud/race.js'
 import { createClocks } from './hud/clock.js'
 import { createMissions } from './hud/missions.js'
-
 const events = useEvents()
 const { api: bridgeApi } = useBridge()
-
 const core = createCore(bridgeApi)
 const state = createState(core)
 const music = createMusic(core)
@@ -995,19 +1000,16 @@ const carPick = createCarPick(core)
 const carVote = createCarVote(core)
 const race = createRace(core, state, { effects, result, boost, abilities, ring, ready, lobby })
 const missions = createMissions(core)
-
 const { hudScreen, hudScreenLabel, prevScreen, nextScreen, setScreen,
   hudPrefs, modulesHud, modulesMissions, settingsOpen, resetArmed, isCompact, t, hudStyleVars, opacityPercent, abilitiesPosClass,
   applyHudOpacity, loadHudPrefs, pushLanguageToLua, pushMarkersToLua, setToggle, setScale, setLang,
   onOpacityInput, setAbilitiesPos, askResetHudPrefs, cancelResetHudPrefs, resetHudPrefs,
   toggleSettings, closeSettings, applyLanguage, applyModuleState,
   applyUiCommand, applyUiSync, localizeModeLabel, engineLua } = core
-
 const { mode, phase, raceFormat, elapsed, players, recoverCooldown, intro, introVisible, countdown,
   countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, headerTitle, trackName, phaseLabel,
   emptyLabel, proposeVisible, isCountdownGo, dragCountdown, resultFooter, applyRaceFormat,
   applyRaceTrack, fmtTime, fmtDist, fmtScore, fmtPenalty, rowClass } = state
-
 const { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, resetMusicRetries,
   loadMusicState, onMusicHintClick, onMusicVolume, toggleMusicMute, applyMusicEvent, initRaceMusic,
   disposeRaceMusic } = music
@@ -1080,8 +1082,9 @@ const { missionActive, missionFormat, missionTariff, missionStage,
   missionPassenger, missionDestination, missionStars, missionScore,
   missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
   missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
+  missionUrgent, missionTimerKind, missionTimeLeft,
   missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-  estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, missionResultLabel,
+  missionResultLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, formatOfferEta, timerTitle, timerLabel,
   applyMission, applyMissionOffers, applyMissionProfile,
   startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission, clearMissionUi } = missions
 

@@ -16,6 +16,11 @@ export function createMissions(core) {
   const missionResult = ref('')
   const missionDistance = ref(0)
   const missionFare = ref(null)
+  const missionRouteDistance = ref(0)
+  const missionEta = ref(0)
+  const missionUrgent = ref(false)
+  const missionTimerKind = ref('')
+  const missionTimeLeft = ref(0)
   const offersOpen = ref(false)
   const offersList = ref([])
   const profileOpen = ref(false)
@@ -85,6 +90,20 @@ export function createMissions(core) {
     return formatDistance(distance)
   }
 
+  function formatOfferEta(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0))
+    if (s <= 0) return ''
+    if (s < 60) return s + ' ' + t('с', 's')
+    return Math.max(1, Math.round(s / 60)) + ' ' + t('мин', 'min')
+  }
+
+  function formatTimer(seconds) {
+    const s = Math.max(0, Math.ceil(Number(seconds) || 0))
+    const mins = Math.floor(s / 60)
+    const secs = s % 60
+    return mins + ':' + (secs < 10 ? '0' : '') + secs
+  }
+
   const TARIFF_RATES = {
     econom: { base: 50, perKm: 25 },
     comfort: { base: 80, perKm: 40 },
@@ -93,23 +112,32 @@ export function createMissions(core) {
     cargo: { base: 80, perKm: 40 },
   }
 
+  // The fare is fixed when the order is accepted (tariff + full route +
+  // urgency multiplier); it only changes when the order ends. The fallback
+  // below uses the full route length, never the remaining distance.
   const estimatedFare = computed(() => {
     if (!missionActive.value) return 0
     if (missionFare.value !== null) return missionFare.value
     const rates = TARIFF_RATES[missionTariff.value]
     if (!rates) return 0
-    const km = missionDistance.value / 1000
+    const km = missionRouteDistance.value / 1000
     return Math.round(rates.base + km * rates.perKm)
   })
 
-  // Only promise an estimate once the delivery leg is known: before pickup the
-  // total distance (and so the fare) is unknown. A server fare_estimate always wins.
   const fareAvailable = computed(() => {
     if (!missionActive.value) return false
     if (missionFare.value !== null) return true
-    if (!TARIFF_RATES[missionTariff.value]) return false
-    return missionStage.value === 'to_dropoff' || missionStage.value === 'unloading'
+    return !!TARIFF_RATES[missionTariff.value] && missionRouteDistance.value > 0
   })
+
+  const timerTitle = computed(() => {
+    if (!missionTimerKind.value) return ''
+    return missionTimerKind.value === 'wait'
+      ? t('Ожидание клиента', 'Client waiting')
+      : t('Время маршрута', 'Trip time')
+  })
+
+  const timerLabel = computed(() => formatTimer(missionTimeLeft.value))
 
   const distanceLabel = computed(() => formatDistance(missionDistance.value))
 
@@ -151,6 +179,7 @@ export function createMissions(core) {
 
   const MISSION_RESULT_LABELS = {
     passenger_left: ['Пассажир ушёл: машина слишком повреждена', 'Passenger left: the car is too damaged'],
+    wait_timeout: ['Клиент не дождался — заказ отменён', 'Client gave up waiting — order cancelled'],
     cargo_destroyed: ['Груз повреждён', 'Cargo was damaged'],
     timeout: ['Время вышло — заказ отменён', 'Time is up — order cancelled'],
     abandoned: ['Заказ отменён', 'Order cancelled'],
@@ -184,6 +213,11 @@ export function createMissions(core) {
     missionScore.value = Math.max(0, Math.round(toNumber(payload.score, 0)))
     missionPrompt.value = String(payload.prompt || '')
     missionDistance.value = Math.max(0, toNumber(payload.distance_to_target, 0))
+    missionRouteDistance.value = Math.max(0, toNumber(payload.route_distance, 0))
+    missionEta.value = Math.max(0, Math.round(toNumber(payload.eta, 0)))
+    missionUrgent.value = payload.urgent === true
+    missionTimerKind.value = String(payload.timer_kind || '')
+    missionTimeLeft.value = Math.max(0, toNumber(payload.timer_left, 0))
     const fare = payload.fare_estimate
     missionFare.value = fare === undefined || fare === null
       ? null
@@ -197,6 +231,8 @@ export function createMissions(core) {
     if (!missionActive.value) {
       missionPrompt.value = ''
       missionFare.value = null
+      missionTimerKind.value = ''
+      missionTimeLeft.value = 0
     }
   }
 
@@ -208,9 +244,16 @@ export function createMissions(core) {
     releaseBusy('start', 'accept')
     offersList.value = payload.offers.map((o, i) => ({
       index: i + 1,
+      orderId: String(o.order_id || o.id || ''),
       passenger: String(o.passenger || ''),
+      pickupLabel: String(o.pickup_label || ''),
+      destination: String(o.destination || ''),
       distance: Math.round(Number(o.distance) || 0),
+      eta: Math.round(Number(o.eta) || 0),
+      fare: Math.round(Number(o.fare) || 0),
+      urgent: o.urgent === true,
       x: Number(o.x) || 0, y: Number(o.y) || 0, z: Number(o.z) || 0,
+      dx: Number(o.dx) || 0, dy: Number(o.dy) || 0, dz: Number(o.dz) || 0,
     }))
     offersOpen.value = offersList.value.length > 0
     if (offersOpen.value) {
@@ -293,9 +336,10 @@ export function createMissions(core) {
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
     missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
+    missionUrgent, missionTimerKind, missionTimeLeft,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-    missionResultLabel,
-    estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
+    missionResultLabel, estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
+    formatOfferEta, timerTitle, timerLabel,
     applyMission, applyMissionOffers, applyMissionProfile,
     startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission,
     clearMissionUi,

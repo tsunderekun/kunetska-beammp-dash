@@ -106,7 +106,8 @@
       "restart_policy": "server_restart_and_client_reconnect",
       "settings": {},
       "state_files": [
-        "runtime/mission_stats.json"
+        "runtime/mission_stats.json",
+        "runtime/mission_routes.txt"
       ]
     },
     {
