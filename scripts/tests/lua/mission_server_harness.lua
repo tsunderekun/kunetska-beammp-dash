@@ -404,7 +404,7 @@ local eventsBeforeTaxi = #mission_events()
 ke_onMissionStart(0, "taxi|150|pickup")
 local taxiRejectChat = false
 for i = sentBeforeTaxi + 1, #sent do
-  if tostring(sent[i]):find("passenger car is required for taxi", 1, true) then
+  if tostring(sent[i]):find("vehicle class is not allowed for taxi", 1, true) then
     taxiRejectChat = true
   end
 end
@@ -428,7 +428,7 @@ local eventsBeforeBadDelivery = #mission_events()
 ke_onMissionStart(1, "delivery|400|covet")
 local deliveryRejectChat = false
 for i = sentBeforeDelivery + 1, #sent do
-  if tostring(sent[i]):find("pickup or van is required for delivery", 1, true) then
+  if tostring(sent[i]):find("vehicle class is not allowed for delivery", 1, true) then
     deliveryRejectChat = true
   end
 end
@@ -436,6 +436,78 @@ report("delivery_wrong_class_rejected",
   #mission_events() == eventsBeforeBadDelivery and deliveryRejectChat,
   "events=" .. #mission_events() .. "/" .. eventsBeforeBadDelivery
     .. " chat=" .. tostring(deliveryRejectChat))
+
+-- =====================================================================
+-- 11b. WORK SETTINGS: mission_config.txt classes, overrides and timeouts.
+-- =====================================================================
+local missionConfigPath = "Resources/Server/KunetskaEvents/mission_config.txt"
+local classesPath = runtime .. "vehicle_classes.txt"
+local classFile = io.open(classesPath, "w")
+if classFile then
+  classFile:write("covet|passenger\npickup|pickup_van\nmodvan|other\n")
+  classFile:close()
+end
+local function write_mission_config(text)
+  local f = io.open(missionConfigPath, "w")
+  if f then f:write(text); f:close() end
+end
+write_mission_config("taxi_classes=passenger\ndelivery_classes=pickup_van\n"
+  .. "offer_timeout=10\nactive_timeout=60\nclass_override=modvan|pickup_van\n")
+events = {}
+set_vehicle(1, 300, 400, 5)
+ke_onMissionStart(1, "delivery|400|modvan")
+local overrideDeliveryEv = last_mission_event()
+local overrideDeliveryOk = overrideDeliveryEv ~= nil
+  and tostring(overrideDeliveryEv.data):find("^request_point|pickup|") ~= nil
+ke_onMissionAbandon(1, "")
+local beforeOverrideTaxi = #mission_events()
+local sentBeforeOverrideTaxi = #sent
+ke_onMissionStart(1, "taxi|150|modvan")
+local overrideTaxiRejected = #mission_events() == beforeOverrideTaxi and #sent > sentBeforeOverrideTaxi
+
+write_mission_config("taxi_classes=passenger,pickup_van\ndelivery_classes=pickup_van\n"
+  .. "offer_timeout=10\nactive_timeout=60\nclass_override=modvan|pickup_van\n")
+events = {}
+ke_onMissionStart(1, "taxi|150|modvan")
+local customTaxiEv = last_mission_event()
+local customTaxiOk = customTaxiEv ~= nil
+  and tostring(customTaxiEv.data):find("^request_point|pickup|") ~= nil
+ke_onMissionAbandon(1, "")
+
+events = {}
+set_vehicle(0, 100, 200, 5)
+ke_onMissionStart(0, "taxi|150")
+advance(11)
+ke_onTick()
+local shortOfferTimeout = false
+for _, ev in ipairs(mission_events()) do
+  if ev == "abandoned|timeout" then shortOfferTimeout = true end
+end
+events = {}
+ke_onMissionStart(0, "taxi|150")
+ke_onMissionPoint(0, "250|200|5")
+ke_onMissionPoint(0, "600|200|5")
+ke_onMissionPoint(0, "1400|200|5")
+ke_onMissionAccept(0, "1")
+advance(61)
+ke_onTick()
+local shortActiveTimeoutEv = last_mission_event()
+local shortActiveTimeout = shortActiveTimeoutEv ~= nil
+  and tostring(shortActiveTimeoutEv.data):find("^end|") ~= nil
+  and tostring(shortActiveTimeoutEv.data):find("|timeout$") ~= nil
+report("mission_config_classes_overrides_and_timeouts",
+  overrideDeliveryOk and overrideTaxiRejected and customTaxiOk
+    and shortOfferTimeout and shortActiveTimeout,
+  "delivery=" .. tostring(overrideDeliveryOk) .. " taxiReject=" .. tostring(overrideTaxiRejected)
+    .. " customTaxi=" .. tostring(customTaxiOk) .. " offerTO=" .. tostring(shortOfferTimeout)
+    .. " activeTO=" .. tostring(shortActiveTimeout))
+os.remove(missionConfigPath)
+classFile = io.open(classesPath, "w")
+if classFile then
+  classFile:write("covet|passenger\npickup|pickup_van\n")
+  classFile:close()
+end
+events = {}
 
 -- =====================================================================
 -- 12. TIMEOUTS: unaccepted offers expire after 90 s without stats, while

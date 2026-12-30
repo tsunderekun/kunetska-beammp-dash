@@ -23,11 +23,11 @@ profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
 
 Водитель принимает одно предложение через `ke_mission_accept` (индекс 1–3), после чего сервер отправляет `start` с выбранной точкой. До принятия заказ можно отменить (`ke_mission_abandon` в стадии `awaiting_offers`): миссия снимается без `mission_complete` и не считается провалом. Если водитель не выбрал предложение за 90 с ожидания, сервер также снимает заказ без записи провала и уведомляет клиента (`abandoned|timeout`). После погрузки сервер запрашивает точку доставки (500–3000 м от подбора) через `request_point|dropoff` → клиент присылает одну точку `ke_mission_point`, сервер отвечает `loaded`.
 
-Стадии активной миссии: `awaiting_offers` → (accept) `to_pickup` → (arrive) `loading` → (doors open/close) → выбор точки доставки → `to_dropoff` → (arrive) `unloading` → (doors open/close) `end`. Таймаут активной миссии — 1200 с: сервер завершает её с `reason=timeout` и счётом 0.
+Стадии активной миссии: `awaiting_offers` → (accept) `to_pickup` → (arrive) `loading` → (doors open/close) → выбор точки доставки → `to_dropoff` → (arrive) `unloading` → (doors open/close) `end`. Таймаут ожидания офферов по умолчанию 90 с (`offer_timeout`, 10..600), активной миссии — 1200 с (`active_timeout`, 60..7200); значения задаются в панели «Работа» → «Настройки работы» и пишутся в `mission_config.txt`.
 
 Сервер валидирует точки: pickup — в пределах 0..3500 м от серверной позиции игрока; dropoff — не дальше 4000 м от pickup и 12000 м от игрока. Прибытие считается в 2D (`x,y`), радиус 10 м, координаты клиента сверяются с серверной позицией игрока.
 
-Классы машин: такси разрешено только легковым (`passenger`), доставка — только пикапам и фургонам (`pickup_van`). Сервер проверяет класс модели из третьего поля `ke_mission_start` по `runtime/vehicle_classes.txt`; неподходящая машина получает отказ. Неизвестная модель или отсутствие `vehicle_classes.txt` трактуются fail-open.
+Классы машин: по умолчанию такси разрешено только легковым (`passenger`), доставка — только пикапам и фургонам (`pickup_van`). Сервер проверяет класс модели из третьего поля `ke_mission_start` по `runtime/vehicle_classes.txt`; неподходящая машина получает отказ. Неизвестная модель или отсутствие `vehicle_classes.txt` трактуются fail-open. Списки классов для такси и доставки, а также ручные переопределения классов модовых машин (`class_override=model|class`) задаются в панели вкладки «Работа» → «Настройки работы» и хранятся в `Resources/Server/KunetskaEvents/mission_config.txt`; сервер перечитывает файл при старте миссии. Переопределение из `mission_config.txt` имеет приоритет над `vehicle_classes.txt` и действует только на миссии. Без файла действуют значения по умолчанию (`passenger` / `pickup_van`, таймауты 90/1200 с).
 
 ## События клиента (C→S)
 
@@ -79,6 +79,20 @@ ke_mission_profile_request  (без payload)
 Цикл дверей/багажника выполняет сам мод: `latchesOpen`/`latchesClose` через `core_vehicleBridge.executeAction`, если API доступно; иначе анимации нет (фоллбек). Клиент ждёт 1.8 с перед `ke_mission_door|close`, сервер требует не менее 1 с между `open` и `close`.
 
 В такси на пассажирское место садится манекен через `gameplay_seatOccupants.setDummyOccupant` (BeamNG 0.40+); без API миссия продолжается без манекена. Маркер цели — нативный `ringMarker` (как финиш в заездах), при недоступности модуля или выключенных маркерах используется debug-луч.
+
+## Настройки «Работы»
+
+Хранятся в `Resources/Server/KunetskaEvents/mission_config.txt` (key=value, пишет только панель):
+
+```text
+taxi_classes=passenger,pickup_van
+delivery_classes=pickup_van
+offer_timeout=90
+active_timeout=1200
+class_override=<model>|<class>
+```
+
+`taxi_classes` и `delivery_classes` — непустые списки классов из `passenger`, `pickup_van`, `truck`, `bus`, `offroad`, `other`. `offer_timeout` — 10..600 с, `active_timeout` — 60..7200 с (значения вне диапазона зажимаются). `class_override` повторяется для каждой модели; модель приводится к нижнему регистру, класс — из того же набора. Панель отдаёт и сохраняет настройки через `GET`/`POST /api/p0/missions/config` (см. [p0.md](p0.md)); `POST` доступен `operator`/`admin`, `viewer` получает 403. Вкладка «Работа» показывает чипы классов для такси и доставки, поля таймаутов и список модовых машин с выбором класса (по умолчанию — авто по эвристике `classify_mod_vehicle`: `Van`/`Pickup`/`Фургон`/`Газель` и т.п. относятся к `pickup_van` до проверки грузовиков).
 
 ## Журнал и статистика
 

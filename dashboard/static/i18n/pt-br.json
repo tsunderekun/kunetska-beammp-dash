@@ -1602,5 +1602,16 @@
   "Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.": "O arquivo de cliente compartilhado muda: não. O arquivo não é movido nem recompilado.",
   "Меняется client capability в manifest.": "A capacidade de cliente no manifesto muda.",
   "Включить модули?": "Ativar módulos?",
-  "Выключить модули?": "Desativar módulos?"
+  "Выключить модули?": "Desativar módulos?",
+  "Настройки работы": "Configurações de trabalho",
+  "Для такси": "Para táxi",
+  "Для доставки": "Para entrega",
+  "Ожидание выбора оффера, сек": "Tempo para escolher oferta, s",
+  "Таймаут активной миссии, сек": "Limite de tempo da missão ativa, s",
+  "Классы модовых машин": "Classes de veículos mod",
+  "Авто (определённый класс)": "Auto (classe detectada)",
+  "Не удалось загрузить настройки работы.": "Não foi possível carregar as configurações de trabalho.",
+  "Не удалось сохранить настройки работы.": "Não foi possível salvar as configurações de trabalho.",
+  "Выберите хотя бы один класс для такси.": "Selecione pelo menos uma classe para táxi.",
+  "Выберите хотя бы один класс для доставки.": "Selecione pelo menos uma classe para entrega."
 }

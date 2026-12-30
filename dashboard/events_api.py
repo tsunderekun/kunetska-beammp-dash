@@ -96,6 +96,17 @@ EVENTS_TRACKS_DEDUPE_DEFAULT = True
 EVENTS_CAR_PICK_MODES = ('random', 'player', 'vote')
 EVENTS_CAR_PICK_MODE_DEFAULT = 'random'
 
+# Work / solo mission settings, stored in mission_config.txt next to
+# settings.txt.  Vehicle classes are restricted per job type and mod models
+# can be overridden manually when the info.json heuristic misses a van/pickup.
+MISSION_CONFIG_FILE = 'mission_config.txt'
+MISSION_TAXI_CLASSES_DEFAULT = ('passenger',)
+MISSION_DELIVERY_CLASSES_DEFAULT = ('pickup_van',)
+MISSION_OFFER_TIMEOUT_DEFAULT = 90
+MISSION_OFFER_TIMEOUT_RANGE = (10, 600)
+MISSION_ACTIVE_TIMEOUT_DEFAULT = 1200
+MISSION_ACTIVE_TIMEOUT_RANGE = (60, 7200)
+
 # Curated stock list.  `vehicle_class` is the pool-filter category, while
 # `category` stays the human-readable body style.  Heavy/special vehicles are
 # marked default_enabled=False so existing pools keep their old composition
@@ -174,13 +185,16 @@ def classify_mod_vehicle(model, vehicle_type='', name=''):
         return 'bus'
     if any(word in text for word in ('trailer', 'prop', 'container')):
         return 'other'
+    # Check vans/pickups before trucks: a "Cargo Van" must not become a truck
+    # just because its type or name contains "cargo".
+    if any(word in text for word in ('pickup', 'van', 'minivan', 'gazelle',
+                                     'газель', 'фургон', 'пикап', 'transporter',
+                                     'transit', 'sprinter')):
+        return 'pickup_van'
     if any(word in text for word in (
             'semi', 'truck', 'lorry', 'tanker', 'dump', 'tipper', 'cargo',
             'flatbed', 'percheron')):
         return 'truck'
-    if any(word in text for word in ('pickup', 'van', 'minivan', 'gazelle',
-                                     'газель')):
-        return 'pickup_van'
     if any(word in text for word in (
             'offroad', 'off-road', 'suv', '4x4', 'crawler', 'rock', 'atv',
             'utv', 'buggy', 'baja')):
@@ -1190,6 +1204,178 @@ def write_vehicle_classes():
         except Exception:
             pass
         return False
+
+
+def _clean_mission_class_list(values):
+    """Return valid unique vehicle class keys from an iterable."""
+    seen = []
+    if not isinstance(values, (list, tuple, set)):
+        return seen
+    for raw in values:
+        key = str(raw).strip()
+        if key in EVENTS_CLASS_LABELS and key not in seen:
+            seen.append(key)
+    return seen
+
+
+def _clean_mission_timeout(value, default, limits):
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(limits[0], min(limits[1], number))
+
+
+def default_mission_config():
+    return {
+        'taxi_classes': list(MISSION_TAXI_CLASSES_DEFAULT),
+        'delivery_classes': list(MISSION_DELIVERY_CLASSES_DEFAULT),
+        'offer_timeout': MISSION_OFFER_TIMEOUT_DEFAULT,
+        'active_timeout': MISSION_ACTIVE_TIMEOUT_DEFAULT,
+        'class_overrides': {},
+    }
+
+
+def _mission_config_path():
+    return os.path.join(_dep.EVENTS_DIR, MISSION_CONFIG_FILE)
+
+
+def load_mission_config():
+    """Read mission_config.txt with safe defaults for missing/broken values."""
+    cfg = default_mission_config()
+    try:
+        with open(_mission_config_path(), 'r', encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return cfg
+    overrides = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#') or '=' not in stripped:
+            continue
+        key, _, value = stripped.partition('=')
+        key = key.strip()
+        value = value.strip()
+        if key in ('taxi_classes', 'delivery_classes'):
+            clean = _clean_mission_class_list(value.split(','))
+            if clean:
+                cfg[key] = clean
+        elif key == 'offer_timeout':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_OFFER_TIMEOUT_DEFAULT, MISSION_OFFER_TIMEOUT_RANGE)
+        elif key == 'active_timeout':
+            cfg[key] = _clean_mission_timeout(
+                value, MISSION_ACTIVE_TIMEOUT_DEFAULT, MISSION_ACTIVE_TIMEOUT_RANGE)
+        elif key == 'class_override':
+            parts = value.split('|', 1)
+            if len(parts) == 2:
+                model = _vehicle_classes_safe_model(parts[0]).lower()
+                cls = parts[1].strip()
+                if model and cls in EVENTS_CLASS_LABELS and len(overrides) < 500:
+                    overrides[model] = cls
+    cfg['class_overrides'] = overrides
+    return cfg
+
+
+def save_mission_config(data):
+    """Validate and persist mission settings; returns the saved config."""
+    if not isinstance(data, dict):
+        raise ValueError('Invalid mission settings')
+    cfg = load_mission_config()
+    if 'taxi_classes' in data:
+        raw = data.get('taxi_classes')
+        if not isinstance(raw, (list, tuple)):
+            raise ValueError('taxi_classes must be a list')
+        clean = _clean_mission_class_list(raw)
+        if not clean:
+            raise ValueError('Select at least one class for taxi')
+        cfg['taxi_classes'] = clean
+    if 'delivery_classes' in data:
+        raw = data.get('delivery_classes')
+        if not isinstance(raw, (list, tuple)):
+            raise ValueError('delivery_classes must be a list')
+        clean = _clean_mission_class_list(raw)
+        if not clean:
+            raise ValueError('Select at least one class for delivery')
+        cfg['delivery_classes'] = clean
+    if 'offer_timeout' in data:
+        cfg['offer_timeout'] = _clean_mission_timeout(
+            data.get('offer_timeout'), cfg['offer_timeout'],
+            MISSION_OFFER_TIMEOUT_RANGE)
+    if 'active_timeout' in data:
+        cfg['active_timeout'] = _clean_mission_timeout(
+            data.get('active_timeout'), cfg['active_timeout'],
+            MISSION_ACTIVE_TIMEOUT_RANGE)
+    if 'class_overrides' in data:
+        raw = data.get('class_overrides')
+        if not isinstance(raw, dict):
+            raise ValueError('class_overrides must be an object')
+        overrides = {}
+        for model, cls in raw.items():
+            key = _vehicle_classes_safe_model(model).lower()
+            value = str(cls or '').strip()
+            if not key or not value:
+                continue
+            if value not in EVENTS_CLASS_LABELS or len(overrides) >= 500:
+                continue
+            overrides[key] = value
+        cfg['class_overrides'] = overrides
+    lines = [
+        'taxi_classes=' + ','.join(cfg['taxi_classes']),
+        'delivery_classes=' + ','.join(cfg['delivery_classes']),
+        'offer_timeout=' + str(cfg['offer_timeout']),
+        'active_timeout=' + str(cfg['active_timeout']),
+    ]
+    for model, cls in sorted(cfg['class_overrides'].items()):
+        lines.append(f'class_override={model}|{cls}')
+    _dep._atomic_write_text(_mission_config_path(), '\n'.join(lines) + '\n')
+    return cfg
+
+
+def mission_config_payload(cfg=None):
+    """Configuration plus class options and mod vehicles for the panel UI."""
+    cfg = cfg or load_mission_config()
+    try:
+        scanned = scan_modded_vehicles() or []
+    except Exception:
+        scanned = []
+    mods = []
+    for mv in scanned:
+        if not isinstance(mv, dict):
+            continue
+        model = _vehicle_classes_safe_model(mv.get('model'))
+        if not model:
+            continue
+        detected = mv.get('vehicle_class')
+        if detected not in EVENTS_CLASS_LABELS:
+            detected = 'other'
+        override = cfg['class_overrides'].get(model.lower(), '')
+        effective = override or detected
+        mods.append({
+            'model': model,
+            'name': str(mv.get('name') or model),
+            'zip': str(mv.get('zip') or ''),
+            'detected_class': detected,
+            'detected_label': _vehicle_class_label(detected),
+            'override': override,
+            'effective_class': effective,
+            'effective_label': _vehicle_class_label(effective),
+        })
+    mods.sort(key=lambda item: (item['name'].lower(), item['model'].lower()))
+    return {
+        'config': cfg,
+        'classes': [{'id': key, 'label': label}
+                    for key, label in EVENTS_VEHICLE_CLASSES],
+        'mod_vehicles': mods,
+        'limits': {
+            'offer_timeout': {'min': MISSION_OFFER_TIMEOUT_RANGE[0],
+                              'max': MISSION_OFFER_TIMEOUT_RANGE[1]},
+            'active_timeout': {'min': MISSION_ACTIVE_TIMEOUT_RANGE[0],
+                               'max': MISSION_ACTIVE_TIMEOUT_RANGE[1]},
+        },
+    }
 
 
 def _vanilla_config_overlay():

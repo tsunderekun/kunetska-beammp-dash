@@ -44,6 +44,7 @@ REQUIRED_PASSES = (
     'taxi_wrong_class_rejected',
     'delivery_pickup_class_starts',
     'delivery_wrong_class_rejected',
+    'mission_config_classes_overrides_and_timeouts',
     'offer_timeout_abandons_without_stats',
     'active_mission_timeout_finishes_zero_score',
     'mission_point_rejects_pickup_out_of_range',

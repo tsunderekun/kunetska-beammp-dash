@@ -89,10 +89,9 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## Work HUD
 
-Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel; an abnormal-completion reason is shown; delivery damage no longer aborts the order (payment drops proportionally to damage).
+Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel; an abnormal-completion reason is shown; delivery damage no longer aborts the order (payment drops proportionally to damage); Work settings in the panel — vehicle classes for taxi/delivery, offer and active mission timeouts, manual mod vehicle class overrides (plus a `Van`/`Фургон` → `pickup_van` heuristic).
 
 Planned:
-- Modded vans/pickups are not recognised as `pickup_van` in `vehicle_classes.txt` (class `other`), so delivery rejects them; map modded vehicles by `info.json`/category or provide a manual class override.
 - Doors: `latchesOpen`/`latchesClose` open all doors, the hood and the trunk (also on delivery); only the required door/trunk should open via per-part animation.
 - Driver wait timer for taxi/delivery: the passenger/cargo waits for the driver to reach the pickup point; expiry cancels/fails the order.
 - Order completion timer: estimated route time; faster gives a score and rating bonus, slower applies a penalty to score and rating.
@@ -102,7 +101,7 @@ Planned:
 - The server should generate orders from a shared customer base so all players see a common order market instead of per-player offers on request.
 - A route database for Work/missions, like the one for races: routes are stored and reused instead of being generated every time; the same principles as race tracks apply.
 - Driver radio: same music as races, but local controls (switch, pause, etc.) with no synchronisation with other players.
-- Settings for Work/missions in the panel (tariffs, timers, penalties, etc.), including the choice of vehicle classes allowed for taxi and delivery.
+- Extend Work settings in the panel: tariffs, penalties and the new timers (driver wait, order completion).
 - A client satisfaction indicator.
 - Work out the penalty system for careless driving and vehicle damage.
 - Analyse the algorithms of real taxi apps (order matching, rating, tariffs, waiting, distribution) and pick what fits the game experience.

@@ -6,8 +6,10 @@ from flask import jsonify, request, session
 
 try:
     from . import p0_core as core
+    from . import events_api
 except ImportError:
     import p0_core as core
+    import events_api
 
 
 SUSPICION_SHORT_FINISH_SECONDS = 5
@@ -395,6 +397,26 @@ def register_history_routes(app, runtime):
                         'pending_restart': _missions_pending_restart(db_path),
                         'summary': summary, 'top_drivers': top_drivers,
                         'missions': missions, 'season_id': season_id})
+
+    @app.get('/api/p0/missions/config')
+    @runtime.p0_endpoint()
+    def p0_missions_config_get():
+        return jsonify({'success': True, **events_api.mission_config_payload()})
+
+    @app.post('/api/p0/missions/config')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_missions_config_save():
+        data = core._json_body()
+        cfg = events_api.save_mission_config(data)
+        if hasattr(runtime, 'audited'):
+            runtime.audited('missions.config.save', {
+                'taxi_classes': cfg['taxi_classes'],
+                'delivery_classes': cfg['delivery_classes'],
+                'offer_timeout': cfg['offer_timeout'],
+                'active_timeout': cfg['active_timeout'],
+                'class_overrides': len(cfg['class_overrides']),
+            })
+        return jsonify({'success': True, **events_api.mission_config_payload(cfg)})
 
     @app.get('/api/p0/players')
     @runtime.p0_endpoint(requires_history=True)

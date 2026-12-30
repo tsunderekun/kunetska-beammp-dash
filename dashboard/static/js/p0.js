@@ -59,6 +59,10 @@
     missionsPendingRestart: false,
     missionsError: null,
     missionsLoaded: false,
+    missionsConfig: null,
+    missionsClasses: [],
+    missionsModVehicles: [],
+    missionsConfigLimits: null,
     modulePresets: [],
     racePresets: [],
     racePresetsError: false,
@@ -1147,6 +1151,7 @@
     if (banner) banner.hidden = canOperate;
     var presetName = $('race-preset-name-input');
     if (presetName) presetName.disabled = !canOperate;
+    if (state.missionsConfig) p0RenderMissionsConfig();
   }
 
   function p0UserRole(payload) {
@@ -3392,6 +3397,127 @@
     }
   }
 
+  function p0RenderMissionsConfig() {
+    var cfg = state.missionsConfig;
+    var editable = !(state.roleKnown && !p0Can('operator'));
+    var saveBtn = $('p0-missions-config-save');
+    if (saveBtn) saveBtn.disabled = !cfg || !editable || state.busy['missions-config'] === true;
+    var taxi = $('p0-missions-taxi-classes');
+    var delivery = $('p0-missions-delivery-classes');
+    var modBox = $('p0-missions-mod-classes');
+    if (!cfg) {
+      if (taxi) taxi.innerHTML = '';
+      if (delivery) delivery.innerHTML = '';
+      if (modBox) modBox.innerHTML = '';
+      return;
+    }
+    var classes = Array.isArray(state.missionsClasses) ? state.missionsClasses : [];
+    var taxiSet = {};
+    (cfg.taxi_classes || []).forEach(function (key) { taxiSet[key] = true; });
+    var deliverySet = {};
+    (cfg.delivery_classes || []).forEach(function (key) { deliverySet[key] = true; });
+    var chipHtml = function (item, group, checked) {
+      return '<label class="p0-missions-chip' + (checked ? ' is-on' : '') + '">' +
+        '<input type="checkbox" class="p0-missions-class-chk" data-group="' + p0Esc(group) +
+        '" data-class="' + p0Esc(item.id) + '"' + (checked ? ' checked' : '') +
+        (editable ? '' : ' disabled') + '>' +
+        '<span>' + p0Esc(p0T(item.label)) + '</span></label>';
+    };
+    if (taxi) taxi.innerHTML = classes.map(function (item) { return chipHtml(item, 'taxi', !!taxiSet[item.id]); }).join('');
+    if (delivery) delivery.innerHTML = classes.map(function (item) { return chipHtml(item, 'delivery', !!deliverySet[item.id]); }).join('');
+    var offer = $('p0-missions-offer-timeout');
+    if (offer) { offer.value = String(p0Num(cfg.offer_timeout, 90)); offer.disabled = !editable; }
+    var active = $('p0-missions-active-timeout');
+    if (active) { active.value = String(p0Num(cfg.active_timeout, 1200)); active.disabled = !editable; }
+    var mods = Array.isArray(state.missionsModVehicles) ? state.missionsModVehicles : [];
+    if (modBox) {
+      if (!mods.length) {
+        modBox.innerHTML = '<p class="p0-hint">' + p0Esc(p0T('Отдельных модовых машин не найдено')) + '</p>';
+      } else {
+        modBox.innerHTML = mods.map(function (mv) {
+          var options = '<option value="">' + p0Esc(p0T('Авто (определённый класс)') + ': ' + p0T(mv.detected_label || 'Прочее')) + '</option>';
+          classes.forEach(function (item) {
+            options += '<option value="' + p0Esc(item.id) + '"' + (mv.override === item.id ? ' selected' : '') + '>' +
+              p0Esc(p0T(item.label)) + '</option>';
+          });
+          return '<div class="p0-missions-mod-row">' +
+            '<div class="p0-missions-mod-info"><span class="p0-missions-mod-name">' + p0Esc(mv.name || mv.model) + '</span>' +
+            '<span class="p0-missions-mod-meta">' + p0Esc(mv.model + (mv.zip ? ' · ' + mv.zip : '')) + '</span></div>' +
+            '<select class="input-field p0-missions-mod-select" data-p0-mission-mod="' + p0Esc(mv.model) + '" aria-label="' +
+            p0Esc(mv.name || mv.model) + '"' + (editable ? '' : ' disabled') + '>' + options + '</select></div>';
+        }).join('');
+      }
+    }
+  }
+
+  function p0LoadMissionsConfig() {
+    return p0Guard('missions-config', function () {
+      return p0Api('/api/p0/missions/config').then(function (data) {
+        state.missionsConfig = (data && data.config) || null;
+        state.missionsClasses = p0Array(data, ['classes']);
+        state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
+        state.missionsConfigLimits = (data && data.limits) || null;
+        p0RenderMissionsConfig();
+        p0SetNote('p0-missions-config-note', '', '');
+      }).catch(function (err) {
+        state.missionsConfig = null;
+        p0RenderMissionsConfig();
+        p0SetNote('p0-missions-config-note', p0T('Не удалось загрузить настройки работы.') + ' ' + p0Error(err), 'error');
+      });
+    });
+  }
+
+  function p0SaveMissionsConfig(btn) {
+    if (!state.missionsConfig) return;
+    if (state.roleKnown && !p0Can('operator')) {
+      p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
+      return;
+    }
+    var selected = function (group) {
+      return Array.prototype.slice.call(document.querySelectorAll(
+        '.p0-missions-class-chk[data-group="' + group + '"]:checked')).map(function (el) {
+        return el.getAttribute('data-class');
+      });
+    };
+    var taxiClasses = selected('taxi');
+    var deliveryClasses = selected('delivery');
+    if (!taxiClasses.length) {
+      p0SetNote('p0-missions-config-note', p0T('Выберите хотя бы один класс для такси.'), 'error');
+      return;
+    }
+    if (!deliveryClasses.length) {
+      p0SetNote('p0-missions-config-note', p0T('Выберите хотя бы один класс для доставки.'), 'error');
+      return;
+    }
+    var overrides = {};
+    Array.prototype.slice.call(document.querySelectorAll('[data-p0-mission-mod]')).forEach(function (sel) {
+      var model = sel.getAttribute('data-p0-mission-mod');
+      if (model && sel.value) overrides[model] = sel.value;
+    });
+    var offer = Number(($('p0-missions-offer-timeout') || {}).value);
+    var active = Number(($('p0-missions-active-timeout') || {}).value);
+    p0Busy(btn, function () {
+      return p0Api('/api/p0/missions/config', p0JsonBody({
+        taxi_classes: taxiClasses,
+        delivery_classes: deliveryClasses,
+        offer_timeout: offer,
+        active_timeout: active,
+        class_overrides: overrides
+      })).then(function (data) {
+        state.missionsConfig = (data && data.config) || state.missionsConfig;
+        state.missionsClasses = p0Array(data, ['classes']);
+        state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
+        state.missionsConfigLimits = (data && data.limits) || state.missionsConfigLimits;
+        p0RenderMissionsConfig();
+        var message = p0T('Настройки сохранены.');
+        p0SetNote('p0-missions-config-note', message, 'ok');
+        p0Toast(message, 'success');
+      }).catch(function (err) {
+        p0SetNote('p0-missions-config-note', p0T('Не удалось сохранить настройки работы.') + ' ' + p0Error(err), 'error');
+      });
+    });
+  }
+
   function p0LoadMissions() {
     return p0Guard('missions', function () {
       var pane = $('pane-missions');
@@ -3434,7 +3560,7 @@
 
   function p0InitMissionsTab() {
     var pane = $('pane-missions');
-    if (pane && pane.classList.contains('active')) p0LoadMissions();
+    if (pane && pane.classList.contains('active')) { p0LoadMissionsConfig(); p0LoadMissions(); }
   }
 
   function p0LoadPlayers() {
@@ -5039,7 +5165,14 @@
 
     var missionsRefresh = $('p0-missions-refresh');
     if (missionsRefresh) {
-      missionsRefresh.addEventListener('click', function () { p0LoadMissions(); });
+      missionsRefresh.addEventListener('click', function () { p0LoadMissions(); p0LoadMissionsConfig(); });
+    }
+    var missionsPane = $('pane-missions');
+    if (missionsPane) {
+      missionsPane.addEventListener('change', function (ev) {
+        var chip = ev.target && ev.target.closest ? ev.target.closest('.p0-missions-chip') : null;
+        if (chip) chip.classList.toggle('is-on', !!(ev.target.checked));
+      });
     }
 
     var analyticsDays = $('p0-analytics-days');
@@ -5425,6 +5558,9 @@
         p0LoadModules();
       } else if (action === 'missions-retry') {
         p0LoadMissions();
+        p0LoadMissionsConfig();
+      } else if (action === 'missions-config-save') {
+        p0SaveMissionsConfig(el);
       } else if (action === 'presets-retry') {
         p0LoadRacePresets();
       } else if (action === 'calendar-retry') {
@@ -5457,6 +5593,7 @@
   }
 
   function p0OnShowMissions() {
+    p0LoadMissionsConfig();
     return p0LoadMissions();
   }
 

@@ -62,6 +62,7 @@ end
 KE.files.MODULE_FLAGS_FILE = PLUGIN_DIR .. "/modules.runtime"
 KE.files.POOL_FILE  = PLUGIN_DIR .. "/active_pool.txt"
 KE.files.SETTINGS_FILE = PLUGIN_DIR .. "/settings.txt"
+KE.files.MISSION_CONFIG_FILE = PLUGIN_DIR .. "/mission_config.txt"
 KE.files.LB_FILE    = PLUGIN_DIR .. "/leaderboard.txt"
 KE.files.TELEMETRY_STATS_FILE = runtimePath("telemetry_stats.json", "telemetry_stats.json")
 KE.files.CMD_FILE   = runtimePath("cmd.txt", "events_cmd.txt")
@@ -168,6 +169,10 @@ KE.const.MISSION_ARRIVE_RADIUS = 10
 KE.const.MISSION_DOOR_SECONDS = 1
 KE.const.MISSION_OFFER_TIMEOUT = 90
 KE.const.MISSION_ACTIVE_TIMEOUT = 1200
+KE.const.MISSION_CLASSES = {
+    passenger = true, pickup_van = true, truck = true,
+    bus = true, offroad = true, other = true,
+}
 
 local function clampFinishTimeout(value)
     return math.max(KE.const.FINISH_TIMEOUT_MIN, math.min(KE.const.FINISH_TIMEOUT_MAX, tonumber(value) or KE.const.FINISH_TIMEOUT_DEFAULT))
@@ -12114,6 +12119,60 @@ end
 -- ================= SOLO MISSIONS (Beam.Taxi / Beam.Delivery) =================
 KE.mission = {}
 
+function KE.mission.defaultConfig()
+    return {
+        taxi_classes = { "passenger" },
+        delivery_classes = { "pickup_van" },
+        offer_timeout = KE.const.MISSION_OFFER_TIMEOUT,
+        active_timeout = KE.const.MISSION_ACTIVE_TIMEOUT,
+        class_overrides = {},
+    }
+end
+
+function KE.mission.loadConfig()
+    local cfg = KE.mission.defaultConfig()
+    local f = io.open(KE.files.MISSION_CONFIG_FILE, "r")
+    if f then
+        for line in f:lines() do
+            line = line:gsub("\r", "")
+            local key, value = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+            if key then
+                if key == "taxi_classes" or key == "delivery_classes" then
+                    local list, seen = {}, {}
+                    for token in value:gmatch("[^,]+") do
+                        local cls = token:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+                        if KE.const.MISSION_CLASSES[cls] and not seen[cls] then
+                            seen[cls] = true
+                            list[#list + 1] = cls
+                        end
+                    end
+                    if #list > 0 then cfg[key] = list end
+                elseif key == "offer_timeout" then
+                    local n = tonumber(value)
+                    if n then cfg.offer_timeout = math.max(10, math.min(600, math.floor(n))) end
+                elseif key == "active_timeout" then
+                    local n = tonumber(value)
+                    if n then cfg.active_timeout = math.max(60, math.min(7200, math.floor(n))) end
+                elseif key == "class_override" then
+                    local model, cls = value:match("^([^|]+)|([%w_]+)$")
+                    if model and cls then
+                        model = model:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+                        cls = cls:lower()
+                        if model ~= "" and KE.const.MISSION_CLASSES[cls] then
+                            cfg.class_overrides[model] = cls
+                        end
+                    end
+                end
+            end
+        end
+        f:close()
+    end
+    KE.mission.config = cfg
+    return cfg
+end
+
+KE.mission.config = KE.mission.defaultConfig()
+
 function KE.mission.split(raw)
     local parts = {}
     for token in (tostring(raw or "") .. "|"):gmatch("([^|]*)|") do
@@ -12306,6 +12365,9 @@ end
 function KE.mission.vehicleClassOf(model)
     local wanted = tostring(model or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
     if wanted == "" then return nil end
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local override = cfg.class_overrides and cfg.class_overrides[wanted]
+    if override and KE.const.MISSION_CLASSES[override] then return override end
     local f = io.open(KE_VEHICLE_CLASSES_FILE, "r")
     if not f then return nil end
     local found = nil
@@ -12327,20 +12389,24 @@ function KE.mission.vehicleClassOf(model)
 end
 
 function KE.mission.checkVehicleClass(playerID, format, model)
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
     local required = nil
     if format == "taxi" then
-        required = "passenger"
+        required = cfg.taxi_classes
     elseif format == "delivery" then
-        required = "pickup_van"
+        required = cfg.delivery_classes
     end
-    if not required then return true end
+    if type(required) ~= "table" or #required == 0 then return true end
     local cls = KE.mission.vehicleClassOf(model)
     -- Unknown model or missing classes file: fail open so mods still work.
-    if not cls or cls == required then return true end
+    if not cls then return true end
+    for _, allowed in ipairs(required) do
+        if cls == allowed then return true end
+    end
     if format == "taxi" then
-        MP.SendChatMessage(playerID, T("Для такси нужен легковой автомобиль.", "A passenger car is required for taxi."))
+        MP.SendChatMessage(playerID, T("Класс автомобиля не подходит для такси.", "This vehicle class is not allowed for taxi."))
     else
-        MP.SendChatMessage(playerID, T("Для доставки нужен пикап или фургон.", "A pickup or van is required for delivery."))
+        MP.SendChatMessage(playerID, T("Класс автомобиля не подходит для доставки.", "This vehicle class is not allowed for delivery."))
     end
     return false
 end
@@ -12397,6 +12463,9 @@ end
 
 function KE.mission.tick()
     if not moduleFlags.missions then return end
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local offerTimeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90
+    local activeTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
     local now = os.time()
     local offerTimeouts, activeTimeouts = {}, {}
     for pid, m in pairs(state.missions or {}) do
@@ -12404,10 +12473,10 @@ function KE.mission.tick()
             local startedAt = tonumber(m.started_at) or now
             local elapsed = now - startedAt
             if m.stage == "awaiting_offers" then
-                if elapsed > (KE.const.MISSION_OFFER_TIMEOUT or 90) then
+                if elapsed > offerTimeout then
                     offerTimeouts[#offerTimeouts + 1] = pid
                 end
-            elseif elapsed > (KE.const.MISSION_ACTIVE_TIMEOUT or 1200) then
+            elseif elapsed > activeTimeout then
                 activeTimeouts[#activeTimeouts + 1] = pid
             end
         end
@@ -12428,6 +12497,7 @@ end
 
 function ke_onMissionStart(playerID, data)
     if not moduleFlags.missions then return end
+    KE.mission.loadConfig()
     local players = MP.GetPlayers() or {}
     if not players[playerID] then return end
     local parts = KE.mission.split(data)
@@ -12671,6 +12741,7 @@ function ke_onInit()
     KE.time.loadTimeState()
     KE.time.loadTimedEventsState()
     KE.mission.loadStats()
+    KE.mission.loadConfig()
     -- Close an open race_start left by a crash/restart before any new event.
     KE.io.reconcileOrphanRace()
     -- Leftover commands are archived/logged, never silently deleted; the

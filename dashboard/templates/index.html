@@ -1643,6 +1643,35 @@
           <span id="p0-missions-module-off-saved" hidden>Показана сохранённая статистика.</span>
           <button type="button" class="btn btn-sm" id="p0-missions-open-modules" onclick="switchNavTab('modules')">Открыть «Модули»</button>
         </div>
+        <div class="card" id="p0-missions-settings">
+          <div class="card-title"><span data-i18n="Настройки работы">Настройки работы</span></div>
+          <div class="p0-missions-config">
+            <fieldset class="p0-missions-fieldset">
+              <legend data-i18n="Классы машин">Классы машин</legend>
+              <div class="p0-missions-class-row">
+                <span class="p0-missions-label" data-i18n="Для такси">Для такси</span>
+                <div class="p0-missions-chips" id="p0-missions-taxi-classes" role="group" aria-label="Для такси" data-i18n-aria="Для такси"></div>
+              </div>
+              <div class="p0-missions-class-row">
+                <span class="p0-missions-label" data-i18n="Для доставки">Для доставки</span>
+                <div class="p0-missions-chips" id="p0-missions-delivery-classes" role="group" aria-label="Для доставки" data-i18n-aria="Для доставки"></div>
+              </div>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset">
+              <legend data-i18n="Таймаут (сек)">Таймаут (сек)</legend>
+              <label class="p0-field" for="p0-missions-offer-timeout"><span data-i18n="Ожидание выбора оффера, сек">Ожидание выбора оффера, сек</span><input class="input-field" type="number" id="p0-missions-offer-timeout" min="10" max="600" step="5" value="90" required></label>
+              <label class="p0-field" for="p0-missions-active-timeout"><span data-i18n="Таймаут активной миссии, сек">Таймаут активной миссии, сек</span><input class="input-field" type="number" id="p0-missions-active-timeout" min="60" max="7200" step="30" value="1200" required></label>
+            </fieldset>
+            <fieldset class="p0-missions-fieldset p0-missions-fieldset-wide">
+              <legend data-i18n="Классы модовых машин">Классы модовых машин</legend>
+              <div class="p0-missions-mod-list" id="p0-missions-mod-classes"></div>
+            </fieldset>
+            <div class="p0-missions-config-actions">
+              <button type="button" class="btn btn-sm btn-primary" id="p0-missions-config-save" data-p0-action="missions-config-save" data-i18n="Сохранить">Сохранить</button>
+              <span class="p0-note" id="p0-missions-config-note" role="status" aria-live="polite" hidden></span>
+            </div>
+          </div>
+        </div>
         <div class="hero-stats-grid" id="p0-missions-kpis" aria-live="polite">
           <div class="stat-card">
             <div class="stat-label">Всего миссий</div>

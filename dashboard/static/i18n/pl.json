@@ -1602,5 +1602,16 @@
   "Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.": "Wspólne archiwum klienta ulegnie zmianie: nie. Archiwum nie jest przenoszone ani budowane ponownie.",
   "Меняется client capability в manifest.": "Zmienia się uprawnienie klienta w manifeście.",
   "Включить модули?": "Włączyć moduły?",
-  "Выключить модули?": "Wyłączyć moduły?"
+  "Выключить модули?": "Wyłączyć moduły?",
+  "Настройки работы": "Ustawienia pracy",
+  "Для такси": "Dla taxi",
+  "Для доставки": "Dla dostawy",
+  "Ожидание выбора оффера, сек": "Czas wyboru oferty, s",
+  "Таймаут активной миссии, сек": "Limit czasu aktywnej misji, s",
+  "Классы модовых машин": "Klasy pojazdów mod",
+  "Авто (определённый класс)": "Auto (wykryta klasa)",
+  "Не удалось загрузить настройки работы.": "Nie udało się wczytać ustawień pracy.",
+  "Не удалось сохранить настройки работы.": "Nie udało się zapisać ustawień pracy.",
+  "Выберите хотя бы один класс для такси.": "Wybierz co najmniej jedną klasę dla taxi.",
+  "Выберите хотя бы один класс для доставки.": "Wybierz co najmniej jedną klasę dla dostawy."
 }

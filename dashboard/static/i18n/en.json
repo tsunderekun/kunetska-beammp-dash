@@ -1602,5 +1602,16 @@
   "Общий клиентский архив изменится: нет. Архив не перемещается и не пересобирается.": "The shared client archive changes: no. The archive is not moved or rebuilt.",
   "Меняется client capability в manifest.": "The client capability in the manifest changes.",
   "Включить модули?": "Enable modules?",
-  "Выключить модули?": "Disable modules?"
+  "Выключить модули?": "Disable modules?",
+  "Настройки работы": "Work settings",
+  "Для такси": "For taxi",
+  "Для доставки": "For delivery",
+  "Ожидание выбора оффера, сек": "Offer choice timeout, sec",
+  "Таймаут активной миссии, сек": "Active mission timeout, sec",
+  "Классы модовых машин": "Mod vehicle classes",
+  "Авто (определённый класс)": "Auto (detected class)",
+  "Не удалось загрузить настройки работы.": "Could not load Work settings.",
+  "Не удалось сохранить настройки работы.": "Could not save Work settings.",
+  "Выберите хотя бы один класс для такси.": "Select at least one class for taxi.",
+  "Выберите хотя бы один класс для доставки.": "Select at least one class for delivery."
 }
