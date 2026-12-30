@@ -105,6 +105,8 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Show why an order ended abnormally (passenger left, timeout, cancel, etc.).
 - A client satisfaction indicator.
 - Do not auto-fail a delivery order on damage — only reduce payment for poorly delivered cargo (currently >80% damage triggers `cargo_destroyed`).
+- Work out the penalty system for careless driving and vehicle damage.
+- Analyse the algorithms of real taxi apps (order matching, rating, tariffs, waiting, distribution) and pick what fits the game experience.
 - Consult designers and a GPT model before implementing (2026-12-30, recommendations received).
 
 ## What we do not do
