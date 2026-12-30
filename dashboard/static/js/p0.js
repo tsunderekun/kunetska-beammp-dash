@@ -1321,7 +1321,13 @@
     var parts = raw.split(';').map(function (part) {
       return part.trim();
     }).filter(function (part) {
-      return part.length > 0;
+      if (!part.length) return false;
+      var sep = part.indexOf(':');
+      if (sep < 0) return true;
+      var key = part.slice(0, sep).trim();
+      var amount = part.slice(sep + 1).trim();
+      if (key === 'damage' && amount && isFinite(Number(amount)) && Number(amount) <= 0) return false;
+      return true;
     });
     if (!parts.length) return '—';
     return parts.map(function (token) {

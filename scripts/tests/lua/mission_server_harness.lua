@@ -624,6 +624,165 @@ report("delivery_damage_reduces_pay_only",
     and partialParts[6] == "completed",
   "score=" .. tostring(partialParts[2]) .. " base=" .. tostring(delPartialStart and delPartialStart.fare))
 
+-- Delivery ignores harsh driving completely after pickup; regular damage still counts.
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local delHarshStart = start_and_accept(0, "delivery", 400, "pickup",
+    { px = 100, py = 200, pz = 5, dx = 700, dy = 200, dz = 5, dist = 600, eta = 300 })
+  set_vehicle(0, delHarshStart.px, delHarshStart.py, delHarshStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f",
+    delHarshStart.px, delHarshStart.py, delHarshStart.pz))
+  local delHarshM0 = state_ref().missions[0]
+  local delHarshStage = delHarshStart ~= nil and delHarshM0 ~= nil
+    and delHarshM0.stage == "loading"
+  events = {}
+  ke_onMissionDamage(0, "0.5|harsh"); advance(1)
+  ke_onMissionDamage(0, "0.5|harsh"); advance(1)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local delHarshM1 = state_ref().missions[0]
+  local ignoredOk = delHarshM1 ~= nil and delHarshM1.stage == "loading"
+    and (tonumber(delHarshM1.damage_pct) or 0) == 0
+    and tonumber(delHarshM1.stars) == 5
+    and delHarshM1.last_harsh_at == nil
+    and type(delHarshM1.penalties) == "table" and #delHarshM1.penalties == 0
+    and last_event_for(0, "state|") == nil
+    and last_event_for(0, "end|") == nil
+    and last_event_for(0, "abandoned|") == nil
+  advance(1)
+  ke_onMissionDamage(0, "5")
+  local delHarshM2 = state_ref().missions[0]
+  local st = split_payload(last_event_for(0, "state|"))
+  local dmgOk = delHarshM2 ~= nil and (tonumber(delHarshM2.damage_pct) or 0) == 5
+    and tonumber(delHarshM2.stars) == 4
+    and type(delHarshM2.penalties) == "table" and #delHarshM2.penalties == 1
+    and delHarshM2.penalties[1] == "damage:5"
+    and st[1] == "state" and st[4] == "5" and st[5] == "damage:5"
+  report("delivery_ignores_harsh_penalty",
+    delHarshStage and ignoredOk and dmgOk,
+    "stage=" .. tostring(delHarshStage) .. " ignored=" .. tostring(ignoredOk)
+      .. " dmg=" .. tostring(dmgOk) .. " state=" .. tostring(st[4]) .. "/" .. tostring(st[5])
+      .. " stars=" .. tostring(delHarshM2 and delHarshM2.stars))
+end
+
+-- Taxi harsh driving still counts after arrival at the pickup.
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local taxiHarshStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, taxiHarshStart.px, taxiHarshStart.py, taxiHarshStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f",
+    taxiHarshStart.px, taxiHarshStart.py, taxiHarshStart.pz))
+  local taxiHarshM0 = state_ref().missions[0]
+  local taxiStage = taxiHarshStart ~= nil and taxiHarshM0 ~= nil
+    and taxiHarshM0.stage == "loading"
+  events = {}
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local taxiHarshM = state_ref().missions[0]
+  local st = split_payload(last_event_for(0, "state|"))
+  local taxiOk = taxiStage and taxiHarshM ~= nil
+    and math.abs((tonumber(taxiHarshM.damage_pct) or 0) - 0.5) < 1e-9
+    and tonumber(taxiHarshM.stars) == 4
+    and taxiHarshM.last_harsh_at ~= nil
+    and type(taxiHarshM.penalties) == "table" and #taxiHarshM.penalties == 2
+    and taxiHarshM.penalties[1] == "damage:0.5"
+    and taxiHarshM.penalties[2] == "harsh"
+    and st[1] == "state" and st[5] == "damage:0.5;harsh"
+    and last_event_for(0, "abandoned|") == nil
+  report("taxi_harsh_still_counted_after_arrival",
+    taxiOk,
+    "stage=" .. tostring(taxiStage) .. " pct=" .. tostring(taxiHarshM and taxiHarshM.damage_pct)
+      .. " stars=" .. tostring(taxiHarshM and taxiHarshM.stars)
+      .. " penalties=" .. tostring(taxiHarshM and table.concat(taxiHarshM.penalties or {}, ";"))
+      .. " state=" .. tostring(st[5]))
+end
+
+-- Harsh and regular damage use separate rate-limit keys so both count in one second.
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  advance(5)
+  events = {}
+  local m0 = state_ref().missions[0]
+  local stageOk = sp ~= nil and m0 ~= nil and m0.stage == "loading"
+  ke_onMissionDamage(0, "0.5|harsh")
+  ke_onMissionDamage(0, "10")
+  local m1 = state_ref().missions[0]
+  local st = split_payload(last_event_for(0, "state|"))
+  local ok = stageOk and m1 ~= nil
+    and math.abs((tonumber(m1.damage_pct) or 0) - 10.5) < 1e-9
+    and tonumber(m1.stars) == 3
+    and m1.last_harsh_at ~= nil
+    and type(m1.penalties) == "table" and #m1.penalties == 3
+    and m1.penalties[1] == "damage:0.5"
+    and m1.penalties[2] == "harsh"
+    and m1.penalties[3] == "damage:10"
+    and st[1] == "state" and st[2] == "3" and st[4] == "10"
+    and st[5] == "damage:0.5;harsh;damage:10"
+  report("separate_damage_rate_limits_harsh_and_normal",
+    ok and last_event_for(0, "end|") == nil,
+    "stage=" .. tostring(stageOk) .. " pct=" .. tostring(m1 and m1.damage_pct)
+      .. " stars=" .. tostring(m1 and m1.stars)
+      .. " penalties=" .. tostring(m1 and table.concat(m1.penalties or {}, ";"))
+      .. " state=" .. tostring(st[5]))
+end
+
+-- Final damage flush bypasses the rate limit in loading and unloading.
+do
+  setup_world()
+  reset_market()
+  events = {}
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  advance(5)
+  events = {}
+  local m0 = state_ref().missions[0]
+  local stageLoad = sp ~= nil and m0 ~= nil and m0.stage == "loading"
+  ke_onMissionDamage(0, "10")
+  ke_onMissionDamage(0, "1") -- same-second normal damage is still rate-limited
+  ke_onMissionDamage(0, "0.009|final")
+  local m1 = state_ref().missions[0]
+  local st = split_payload(last_event_for(0, "state|"))
+  local loadOk = stageLoad and m1 ~= nil
+    and math.abs((tonumber(m1.damage_pct) or 0) - 10.009) < 1e-9
+    and tonumber(m1.stars) == 4
+    and type(m1.penalties) == "table" and #m1.penalties == 2
+    and m1.penalties[1] == "damage:10"
+    and m1.penalties[2] == "damage:0.01"
+    and st[5] == "damage:10;damage:0.01"
+
+  setup_world()
+  reset_market()
+  events = {}
+  local sp2 = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  local unloadStageOk = false
+  local endEv = drive_accepted_to_end(0, sp2, function()
+    advance(5)
+  end, function()
+    local mU = state_ref().missions[0]
+    unloadStageOk = mU ~= nil and mU.stage == "unloading"
+    ke_onMissionDamage(0, "4")
+    ke_onMissionDamage(0, "0.009|final")
+  end)
+  local ep = split_payload(endEv)
+  local endOk = endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
+    and ep[7] == "damage:4;damage:0.01"
+  report("final_damage_bypasses_rate_limit",
+    loadOk and unloadStageOk and endOk,
+    "load=" .. tostring(loadOk) .. " pct=" .. tostring(m1 and m1.damage_pct)
+      .. " penalties=" .. tostring(m1 and table.concat(m1.penalties or {}, ";"))
+      .. " unload=" .. tostring(unloadStageOk)
+      .. " end=" .. tostring(endEv and endEv.data))
+end
+
 -- Damage/harsh stars and taxi passenger-leaves threshold.
 setup_world()
 reset_market()
@@ -1552,6 +1711,66 @@ do
       and capParts[7] == expectedCap,
     "count=" .. tostring(capCount) .. " state=" .. tostring(capState[5])
       .. " end=" .. tostring(capParts[7]))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local realLog = KE.io.logEvent
+  local completedJson = {}
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then
+      completedJson[#completedJson + 1] = tostring(dataJson or "")
+    end
+    return realLog(eventType, dataJson)
+  end
+  local function penaltyText(m)
+    if not m or type(m.penalties) ~= "table" then return "" end
+    return table.concat(m.penalties, ";")
+  end
+  local tinyStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  set_vehicle(0, tinyStart.px, tinyStart.py, tinyStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", tinyStart.px, tinyStart.py, tinyStart.pz))
+  ke_onMissionDamage(0, "0.004")
+  local tinyM1 = state_ref().missions[0]
+  local p1 = penaltyText(tinyM1)
+  local pct1 = tonumber(tinyM1 and tinyM1.damage_pct) or -1
+  local stTiny1 = split_payload(last_event_for(0, "state|"))
+  advance(1)
+  ke_onMissionDamage(0, "0.004")
+  local tinyM2 = state_ref().missions[0]
+  local p2 = penaltyText(tinyM2)
+  local pct2 = tonumber(tinyM2 and tinyM2.damage_pct) or -1
+  local stTiny2 = split_payload(last_event_for(0, "state|"))
+  advance(1)
+  ke_onMissionDamage(0, "0.5")
+  local tinyM3 = state_ref().missions[0]
+  local p3 = penaltyText(tinyM3)
+  local stTiny3 = split_payload(last_event_for(0, "state|"))
+  local tinyEnd = drive_accepted_to_end(0, tinyStart)
+  local tinyParts = split_payload(tinyEnd)
+  KE.io.logEvent = realLog
+  local noZero = p1 == "" and p2 == "" and stTiny1[5] == "" and stTiny2[5] == ""
+  local pctOk = math.abs(pct1 - 0.004) < 1e-9
+    and math.abs(pct2 - 0.008) < 1e-9 and stTiny2[4] == "0"
+  local halfOk = p3 == "damage:0.5" and stTiny3[5] == "damage:0.5"
+  local endOk = tinyParts[1] == "end" and tinyParts[6] == "completed"
+    and tinyParts[7] == "damage:0.5"
+  local jsonOk = false
+  for _, js in ipairs(completedJson) do
+    if js:find('"penalties":"damage:0.5"', 1, true) ~= nil then jsonOk = true end
+    if js:find('"penalties":"damage:0"', 1, true) ~= nil
+        or js:find('damage:0;', 1, true) ~= nil then jsonOk = false end
+  end
+  report("tiny_damage_skips_zero_penalty",
+    tinyStart ~= nil and noZero and pctOk and halfOk and endOk and jsonOk,
+    "p1=" .. p1 .. " p2=" .. p2 .. " pct1=" .. tostring(pct1) .. " pct2=" .. tostring(pct2)
+      .. " p3=" .. p3 .. " end=" .. tostring(tinyParts[7])
+      .. " state1=" .. tostring(stTiny1[5]) .. " state2=" .. tostring(stTiny2[5]))
 end
 
 -- =====================================================================

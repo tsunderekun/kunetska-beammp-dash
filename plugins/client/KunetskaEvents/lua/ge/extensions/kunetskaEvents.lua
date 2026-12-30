@@ -9895,7 +9895,7 @@ M._resetMission = function(emit)
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
         prompt = nil, passengerDummy = nil, lastPos = nil,
         -- internal timers/telemetry
-        sharpCalmAt = nil, lastDmgCheckAt = nil, dmgPrev = nil,
+        sharpCalmAt = nil, lastDmgCheckAt = nil, dmgPrev = nil, dmgPending = 0,
         doorStartedAt = nil, doorOpenSent = false, doorCloseSent = false,
         doorRetries = 0,
     }
@@ -10525,6 +10525,7 @@ function M.onMission(raw)
                 m.waitSoftDeadline = nil
                 local veh = be and be:getPlayerVehicle(0)
                 m.dmgPrev = M._missionCurrentDamage(veh) or 0
+                m.dmgPending = 0
                 m.damage = m.dmgPrev
                 m.lastVel = nil
                 m.sharpCalmAt = nil
@@ -10733,6 +10734,29 @@ M._missionCurrentDamage = function(veh)
     return dmg
 end
 
+-- Flush any remaining positive damage before the unloading door closes so
+-- the final delivery/taxi total includes sub-0.01 residue. Sends before the
+-- door close event; repair only rebases dmgPrev without clearing pending.
+M._missionFlushDamage = function(m, veh, now)
+    if not m then return end
+    local dmg = M._missionCurrentDamage(veh) or 0
+    if m.dmgPrev == nil then
+        m.dmgPrev = dmg
+        m.dmgPending = 0
+    else
+        local delta = dmg - m.dmgPrev
+        if delta > 0 then
+            m.dmgPending = (m.dmgPending or 0) + delta
+        end
+        m.dmgPrev = dmg
+    end
+    m.damage = dmg
+    if (m.dmgPending or 0) > 0 then
+        pcall(TriggerServerEvent, "ke_mission_damage", tostring(m.dmgPending) .. "|final")
+        m.dmgPending = 0
+    end
+end
+
 M._missionTick = function(dt)
     if M.modulesMissions == false then return end
     local m = M._mission
@@ -10814,6 +10838,7 @@ M._missionTick = function(dt)
                 m.sharp = (m.sharp or 0) + 1
                 m.sharpCalmAt = nil
                 if (m.stage == "loading" or m.stage == "to_dropoff" or m.stage == "unloading")
+                    and m.format ~= "delivery"
                     and now - (m.lastSharpReportAt or 0) >= 1 then
                     m.lastSharpReportAt = now
                     pcall(TriggerServerEvent, "ke_mission_damage", "0.5|harsh")
@@ -10832,17 +10857,32 @@ M._missionTick = function(dt)
     end
 
     -- 3. Vehicle deformation check every 2 s. Section damage sum is the
-    -- modern 0.40 metric; getDeformation is the older fallback.
+    -- modern 0.40 metric; getDeformation is the older fallback. Positive
+    -- deltas accumulate so a partial repair does not discard pending damage.
     if now - (m.lastDmgCheckAt or 0) >= 2 then
         m.lastDmgCheckAt = now
         local dmg = M._missionCurrentDamage(veh) or 0
         local stageOk = m.stage == "loading"
             or m.stage == "to_dropoff" or m.stage == "unloading"
-        if stageOk and m.dmgPrev ~= nil and dmg > m.dmgPrev then
+        if m.dmgPrev == nil then
+            m.dmgPrev = dmg
+            m.dmgPending = 0
+        else
             local delta = dmg - m.dmgPrev
-            pcall(TriggerServerEvent, "ke_mission_damage", tostring(delta))
+            if not stageOk then
+                m.dmgPrev = dmg
+                m.dmgPending = 0
+            elseif delta > 0 then
+                m.dmgPending = (m.dmgPending or 0) + delta
+                if m.dmgPending >= 0.01 - 1e-9 then
+                    pcall(TriggerServerEvent, "ke_mission_damage", tostring(m.dmgPending))
+                    m.dmgPending = 0
+                end
+                m.dmgPrev = dmg
+            else
+                m.dmgPrev = dmg
+            end
         end
-        m.dmgPrev = dmg
         m.damage = dmg
     end
 
@@ -10862,6 +10902,7 @@ M._missionTick = function(dt)
         if not m.doorCloseSent and elapsed >= 1.8 then
             m.doorCloseSent = true
             m.doorRetryAt = now + 2.5
+            if m.stage == "unloading" then M._missionFlushDamage(m, veh, now) end
             M._missionDoorsAction(veh, m.format, "close")
             pcall(TriggerServerEvent, "ke_mission_door", "close")
         elseif m.doorCloseSent and m.doorRetryAt and now >= m.doorRetryAt then
@@ -10873,6 +10914,7 @@ M._missionTick = function(dt)
             end
             if near then
                 m.doorRetryAt = now + 2.5
+                if m.stage == "unloading" then M._missionFlushDamage(m, veh, now) end
                 M._missionDoorsAction(veh, m.format, "close")
                 pcall(TriggerServerEvent, "ke_mission_door", "close")
             end

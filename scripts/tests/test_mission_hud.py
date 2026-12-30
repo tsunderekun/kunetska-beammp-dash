@@ -276,6 +276,37 @@ m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: '
 assert.deepEqual(m.missionPenalties.value, [])
 m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [] })
 
+// Zero damage tokens from old/foreign payloads are filtered out in the HUD.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  penalties: 'damage:0;damage:2.19;damage:0.0;damage:0.00;damage:0.5;harsh',
+})
+assert.deepEqual(m.missionPenalties.value, ['damage:2.19', 'damage:0.5', 'harsh'])
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2.19', 'Damage: 0.5', 'Harsh driving'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Урон: 2.19', 'Урон: 0.5', 'Резкое вождение'])
+lang = 'en'
+assert.equal(m.missionPenaltyItems.value.includes('Damage: 0'), false)
+assert.equal(m.missionPenalties.value.includes('damage:0'), false)
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0' })
+assert.deepEqual(m.missionPenalties.value, [])
+assert.deepEqual(m.missionPenaltyItems.value, [])
+assert.equal(m.formatPenaltyToken('damage:0'), '')
+assert.equal(m.formatPenaltyToken('damage:0.00'), '')
+assert.equal(m.formatPenaltyToken('damage:0.5'), 'Damage: 0.5')
+assert.equal(m.formatPenaltyToken('damage:5'), 'Damage: 5')
+assert.equal(m.formatPenaltyToken('damage:bad'), 'Damage: bad')
+assert.equal(m.formatPenaltyToken('damage'), 'Damage')
+m.applyMission({
+  active: false, ended: true, reason: 'completed', score: 100, stars: 4,
+  penalties: 'damage:0;damage:5;damage:0.00',
+})
+assert.deepEqual(m.missionResultPenalties.value, ['damage:5'])
+assert.equal(m.missionResultSummary.value, '100 ₽ · 4★ · penalties: Damage: 5')
+lang = 'ru'
+assert.equal(m.missionResultSummary.value, '100 ₽ · 4★ · штрафы: Урон: 5')
+lang = 'en'
+
 // Fare fallback uses the full route distance and stays stable while driving;
 // a server fare_estimate always wins.
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', distance_to_target: 3000, route_distance: 3000 })

@@ -14549,14 +14549,24 @@ function ke_onMissionDamage(playerID, data)
         return
     end
     local parts = KE.mission.split(data)
+    local tag2 = tostring(parts[2] or ""):lower()
+    local tag3 = tostring(parts[3] or ""):lower()
+    local harsh = tag2 == "harsh"
+    local final = tag2 == "final" or tag3 == "final"
+    if harsh and m.format == "delivery" then return end
     local raw = finiteNum(parts[1], 0, 1e9)
     if not raw or raw <= 0 then return end
-    if not KE.io.allowAt(playerID, "ke_mission_damage", 1) then return end
+    if not final then
+        local rateKey = harsh and "ke_mission_damage_harsh" or "ke_mission_damage"
+        if not KE.io.allowAt(playerID, rateKey, 1) then return end
+    end
     local amount = math.min(30, raw)
     m.damage_pct = math.min(100, (tonumber(m.damage_pct) or 0) + amount)
-    KE.mission.addPenalty(m, "damage:" .. KE.mission.penaltyNum(amount))
+    local num = KE.mission.penaltyNum(amount)
+    if num ~= "0" then
+        KE.mission.addPenalty(m, "damage:" .. num)
+    end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
-    local harsh = tostring(parts[2] or ""):lower() == "harsh"
     local penalize = amount > 3
     if harsh then
         local now = os.time()

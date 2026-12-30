@@ -292,10 +292,10 @@ export function createMissions(core) {
 
   function parsePenaltyTokens(value) {
     if (Array.isArray(value)) return value.flatMap(item => parsePenaltyTokens(item))
-    return String(value == null ? '' : value)
-      .split(';')
-      .map(token => token.trim())
-      .filter(Boolean)
+    return String(value == null ? '' : value).split(';').map(token => token.trim()).filter(token => {
+      const idx = token.indexOf(':'), val = idx < 0 ? '' : token.slice(idx + 1).trim()
+      return !!token && !(idx >= 0 && token.slice(0, idx).trim() === 'damage' && val && Number.isFinite(Number(val)) && Number(val) <= 0)
+    })
   }
 
   function formatPenaltyToken(token) {
@@ -304,6 +304,7 @@ export function createMissions(core) {
     const idx = raw.indexOf(':')
     const kind = (idx >= 0 ? raw.slice(0, idx) : raw).trim()
     const value = idx >= 0 ? raw.slice(idx + 1).trim() : ''
+    if (kind === 'damage' && value && Number.isFinite(Number(value)) && Number(value) <= 0) return ''
     const entry = PENALTY_LABELS[kind]
     if (!entry) return raw
     const label = t(entry[0], entry[1])

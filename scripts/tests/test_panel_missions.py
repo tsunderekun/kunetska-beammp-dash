@@ -2106,6 +2106,66 @@ assert.ok(String(el('p0-missions-kpis').className || '').includes('is-empty'))
                 capture_output=True, encoding='utf-8', timeout=15)
             self.assertEqual(0, result.returncode, result.stderr)
 
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_missions_penalties_text_hides_zero_damage_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n    _missionPenaltiesText: p0MissionPenaltiesText,', 1)
+        self.assertIn('_missionPenaltiesText: p0MissionPenaltiesText', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const path = require('path')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) elements[id] = { innerHTML: '', textContent: '', hidden: false }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  addEventListener: function () {},
+  getElementById: el
+}
+const dictionaries = {}
+for (const code of ['ru', 'en']) {
+  dictionaries[code] = JSON.parse(fs.readFileSync(path.join(process.argv[3], code + '.json'), 'utf8'))
+}
+let lang = 'ru'
+window = {}
+window.ki18n = {
+  t: function (text) {
+    if (lang === 'ru') return text
+    const current = dictionaries[lang] || {}
+    if (Object.prototype.hasOwnProperty.call(current, text)) return current[text]
+    if (Object.prototype.hasOwnProperty.call(dictionaries.en, text)) return dictionaries.en[text]
+    return text
+  }
+}
+global.window = window
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const fmt = window.P0._missionPenaltiesText
+assert.strictEqual(fmt('damage:0;damage:5;harsh:0.5'), 'Урон: 5; Резкое вождение: 0.5')
+assert.strictEqual(fmt('damage:0;damage:0.00'), '—')
+assert.strictEqual(fmt('damage:0.5'), 'Урон: 0.5')
+assert.strictEqual(fmt('damage:0.0;damage:0.00;damage:-1;damage:0.5'), 'Урон: 0.5')
+assert.strictEqual(fmt('damage:0;harsh'), 'Резкое вождение')
+assert.strictEqual(fmt('damage:0;damage:;damage:bad'), 'Урон; Урон: bad')
+assert.strictEqual(fmt('damage:0;late_pickup:15%'), 'Опоздание к подаче: 15%')
+assert.strictEqual(fmt('damage:0;'), '—')
+assert.strictEqual(fmt(''), '—')
+lang = 'en'
+assert.strictEqual(fmt('damage:0;damage:5;harsh:0.5'), 'Damage: 5; Harsh driving: 0.5')
+assert.strictEqual(fmt('damage:0;damage:0.00'), '—')
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js'), str(I18N_DIR)],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
     def test_missions_config_ui_validates_and_preserves_hidden_overrides(self):
         start = self.p0.index('function p0SaveMissionsConfig(')
         end = self.p0.index('function p0InitMissionsTab', start)
