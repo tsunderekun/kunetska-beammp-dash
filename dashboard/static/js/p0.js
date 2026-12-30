@@ -66,6 +66,9 @@
     missionsConfigDirty: false,
     missionsModOverrides: null,
     missionsModScanError: false,
+    missionPresets: [],
+    missionPresetsError: false,
+    appliedMissionPresetId: '',
     modulePresets: [],
     racePresets: [],
     racePresetsError: false,
@@ -404,6 +407,7 @@
     p0RenderSchedules(state.schedules);
     p0RenderModules(state.modules);
     p0RenderRacePresets();
+    p0RenderMissionPresets();
     p0RenderCalendar(state.calendar);
     p0RenderDiagnosticsControls();
     p0RenderBundle();
@@ -1157,6 +1161,7 @@
     var presetName = $('race-preset-name-input');
     if (presetName) presetName.disabled = !canOperate;
     if (state.missionsConfig) p0RenderMissionsConfig();
+    p0SyncMissionPresetControls();
   }
 
   function p0UserRole(payload) {
@@ -3814,6 +3819,7 @@
     if (modApply) modApply.disabled = !cfg || busy || !roleKnown || !editable;
     var modReset = $('p0-missions-mod-reset');
     if (modReset) modReset.disabled = !cfg || busy || !roleKnown || !editable;
+    p0SyncMissionPresetControls();
   }
 
   // Input/change handler for the Work settings form. Marks a dirty draft,
@@ -3990,6 +3996,38 @@
       p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
       return Promise.resolve(null);
     }
+    var payload = p0MissionsCollectPayload();
+    if (!payload) return Promise.resolve(null);
+    var saved = false;
+    var pending = p0Guard('missions-config', function () {
+      return p0Api('/api/p0/missions/config', p0JsonBody(payload)).then(function (data) {
+        state.missionsConfig = (data && data.config) || state.missionsConfig;
+        state.missionsClasses = p0Array(data, ['classes']);
+        state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
+        state.missionsConfigLimits = (data && data.limits) || state.missionsConfigLimits;
+        state.missionsModScanError = !!(data && data.mod_scan_error);
+        state.missionsConfigDirty = false;
+        state.missionsModOverrides = null;
+        saved = true;
+        p0MissionsConfigNote(p0T('Настройки сохранены.'), 'ok');
+      }).catch(function (err) {
+        state.missionsConfigDirty = true;
+        p0MissionsConfigNote(
+          p0T('Не удалось сохранить настройки работы.') + ' ' + p0Error(err), 'error');
+      });
+    });
+    // Block controls during the POST without touching the current values.
+    p0SyncMissionsConfigDisabled(true);
+    return pending.then(function (result) {
+      if (saved) p0RenderMissionsConfig();
+      else p0SyncMissionsConfigDisabled(false);
+      return result;
+    });
+  }
+
+  // Shared by Work settings save and work-config preset save: validates the
+  // form and returns the mission config payload without sending it.
+  function p0MissionsCollectPayload() {
     var selected = function (group) {
       return Array.prototype.slice.call(document.querySelectorAll(
         '.p0-missions-class-chk[data-group="' + group + '"]:checked')).map(function (el) {
@@ -4014,7 +4052,7 @@
           if (firstChip.focus) firstChip.focus();
         }
       }
-      return Promise.resolve(null);
+      return null;
     }
     if (!deliveryClasses.length) {
       var deliveryMsg = p0T('Выберите хотя бы один класс для доставки.');
@@ -4028,11 +4066,11 @@
           if (firstDeliveryChip.focus) firstDeliveryChip.focus();
         }
       }
-      return Promise.resolve(null);
+      return null;
     }
     var offerEl = $('p0-missions-offer-timeout');
     var activeEl = $('p0-missions-active-timeout');
-    if (!offerEl || !activeEl) return Promise.resolve(null);
+    if (!offerEl || !activeEl) return null;
     var numericSpecs = [
       [$('p0-missions-tariff-scale'), 'tariff_scale', false],
       [$('p0-missions-taxi-damage-limit'), 'taxi_damage_limit', true],
@@ -4086,15 +4124,15 @@
       var value = Number(el.value);
       return Number.isFinite(value);
     };
-    if (!isWhole(offerEl)) { timeoutError(offerEl); return Promise.resolve(null); }
-    if (!isWhole(activeEl)) { timeoutError(activeEl); return Promise.resolve(null); }
+    if (!isWhole(offerEl)) { timeoutError(offerEl); return null; }
+    if (!isWhole(activeEl)) { timeoutError(activeEl); return null; }
     var numericValues = {};
     for (var i = 0; i < numericSpecs.length; i++) {
       var spec = numericSpecs[i];
       var field = spec[0];
-      if (!field) return Promise.resolve(null);
+      if (!field) return null;
       var valid = spec[2] ? isWhole(field) : isFiniteNumber(field);
-      if (!valid) { numericError(field); return Promise.resolve(null); }
+      if (!valid) { numericError(field); return null; }
       numericValues[spec[1]] = Number(field.value);
     }
     var flagSpecs = [
@@ -4105,7 +4143,7 @@
     var flagValues = {};
     for (var j = 0; j < flagSpecs.length; j++) {
       var flagField = flagSpecs[j][0];
-      if (!flagField) return Promise.resolve(null);
+      if (!flagField) return null;
       flagValues[flagSpecs[j][1]] = flagField.checked ? 1 : 0;
     }
     var offer = Number(offerEl.value);
@@ -4126,55 +4164,31 @@
         else delete overrides[key];
       });
     }
-    var saved = false;
-    var pending = p0Guard('missions-config', function () {
-      return p0Api('/api/p0/missions/config', p0JsonBody({
-        taxi_classes: taxiClasses,
-        delivery_classes: deliveryClasses,
-        offer_timeout: offer,
-        active_timeout: active,
-        tariff_scale: numericValues.tariff_scale,
-        taxi_damage_limit: numericValues.taxi_damage_limit,
-        harsh_cooldown: numericValues.harsh_cooldown,
-        loading_timeout: numericValues.loading_timeout,
-        trip_extra_time: numericValues.trip_extra_time,
-        rating_window: numericValues.rating_window,
-        pickup_grace: numericValues.pickup_grace,
-        pickup_late_fee: numericValues.pickup_late_fee,
-        waiting_free_seconds: numericValues.waiting_free_seconds,
-        waiting_pay_per_sec: numericValues.waiting_pay_per_sec,
-        rating_bonus_max: numericValues.rating_bonus_max,
-        cargo_weight_bonus_max: numericValues.cargo_weight_bonus_max,
-        events_enabled: flagValues.events_enabled,
-        no_show_chance: numericValues.no_show_chance,
-        address_change_chance: numericValues.address_change_chance,
-        multi_stop_enabled: flagValues.multi_stop_enabled,
-        multi_stop_chance: numericValues.multi_stop_chance,
-        chaining_enabled: flagValues.chaining_enabled,
-        class_overrides: overrides
-      })).then(function (data) {
-        state.missionsConfig = (data && data.config) || state.missionsConfig;
-        state.missionsClasses = p0Array(data, ['classes']);
-        state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
-        state.missionsConfigLimits = (data && data.limits) || state.missionsConfigLimits;
-        state.missionsModScanError = !!(data && data.mod_scan_error);
-        state.missionsConfigDirty = false;
-        state.missionsModOverrides = null;
-        saved = true;
-        p0MissionsConfigNote(p0T('Настройки сохранены.'), 'ok');
-      }).catch(function (err) {
-        state.missionsConfigDirty = true;
-        p0MissionsConfigNote(
-          p0T('Не удалось сохранить настройки работы.') + ' ' + p0Error(err), 'error');
-      });
-    });
-    // Block controls during the POST without touching the current values.
-    p0SyncMissionsConfigDisabled(true);
-    return pending.then(function (result) {
-      if (saved) p0RenderMissionsConfig();
-      else p0SyncMissionsConfigDisabled(false);
-      return result;
-    });
+    return {
+      taxi_classes: taxiClasses,
+      delivery_classes: deliveryClasses,
+      offer_timeout: offer,
+      active_timeout: active,
+      tariff_scale: numericValues.tariff_scale,
+      taxi_damage_limit: numericValues.taxi_damage_limit,
+      harsh_cooldown: numericValues.harsh_cooldown,
+      loading_timeout: numericValues.loading_timeout,
+      trip_extra_time: numericValues.trip_extra_time,
+      rating_window: numericValues.rating_window,
+      pickup_grace: numericValues.pickup_grace,
+      pickup_late_fee: numericValues.pickup_late_fee,
+      waiting_free_seconds: numericValues.waiting_free_seconds,
+      waiting_pay_per_sec: numericValues.waiting_pay_per_sec,
+      rating_bonus_max: numericValues.rating_bonus_max,
+      cargo_weight_bonus_max: numericValues.cargo_weight_bonus_max,
+      events_enabled: flagValues.events_enabled,
+      no_show_chance: numericValues.no_show_chance,
+      address_change_chance: numericValues.address_change_chance,
+      multi_stop_enabled: flagValues.multi_stop_enabled,
+      multi_stop_chance: numericValues.multi_stop_chance,
+      chaining_enabled: flagValues.chaining_enabled,
+      class_overrides: overrides
+    };
   }
 
   function p0LoadMissions() {
@@ -4221,7 +4235,305 @@
     var pane = $('pane-missions');
     if (pane && pane.classList.contains('active')) { p0LoadMissions(); }
     var settingsPane = $('pane-mission-settings');
-    if (settingsPane && settingsPane.classList.contains('active')) { p0LoadMissionsConfig(); }
+    if (settingsPane && settingsPane.classList.contains('active')) {
+      p0LoadMissionsConfig();
+      p0LoadMissionPresets();
+    }
+  }
+
+  /* ------------------------------------------------------ work config presets */
+
+  function p0MissionPresetName(preset) {
+    if (!preset) return '';
+    if (p0PresetIsBuiltin(preset)) {
+      return p0Ru()
+        ? (preset.name || preset.name_en || '')
+        : (preset.name_en || preset.name || '');
+    }
+    return preset.name || preset.name_en || '';
+  }
+
+  function p0MissionPresetChips(cfg) {
+    cfg = cfg && typeof cfg === 'object' ? cfg : {};
+    var onOff = function (value) { return p0T(p0Bool(value) ? 'вкл' : 'выкл'); };
+    return [
+      p0PresetT('Оффер {n} с', { n: p0Num(cfg.offer_timeout, 90) }),
+      p0PresetT('Активная {n} с', { n: p0Num(cfg.active_timeout, 1200) }),
+      p0PresetT('Погрузка {n} с', { n: p0Num(cfg.loading_timeout, 45) }),
+      p0PresetT('Тариф ×{n}', { n: p0Num(cfg.tariff_scale, 1) }),
+      p0PresetT('Урон {n}%', { n: p0Num(cfg.taxi_damage_limit, 50) }),
+      p0PresetT('Резкие манёвры {n} с', { n: p0Num(cfg.harsh_cooldown, 2) }),
+      p0PresetT('Grace {n} с', { n: p0Num(cfg.pickup_grace, 30) }),
+      p0PresetT('Удержание {n}%', { n: p0Num(cfg.pickup_late_fee, 15) }),
+      p0PresetT('События: {v}', { v: onOff(cfg.events_enabled) }),
+      p0PresetT('Мульти-стопы: {v}', { v: onOff(cfg.multi_stop_enabled) }),
+      p0PresetT('Цепочка: {v}', { v: onOff(cfg.chaining_enabled) })
+    ];
+  }
+
+  function p0RenderMissionPresetCard(preset) {
+    var cfg = preset && preset.config && typeof preset.config === 'object' ? preset.config : {};
+    var rawId = String(preset && preset.id !== undefined && preset.id !== null ? preset.id : '');
+    var id = p0Esc(rawId);
+    var builtin = p0PresetIsBuiltin(preset);
+    var displayName = p0MissionPresetName(preset) || '—';
+    var owner = preset && preset.created_by ? String(preset.created_by) : '';
+    var mine = !builtin && (!owner || owner === state.user);
+    var badgeLabel = builtin ? p0T('Встроенный') : (mine ? p0T('Мой') : owner);
+    var badgeTitle = preset && preset.updated_by
+      ? p0PresetT('Обновил: {name}', { name: preset.updated_by }) : '';
+    var badge = '<span class="race-preset-badge" data-kind="' + (builtin ? 'builtin' : 'user') + '"' +
+      (badgeTitle ? ' title="' + p0Esc(badgeTitle) + '"' : '') + '>' + p0Esc(badgeLabel) + '</span>';
+    var applied = !!(state.appliedMissionPresetId &&
+      String(state.appliedMissionPresetId) === rawId);
+    var appliedBadge = applied
+      ? '<span class="race-preset-badge race-preset-applied">' + p0Esc(p0T('Применён')) + '</span>'
+      : '';
+    var summary = p0PresetText(preset, 'summary');
+    var meta = summary
+      ? '<div class="race-preset-meta"><span class="race-preset-pool">' + p0Esc(summary) + '</span></div>'
+      : '';
+    var chips = p0MissionPresetChips(cfg).map(function (chip) {
+      return '<span class="race-preset-chip">' + p0Esc(chip) + '</span>';
+    }).join('');
+    var operator = p0MissionsEditable();
+    var opTitle = p0T('Нужна роль operator');
+    var applyLabel = p0T('Применить');
+    var actions = '<button type="button" class="btn btn-sm' + (applied ? ' btn-primary' : '') + '" data-p0-action="mission-preset-apply" data-id="' + id + '"' +
+      ' aria-label="' + p0Esc(applyLabel) + '" title="' + p0Esc(operator ? applyLabel : opTitle) + '"' +
+      (operator ? '' : ' disabled') + '>' + P0_ICON_CHECK +
+      '<span class="btn-label">' + p0Esc(applyLabel) + '</span></button>';
+    if (!builtin && preset.can_delete === true) {
+      actions += '<button type="button" class="btn btn-sm btn-danger-ghost btn-icon" data-p0-action="mission-preset-delete" data-id="' + id + '"' +
+        ' aria-label="' + p0Esc(p0T('Удалить')) + '" title="' + p0Esc(p0T('Удалить')) + '"' +
+        (operator ? '' : ' disabled') + '>' + P0_ICON_TRASH + '</button>';
+    }
+    return '<article class="race-preset-card" data-preset-id="' + id + '" data-preset-kind="' + (builtin ? 'builtin' : 'user') + '"' +
+      (applied ? ' data-applied="1"' : '') + '>' +
+      '<div class="race-preset-card-head"><h3 class="race-preset-card-title">' + p0Esc(displayName) + '</h3>' +
+        '<span class="race-preset-badges">' + appliedBadge + badge + '</span></div>' +
+      meta +
+      (chips ? '<div class="race-preset-chips">' + chips + '</div>' : '') +
+      '<div class="race-preset-actions">' + actions + '</div>' +
+    '</article>';
+  }
+
+  function p0SyncMissionPresetControls() {
+    var editable = p0MissionsEditable();
+    var busy = state.busy['missions-config'] === true ||
+      state.busy['mission-presets'] === true ||
+      state.busy['mission-preset-save'] === true;
+    var input = $('mission-preset-name-input');
+    if (input) input.disabled = !editable;
+    var save = $('mission-preset-save');
+    if (save) {
+      save.disabled = !editable || busy || !state.missionsConfig;
+      if (busy) save.setAttribute('aria-busy', 'true');
+      else save.removeAttribute('aria-busy');
+    }
+  }
+
+  function p0RenderMissionPresets() {
+    var root = $('mission-preset-cards');
+    if (root) {
+      var active = document.activeElement;
+      var focusAction = '';
+      var focusId = '';
+      if (active && root.contains && root.contains(active) && active.closest) {
+        var focused = active.closest('[data-p0-action]');
+        if (focused) {
+          focusAction = focused.getAttribute('data-p0-action') || '';
+          focusId = focused.getAttribute('data-id') || '';
+        }
+      }
+      var errorHtml = state.missionPresetsError
+        ? '<div class="race-preset-empty state-error" role="alert"><span>' + p0Esc(p0T('Не удалось загрузить конфиги работы')) + '</span> ' +
+          '<button type="button" class="btn btn-sm" data-p0-action="mission-presets-retry">' + p0Esc(p0T('Повторить')) + '</button></div>'
+        : '';
+      var listHtml = state.missionPresets.length
+        ? state.missionPresets.map(p0RenderMissionPresetCard).join('')
+        : (state.missionPresetsError ? '' : '<div class="race-preset-empty">' + p0Esc(p0T('Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.')) + '</div>');
+      p0SetHtml(root, errorHtml + listHtml);
+      if (focusAction) {
+        var restored = null;
+        var nodes = root.querySelectorAll('[data-p0-action="' + focusAction + '"]');
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i].getAttribute('data-id') === focusId) { restored = nodes[i]; break; }
+        }
+        if (restored) restored.focus();
+        else {
+          var heading = typeof document.querySelector === 'function'
+            ? document.querySelector('#mission-preset-panel .race-preset-heading') : null;
+          if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
+        }
+      }
+    }
+    p0SyncMissionPresetControls();
+  }
+
+  function p0LoadMissionPresets() {
+    return p0Guard('mission-presets', function () {
+      p0RenderMissionPresets();
+      return p0Api('/api/p0/missions/presets').then(function (data) {
+        var hadError = state.missionPresetsError;
+        state.missionPresets = p0Array(data, ['presets']);
+        state.missionPresetsError = false;
+        if (hadError) p0SetNote('mission-presets-note', '', '');
+        p0RenderMissionPresets();
+      }).catch(function (err) {
+        state.missionPresetsError = true;
+        p0RenderMissionPresets();
+        p0Fail('mission-presets-note', err, p0T('Не удалось загрузить конфиги работы'));
+      });
+    }).then(function (result) {
+      p0RenderMissionPresets();
+      return result;
+    });
+  }
+
+  function p0MissionPresetNameError(message) {
+    var input = $('mission-preset-name-input');
+    var error = $('mission-preset-name-error');
+    if (input && error) p0LinkFieldError(input, error, !!message);
+    if (error) {
+      error.textContent = message || '';
+      error.hidden = !message;
+    }
+    if (message && input) input.focus();
+  }
+
+  function p0SaveMissionPreset(btn) {
+    if (!p0MissionsEditable()) {
+      p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
+      return Promise.resolve(null);
+    }
+    if (!state.missionsConfig) return Promise.resolve(null);
+    if (state.busy['missions-config'] === true || state.busy['mission-preset-save'] === true) {
+      return Promise.resolve(null);
+    }
+    var input = $('mission-preset-name-input');
+    var name = input ? String(input.value || '').trim() : '';
+    if (!name) {
+      p0MissionPresetNameError(p0T('Укажите название конфига'));
+      return Promise.resolve(null);
+    }
+    p0MissionPresetNameError('');
+    var config = p0MissionsCollectPayload();
+    if (!config) return Promise.resolve(null);
+    return p0Busy(btn, function () {
+      return p0Guard('mission-preset-save', function () {
+        p0SyncMissionPresetControls();
+        return p0Api('/api/p0/missions/presets', p0JsonBody({ name: name, config: config }))
+          .then(function (data) {
+            var savedName = (data && data.preset && data.preset.name) || name;
+            if (input) input.value = '';
+            state.missionPresetsError = false;
+            var msg = p0PresetT('Конфиг «{name}» сохранён.', { name: savedName });
+            return p0LoadMissionPresets().then(function () {
+              if (!state.missionPresetsError) p0SetNote('mission-presets-note', msg, 'ok');
+              p0Toast(msg, 'success');
+            });
+          }).catch(function (err) {
+            if (err && (err.status === 409 || err.status === 400)) {
+              var message = p0Error(err);
+              p0MissionPresetNameError(message);
+              p0SetNote('mission-presets-note', message, 'error');
+              p0Toast(message, 'error');
+            } else {
+              p0Fail('mission-presets-note', err, p0T('Сохранение конфига'), true);
+            }
+          });
+      });
+    }).then(function (result) {
+      p0SyncMissionPresetControls();
+      p0RenderMissionPresets();
+      return result;
+    });
+  }
+
+  function p0ApplyMissionPreset(id, btn) {
+    if (!p0MissionsEditable()) {
+      p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
+      return Promise.resolve(null);
+    }
+    if (!id) {
+      p0Toast(p0T('Выберите конфиг'), 'warning');
+      return Promise.resolve(null);
+    }
+    var preset = state.missionPresets.find(function (item) { return String(item.id) === String(id); });
+    var path = '/api/p0/missions/presets/' + encodeURIComponent(String(id)) + '/apply';
+    return p0Busy(btn, function () {
+      return p0Api(path, p0JsonBody({})).then(function (data) {
+        state.missionsConfig = (data && data.config) || null;
+        state.missionsClasses = p0Array(data, ['classes']);
+        state.missionsModVehicles = p0Array(data, ['mod_vehicles']);
+        state.missionsConfigLimits = (data && data.limits) || null;
+        state.missionsModScanError = !!(data && data.mod_scan_error);
+        state.missionsConfigDirty = false;
+        state.missionsModOverrides = null;
+        state.appliedMissionPresetId = String(id);
+        p0MissionsConfigNote('', '');
+        p0RenderMissionsConfig();
+        p0RenderMissionPresets();
+        var appliedPreset = (data && data.preset) || preset;
+        var name = p0MissionPresetName(appliedPreset) || p0MissionPresetName(preset);
+        var msg = name
+          ? p0PresetT('Конфиг «{name}» применён.', { name: name })
+          : p0T('Конфиг применён');
+        return p0LoadMissionPresets().then(function () {
+          if (!state.missionPresetsError) p0SetNote('mission-presets-note', msg, 'ok');
+          p0Toast(msg, 'success');
+        });
+      }).catch(function (err) {
+        p0Fail('mission-presets-note', err, p0T('Применение конфига'), true);
+      });
+    });
+  }
+
+  function p0DeleteMissionPreset(id) {
+    var button = arguments.length > 1 ? arguments[1] : null;
+    if (!p0MissionsEditable()) {
+      p0Toast(p0T('Недостаточно прав: нужна роль operator'), 'error');
+      return Promise.resolve(null);
+    }
+    var preset = state.missionPresets.find(function (item) { return String(item.id) === String(id); });
+    if (!preset) {
+      p0Toast(p0T('Выберите конфиг'), 'warning');
+      return Promise.resolve(null);
+    }
+    if (p0PresetIsBuiltin(preset)) {
+      p0Toast(p0T('Встроенный конфиг нельзя удалить'), 'error');
+      return Promise.resolve(null);
+    }
+    if (preset.can_delete !== true) {
+      p0Toast(p0T('Удаление доступно владельцу или admin'), 'error');
+      return Promise.resolve(null);
+    }
+    var displayName = p0MissionPresetName(preset) || String(preset.id);
+    return p0Confirm({
+      title: p0PresetT('Удалить конфиг «{name}»?', { name: displayName }),
+      text: p0PresetT('Конфиг «{name}» будет удалён.', { name: displayName }),
+      okLabel: p0T('Удалить'),
+      tone: 'danger'
+    }).then(function (ok) {
+      if (!ok) return null;
+      return p0Busy(button, function () {
+        return p0Api('/api/p0/missions/presets/' + encodeURIComponent(String(id)), { method: 'DELETE' })
+          .then(function () {
+            if (state.appliedMissionPresetId &&
+                String(state.appliedMissionPresetId) === String(id)) {
+              state.appliedMissionPresetId = '';
+            }
+            var msg = p0T('Конфиг удалён');
+            return p0LoadMissionPresets().then(function () {
+              if (!state.missionPresetsError) p0SetNote('mission-presets-note', msg, 'ok');
+              p0Toast(msg, 'success');
+            });
+          }).catch(function (err) {
+            p0Fail('mission-presets-note', err, p0T('Удаление конфига'), true);
+          });
+      });
+    });
   }
 
   function p0LoadPlayers() {
@@ -6010,6 +6322,7 @@
     var missionsConfigRefresh = $('p0-missions-config-refresh');
     if (missionsConfigRefresh) {
       missionsConfigRefresh.addEventListener('click', function () { p0LoadMissionsConfig(); });
+      missionsConfigRefresh.addEventListener('click', function () { p0LoadMissionPresets(); });
     }
     var missionsSettingsPane = $('pane-mission-settings');
     if (missionsSettingsPane) {
@@ -6370,6 +6683,20 @@
       });
     }
 
+    var missionPresetSave = $('mission-preset-save');
+    if (missionPresetSave) missionPresetSave.addEventListener('click', function () { p0SaveMissionPreset(missionPresetSave); });
+    var missionPresetNameInput = $('mission-preset-name-input');
+    if (missionPresetNameInput) {
+      missionPresetNameInput.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        p0SaveMissionPreset(missionPresetSave);
+      });
+      missionPresetNameInput.addEventListener('input', function () {
+        p0MissionPresetNameError('');
+      });
+    }
+
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
       var missionsModEl = $('p0MissionsModModal');
@@ -6469,6 +6796,12 @@
         p0LoadMissionsConfig();
       } else if (action === 'presets-retry') {
         p0LoadRacePresets();
+      } else if (action === 'mission-presets-retry') {
+        p0LoadMissionPresets();
+      } else if (action === 'mission-preset-apply') {
+        p0ApplyMissionPreset(el.getAttribute('data-id'), el);
+      } else if (action === 'mission-preset-delete') {
+        p0DeleteMissionPreset(el.getAttribute('data-id'), el);
       } else if (action === 'calendar-retry') {
         p0LoadCalendar();
       } else if (action === 'save-role') {
@@ -6503,6 +6836,8 @@
   }
 
   function p0OnShowMissionSettings() {
+    p0SetNote('mission-presets-note', '', '');
+    p0LoadMissionPresets();
     return p0LoadMissionsConfig();
   }
 
@@ -6882,6 +7217,7 @@
     p0RenderIncidents();
     p0RenderTimeline();
     p0RenderRacePresets();
+    p0RenderMissionPresets();
     p0CalendarKindChanged();
     p0RenderCalendar(state.calendar);
     if (state.leaderboard) p0RenderLeaderboard(state.leaderboard);

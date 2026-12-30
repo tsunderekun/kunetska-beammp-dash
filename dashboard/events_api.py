@@ -1,4 +1,5 @@
 """KunetskaEvents pool settings, vehicle catalog, race actions and telemetry routes."""
+import copy
 import os
 import re
 import sys
@@ -1440,11 +1441,11 @@ def load_mission_config():
     return cfg
 
 
-def save_mission_config(data):
-    """Validate and persist mission settings; returns the saved config."""
+def normalize_mission_config(data, base=None):
+    """Validate mission settings against a base config without writing a file."""
     if not isinstance(data, dict):
         raise ValueError('Invalid mission settings')
-    cfg = load_mission_config()
+    cfg = copy.deepcopy(base) if isinstance(base, dict) else load_mission_config()
     if 'taxi_classes' in data:
         raw = data.get('taxi_classes')
         if not isinstance(raw, (list, tuple)):
@@ -1499,6 +1500,12 @@ def save_mission_config(data):
                 continue
             overrides[key] = value
         cfg['class_overrides'] = overrides
+    return cfg
+
+
+def save_mission_config(data):
+    """Validate and persist mission settings; returns the saved config."""
+    cfg = normalize_mission_config(data, load_mission_config())
     lines = [
         'taxi_classes=' + ','.join(cfg['taxi_classes']),
         'delivery_classes=' + ','.join(cfg['delivery_classes']),

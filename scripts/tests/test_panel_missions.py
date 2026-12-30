@@ -112,6 +112,27 @@ NEW_KEYS = (
     'Резкое вождение',
     'Опоздание к подаче',
     'Нет штрафов',
+    'Конфиги работы',
+    'Встроенные и свои конфиги: классы машин, тарифы, штрафы, таймеры, события и цепочки. Примените конфиг — он сразу сохранится в настройках работы.',
+    'Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.',
+    'Не удалось загрузить конфиги работы',
+    'Конфиг «{name}» применён.',
+    'Конфиг «{name}» сохранён.',
+    'Удалить конфиг «{name}»?',
+    'Сохранение конфига',
+    'Применение конфига',
+    'Удаление конфига',
+    'Оффер {n} с',
+    'Активная {n} с',
+    'Погрузка {n} с',
+    'Тариф ×{n}',
+    'Урон {n}%',
+    'Резкие манёвры {n} с',
+    'Grace {n} с',
+    'Удержание {n}%',
+    'События: {v}',
+    'Мульти-стопы: {v}',
+    'Цепочка: {v}',
 )
 
 
@@ -1927,6 +1948,9 @@ window.api = function (path, options) {
       module_enabled: true, pending_restart: false
     })
   }
+  if (path === '/api/p0/missions/presets') {
+    return Promise.resolve({ success: true, presets: [] })
+  }
   if (path === '/api/p0/missions/config') {
     return Promise.resolve({
       config: { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'], class_overrides: {} },
@@ -1942,8 +1966,13 @@ const P0 = window.P0
   assert.deepStrictEqual(calls, ['/api/p0/missions?limit=50'])
   assert.strictEqual(P0._state.busy.missions, undefined)
   await P0.onShowMissionSettings()
-  assert.deepStrictEqual(calls, ['/api/p0/missions?limit=50', '/api/p0/missions/config'])
+  assert.deepStrictEqual(calls, [
+    '/api/p0/missions?limit=50',
+    '/api/p0/missions/presets',
+    '/api/p0/missions/config'
+  ])
   assert.strictEqual(P0._state.busy['missions-config'], undefined)
+  assert.strictEqual(P0._state.busy['mission-presets'], undefined)
   assert.ok(P0._state.missionsConfig)
 })().catch(function (err) {
   console.error(err)
@@ -2784,6 +2813,9 @@ let lastPost = null
 let failPost = true
 window.api = function (path, options) {
   calls.push({ path: path, options: options })
+  if (path === '/api/p0/missions/presets') {
+    return Promise.resolve({ success: true, presets: [] })
+  }
   if (path === '/api/p0/missions/config') {
     if (options && options.method === 'POST') {
       const body = JSON.parse(options.body)
@@ -2813,7 +2845,9 @@ const state = P0._state
   state.missionsConfig = null
   state.missionsConfigDirty = false
   await P0.onShowMissionSettings()
-  assert.strictEqual(calls.length, 1)
+  assert.deepStrictEqual(calls.map(function (c) { return c.path }), [
+    '/api/p0/missions/presets', '/api/p0/missions/config'
+  ])
   assert.strictEqual(el('p0-missions-pickup-grace').value, '40')
 
   // Class validation links the group and focus target to the shared note.
@@ -2830,7 +2864,7 @@ const state = P0._state
     }
   }
   await P0._saveMissionsConfig(el('p0-missions-config-save'))
-  assert.strictEqual(calls.length, 1, 'class validation does not POST')
+  assert.strictEqual(calls.length, 2, 'class validation does not POST')
   assert.strictEqual(taxiBox.getAttribute('aria-invalid'), 'true')
   assert.strictEqual(taxiBox.getAttribute('aria-describedby'), 'p0-missions-config-note')
   assert.strictEqual(focusedChip, true)
@@ -2840,7 +2874,7 @@ const state = P0._state
   const offer = el('p0-missions-offer-timeout')
   offer.value = '10.5'
   await P0._saveMissionsConfig(el('p0-missions-config-save'))
-  assert.strictEqual(calls.length, 1, 'timeout validation does not POST')
+  assert.strictEqual(calls.length, 2, 'timeout validation does not POST')
   assert.strictEqual(offer.getAttribute('aria-invalid'), 'true')
   assert.strictEqual(offer.getAttribute('aria-describedby'), 'p0-missions-config-note')
   assert.strictEqual(offer.focused, true)
@@ -2874,16 +2908,29 @@ const state = P0._state
 
   // Reopening the tab/refreshing must not replace the dirty draft.
   const before = calls.length
+  const configGets = function () {
+    return calls.filter(function (c) {
+      return c.path === '/api/p0/missions/config' && !(c.options && c.options.method === 'POST')
+    }).length
+  }
+  const configGetsBefore = configGets()
   await P0.onShowMissionSettings()
-  assert.strictEqual(calls.length, before, 'dirty config is not reloaded')
+  assert.strictEqual(calls.length, before + 1, 'only presets reload on reopen')
+  assert.strictEqual(calls[before].path, '/api/p0/missions/presets')
+  assert.strictEqual(configGets(), configGetsBefore, 'dirty config is not reloaded')
   assert.strictEqual(grace.value, '55', 'draft survives reopen')
   assert.strictEqual(state.missionsConfigDirty, true)
   assert.ok(el('p0-missions-config-note').textContent.includes('Есть несохранённые изменения'))
 
   // A successful save clears dirty and renders the server response.
   failPost = false
+  const postsBefore = calls.filter(function (c) {
+    return c.path === '/api/p0/missions/config' && c.options && c.options.method === 'POST'
+  }).length
   await P0._saveMissionsConfig(btn)
-  assert.strictEqual(calls.length, before + 1)
+  assert.strictEqual(calls.filter(function (c) {
+    return c.path === '/api/p0/missions/config' && c.options && c.options.method === 'POST'
+  }).length, postsBefore + 1)
   assert.strictEqual(lastPost.pickup_grace, 55)
   assert.strictEqual(state.missionsConfig.pickup_grace, 60, 'state updates from server')
   assert.strictEqual(grace.value, '60', 'successful save updates the form')
@@ -3242,6 +3289,883 @@ async function run() {
   assert.ok(el('p0-missions-mod-classes').innerHTML.includes('Авто: Автобусы'))
 }
 run().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_mission_presets_markup_and_locales(self):
+        self.assertEqual(1, self.settings_pane.count('id="mission-preset-panel"'))
+        self.assertNotIn('id="mission-preset-panel"', self.pane)
+        self.assertLess(
+            self.settings_pane.index('id="mission-preset-panel"'),
+            self.settings_pane.index('id="p0-missions-settings"'))
+        for marker in (
+            '<div class="card race-presets-card" id="mission-preset-panel">',
+            'data-i18n="Конфиги работы"',
+            'data-i18n="Встроенные и свои конфиги: классы машин, тарифы, штрафы, таймеры, события и цепочки. Примените конфиг — он сразу сохранится в настройках работы."',
+            'for="mission-preset-name-input"',
+            'data-i18n="Название конфига"',
+            'id="mission-preset-name-input"',
+            'maxlength="80"',
+            'autocomplete="off"',
+            'id="mission-preset-save"',
+            'data-p0-min-role="operator"',
+            'disabled data-i18n="Сохранить текущий конфиг"',
+            'id="mission-preset-name-error" class="p0-field-error" role="alert" hidden',
+            'id="mission-preset-cards" class="race-preset-cards" data-i18n-skip',
+            'Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.',
+            'id="mission-presets-note" class="p0-note" hidden',
+        ):
+            with self.subTest(preset_marker=marker):
+                self.assertIn(marker, self.settings_pane)
+        self.assertIn('#mission-preset-name-error', self.css)
+
+        new_keys = (
+            'Конфиги работы',
+            'Встроенные и свои конфиги: классы машин, тарифы, штрафы, таймеры, события и цепочки. Примените конфиг — он сразу сохранится в настройках работы.',
+            'Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.',
+            'Не удалось загрузить конфиги работы',
+            'Конфиг «{name}» применён.',
+            'Конфиг «{name}» сохранён.',
+            'Удалить конфиг «{name}»?',
+            'Сохранение конфига',
+            'Применение конфига',
+            'Удаление конфига',
+            'Оффер {n} с',
+            'Активная {n} с',
+            'Погрузка {n} с',
+            'Тариф ×{n}',
+            'Урон {n}%',
+            'Резкие манёвры {n} с',
+            'Grace {n} с',
+            'Удержание {n}%',
+            'События: {v}',
+            'Мульти-стопы: {v}',
+            'Цепочка: {v}',
+        )
+        dictionaries = {
+            code: json.loads((I18N_DIR / (code + '.json')).read_text(encoding='utf-8'))
+            for code in LOCALES
+        }
+        for key in new_keys:
+            for code in LOCALES:
+                with self.subTest(locale=code, key=key):
+                    self.assertIn(key, dictionaries[code])
+                    self.assertTrue(dictionaries[code][key].strip())
+        self.assertEqual('Work configs', dictionaries['en']['Конфиги работы'])
+        self.assertEqual('Config “{name}” applied.',
+                         dictionaries['en']['Конфиг «{name}» применён.'])
+        self.assertEqual('Config “{name}” saved.',
+                         dictionaries['en']['Конфиг «{name}» сохранён.'])
+        self.assertEqual('Delete config “{name}”?',
+                         dictionaries['en']['Удалить конфиг «{name}»?'])
+
+    def test_mission_presets_script_markers(self):
+        for marker in (
+            'missionPresets: []',
+            'missionPresetsError: false',
+            "appliedMissionPresetId: ''",
+            'function p0LoadMissionPresets(',
+            "p0Guard('mission-presets'",
+            "'/api/p0/missions/presets'",
+            'function p0RenderMissionPresets()',
+            'function p0RenderMissionPresetCard(',
+            'function p0ApplyMissionPreset(',
+            'function p0SaveMissionPreset(',
+            'function p0DeleteMissionPreset(',
+            'function p0SyncMissionPresetControls(',
+            'function p0MissionsCollectPayload(',
+            "encodeURIComponent(String(id)) + '/apply'",
+            "p0Api('/api/p0/missions/presets', p0JsonBody({ name: name, config: config }))",
+            "p0Api('/api/p0/missions/presets/' + encodeURIComponent(String(id)), { method: 'DELETE' })",
+            'data-p0-action="mission-preset-apply"',
+            'data-p0-action="mission-preset-delete"',
+            'data-p0-action="mission-presets-retry"',
+            "action === 'mission-preset-apply'",
+            "action === 'mission-preset-delete'",
+            "action === 'mission-presets-retry'",
+            "p0ApplyMissionPreset(el.getAttribute('data-id'), el)",
+            "p0DeleteMissionPreset(el.getAttribute('data-id'), el)",
+            "p0T('Не удалось загрузить конфиги работы')",
+            "p0T('Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.')",
+            "p0PresetT('Удалить конфиг «{name}»?', { name: displayName })",
+            "p0PresetT('Конфиг «{name}» применён.', { name: name })",
+            "p0PresetT('Конфиг «{name}» сохранён.', { name: savedName })",
+            "missionPresetSave.addEventListener('click'",
+            "missionPresetNameInput.addEventListener('input'",
+            'p0RenderMissionPresets();',
+        ):
+            with self.subTest(preset_script=marker):
+                self.assertIn(marker, self.p0)
+        save_preset = self.p0[
+            self.p0.index('function p0SaveMissionPreset('):
+            self.p0.index('function p0ApplyMissionPreset(')]
+        self.assertIn('p0MissionsCollectPayload()', save_preset)
+        save_config = self.p0[
+            self.p0.index('function p0SaveMissionsConfig('):
+            self.p0.index('function p0MissionsCollectPayload(')]
+        self.assertIn('p0MissionsCollectPayload()', save_config)
+        helper = self.p0[
+            self.p0.index('function p0MissionsCollectPayload('):
+            self.p0.index('function p0LoadMissions(')]
+        for marker in (
+            "var existing = (state.missionsConfig && state.missionsConfig.class_overrides) || {};",
+            'state.missionsModOverrides',
+            'class_overrides: overrides',
+            'numericSpecs = [',
+            'taxi_classes: taxiClasses',
+            'delivery_classes: deliveryClasses',
+            'events_enabled: flagValues.events_enabled',
+            'multi_stop_chance: numericValues.multi_stop_chance',
+            'chaining_enabled: flagValues.chaining_enabled',
+        ):
+            with self.subTest(helper_marker=marker):
+                self.assertIn(marker, helper)
+        on_show = self.p0[
+            self.p0.index('function p0OnShowMissionSettings()'):
+            self.p0.index('function p0OnShowSystem()')]
+        self.assertIn('p0LoadMissionPresets();', on_show)
+        self.assertIn('return p0LoadMissionsConfig();', on_show)
+        init_block = self.p0[
+            self.p0.index('function p0InitMissionsTab()'):
+            self.p0.index('/* ------------------------------------------------------ work config presets */')]
+        self.assertIn('p0LoadMissionPresets();', init_block)
+        self.assertIn('p0LoadMissionsConfig();', init_block)
+        deny = self.p0[self.p0.index('function p0DeleteMissionPreset('):
+                       self.p0.index('function p0LoadPlayers()')]
+        self.assertIn('p0Confirm({', deny)
+        self.assertIn("tone: 'danger'", deny)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mission_presets_render_cards_badges_chips_and_viewer_disabled(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _renderMissionPresets: p0RenderMissionPresets,\n'
+            '    _renderMissionPresetCard: p0RenderMissionPresetCard,\n'
+            '    _syncMissionPresetControls: p0SyncMissionPresetControls,', 1)
+        self.assertIn('_renderMissionPresets: p0RenderMissionPresets', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', disabled: false,
+      hidden: false, className: '', attrs: {}, dataset: {}, focused: false,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      focus: function () { this.focused = true },
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      contains: function () { return false }
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  addEventListener: function () {},
+  getElementById: el,
+  querySelector: function () { return null },
+  querySelectorAll: function () { return [] }
+}
+global.window = {}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+const root = el('mission-preset-cards')
+state.roleKnown = true
+state.role = 'operator'
+state.user = 'me'
+state.missionsConfig = { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'] }
+state.missionPresets = [
+  { id: 'builtin:rush', name: 'Час пик', name_en: 'Rush hour', builtin: true,
+    config: { offer_timeout: 60, active_timeout: 900, loading_timeout: 40,
+      tariff_scale: 1.5, taxi_damage_limit: 40, harsh_cooldown: 3,
+      pickup_grace: 20, pickup_late_fee: 10, events_enabled: 1,
+      multi_stop_enabled: 0, chaining_enabled: 1 },
+    can_delete: false, summary: 'Быстрый режим', summary_en: 'Fast mode' },
+  { id: 'user-1', name: 'Мой конфиг <script>alert(1)</script>', builtin: false,
+    created_by: 'me', updated_by: 'admin', can_delete: true,
+    config: { offer_timeout: 90, active_timeout: 1200, loading_timeout: 45,
+      tariff_scale: 1, taxi_damage_limit: 50, harsh_cooldown: 2,
+      pickup_grace: 30, pickup_late_fee: 15, events_enabled: 0,
+      multi_stop_enabled: 0, chaining_enabled: 0 } },
+  { id: 'user-2', name: 'Other', builtin: false, created_by: 'bob', can_delete: false,
+    config: { offer_timeout: 100, active_timeout: 1000, loading_timeout: 50,
+      tariff_scale: 0.8, taxi_damage_limit: 60, harsh_cooldown: 1,
+      pickup_grace: 10, pickup_late_fee: 20, events_enabled: 1,
+      multi_stop_enabled: 1, chaining_enabled: 0 } }
+]
+state.appliedMissionPresetId = 'user-1'
+P0._renderMissionPresets()
+let html = root.innerHTML
+assert.ok(html.includes('class="race-preset-card"'), html)
+assert.ok(html.includes('data-preset-id="builtin:rush"'), html)
+assert.ok(html.includes('data-preset-kind="builtin"'), html)
+assert.ok(html.includes('Час пик'), html)
+assert.ok(html.includes('>Встроенный<'), html)
+assert.ok(html.includes('Быстрый режим'), html)
+assert.ok(html.includes('Оффер 60 с'), html)
+assert.ok(html.includes('Активная 900 с'), html)
+assert.ok(html.includes('Погрузка 40 с'), html)
+assert.ok(html.includes('Тариф ×1.5'), html)
+assert.ok(html.includes('Урон 40%'), html)
+assert.ok(html.includes('Резкие манёвры 3 с'), html)
+assert.ok(html.includes('Grace 20 с'), html)
+assert.ok(html.includes('Удержание 10%'), html)
+assert.ok(html.includes('События: вкл'), html)
+assert.ok(html.includes('Мульти-стопы: выкл'), html)
+assert.ok(html.includes('Цепочка: вкл'), html)
+const builtinCard = html.slice(html.indexOf('data-preset-id="builtin:rush"'),
+  html.indexOf('data-preset-id="user-1"'))
+assert.ok(!builtinCard.includes('mission-preset-delete'), builtinCard)
+assert.ok(builtinCard.includes('data-p0-action="mission-preset-apply"'), builtinCard)
+assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), html)
+assert.ok(!html.includes('<script>'), html)
+assert.ok(html.includes('data-preset-kind="user"'), html)
+assert.ok(html.includes('>Мой<'), html)
+assert.ok(html.includes('title="Обновил: admin"'), html)
+assert.ok(html.includes('>bob<'), html)
+assert.ok(html.includes('data-applied="1"'), html)
+assert.ok(html.includes('>Применён<'), html)
+assert.ok(html.includes('data-p0-action="mission-preset-delete" data-id="user-1"'), html)
+assert.ok(!html.includes('data-p0-action="mission-preset-delete" data-id="user-2"'), html)
+assert.strictEqual(el('mission-preset-save').disabled, false)
+assert.strictEqual(el('mission-preset-name-input').disabled, false)
+
+document.documentElement.lang = 'en'
+P0._renderMissionPresets()
+html = root.innerHTML
+assert.ok(html.includes('Rush hour'), html)
+assert.ok(html.includes('Fast mode'), html)
+assert.ok(!html.includes('>Час пик<'), html)
+document.documentElement.lang = 'ru'
+
+state.role = 'viewer'
+P0._renderMissionPresets()
+html = root.innerHTML
+assert.ok(/data-p0-action="mission-preset-apply" data-id="builtin:rush"[^>]* disabled>/.test(html), html)
+assert.ok(/data-p0-action="mission-preset-delete" data-id="user-1"[^>]* disabled>/.test(html), html)
+assert.strictEqual(el('mission-preset-save').disabled, true)
+assert.strictEqual(el('mission-preset-name-input').disabled, true)
+
+state.role = 'operator'
+state.roleKnown = false
+P0._renderMissionPresets()
+assert.strictEqual(el('mission-preset-save').disabled, true)
+state.roleKnown = true
+state.busy = { 'missions-config': true }
+P0._renderMissionPresets()
+assert.strictEqual(el('mission-preset-save').disabled, true)
+state.busy = {}
+state.missionsConfig = null
+P0._renderMissionPresets()
+assert.strictEqual(el('mission-preset-save').disabled, true)
+state.missionsConfig = { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'] }
+
+state.missionPresets = []
+state.missionPresetsError = false
+P0._renderMissionPresets()
+html = root.innerHTML
+assert.ok(html.includes('race-preset-empty'), html)
+assert.ok(html.includes('Конфигов работы пока нет'), html)
+assert.strictEqual(el('mission-preset-save').disabled, false)
+
+state.missionPresetsError = true
+P0._renderMissionPresets()
+html = root.innerHTML
+assert.ok(html.includes('Не удалось загрузить конфиги работы'), html)
+assert.ok(html.includes('data-p0-action="mission-presets-retry"'), html)
+assert.ok(html.includes('Повторить'), html)
+assert.ok(!html.includes('Конфигов работы пока нет'), html)
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mission_preset_save_sends_current_form_and_handles_errors(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _saveMissionPreset: p0SaveMissionPreset,\n'
+            '    _loadMissionPresets: p0LoadMissionPresets,\n'
+            '    _missionPresetNameError: p0MissionPresetNameError,', 1)
+        self.assertIn('_saveMissionPreset: p0SaveMissionPreset', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '',
+      step: '', className: '', attrs: {}, dataset: {}, parentElement: null,
+      focused: false,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      focus: function () { this.focused = true }
+    }
+  }
+  return elements[id]
+}
+const selected = {
+  taxi: [{ getAttribute: function () { return 'passenger' } }],
+  delivery: [{ getAttribute: function () { return 'pickup_van' } }]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  addEventListener: function () {},
+  getElementById: el,
+  querySelector: function () { return null },
+  querySelectorAll: function (sel) {
+    if (sel.indexOf('data-group="taxi"') !== -1) return selected.taxi
+    if (sel.indexOf('data-group="delivery"') !== -1) return selected.delivery
+    return []
+  }
+}
+const toasts = []
+global.window = {
+  console: console,
+  toast: function (message, type) { toasts.push({ message: message, type: type }) }
+}
+let serverPresets = []
+let mode = 'ok'
+const calls = []
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  if (path === '/api/p0/missions/presets') {
+    if (options && options.method === 'POST') {
+      if (mode === '409') {
+        const e = new Error('Такое название уже занято')
+        e.status = 409
+        return Promise.reject(e)
+      }
+      if (mode === '400') {
+        const e = new Error('Некорректный конфиг')
+        e.status = 400
+        return Promise.reject(e)
+      }
+      const body = JSON.parse(options.body)
+      const preset = { id: 'user-1', name: body.name, config: body.config,
+        builtin: false, can_edit: true, can_delete: true }
+      serverPresets = [preset]
+      return Promise.resolve({ success: true, preset: preset })
+    }
+    return Promise.resolve({ success: true, presets: serverPresets })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+state.roleKnown = true
+state.role = 'admin'
+state.busy = {}
+state.missionsClasses = []
+state.missionsModVehicles = []
+state.missionsConfigLimits = {}
+state.missionsConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+  class_overrides: { HiddenVan: 'pickup_van', RemoveMe: 'truck' }
+}
+state.missionsModOverrides = { RemoveMe: '', CityBus: 'truck' }
+state.missionsConfigDirty = true
+const values = {
+  'p0-missions-offer-timeout': '90',
+  'p0-missions-active-timeout': '1200',
+  'p0-missions-tariff-scale': '1.25',
+  'p0-missions-taxi-damage-limit': '50',
+  'p0-missions-harsh-cooldown': '2',
+  'p0-missions-loading-timeout': '45',
+  'p0-missions-trip-extra-time': '0',
+  'p0-missions-rating-window': '100',
+  'p0-missions-pickup-grace': '40',
+  'p0-missions-pickup-late-fee': '20',
+  'p0-missions-waiting-free-seconds': '15',
+  'p0-missions-waiting-pay-per-sec': '4',
+  'p0-missions-rating-bonus-max': '12',
+  'p0-missions-cargo-weight-bonus-max': '9',
+  'p0-missions-no-show-chance': '18',
+  'p0-missions-address-change-chance': '22',
+  'p0-missions-multi-stop-chance': '33'
+}
+Object.keys(values).forEach(function (id) { el(id).value = values[id] })
+el('p0-missions-events-enabled').checked = false
+el('p0-missions-multi-stop-enabled').checked = false
+el('p0-missions-chaining-enabled').checked = true
+el('p0-missions-no-show-chance').disabled = true
+el('p0-missions-address-change-chance').disabled = true
+el('p0-missions-multi-stop-chance').disabled = true
+;(async function () {
+  const input = el('mission-preset-name-input')
+  const btn = el('mission-preset-save')
+  input.value = '   '
+  const emptyCalls = calls.length
+  await P0._saveMissionPreset(btn)
+  assert.strictEqual(calls.length, emptyCalls)
+  assert.strictEqual(el('mission-preset-name-error').hidden, false)
+  assert.strictEqual(el('mission-preset-name-error').textContent, 'Укажите название конфига')
+  assert.strictEqual(input.focused, true)
+  assert.strictEqual(input.getAttribute('aria-invalid'), 'true')
+
+  input.value = '  Rush hour  '
+  input.focused = false
+  await P0._saveMissionPreset(btn)
+  const post = calls.find(function (c) {
+    return c.path === '/api/p0/missions/presets' && c.options && c.options.method === 'POST'
+  })
+  assert.ok(post, 'preset POST expected')
+  const body = JSON.parse(post.options.body)
+  const cfg = body.config
+  assert.ok(cfg, 'config payload expected')
+  assert.strictEqual(body.name, 'Rush hour')
+  assert.deepStrictEqual(cfg.taxi_classes, ['passenger'])
+  assert.deepStrictEqual(cfg.delivery_classes, ['pickup_van'])
+  assert.strictEqual(cfg.offer_timeout, 90)
+  assert.strictEqual(cfg.active_timeout, 1200)
+  assert.strictEqual(cfg.tariff_scale, 1.25)
+  assert.strictEqual(cfg.taxi_damage_limit, 50)
+  assert.strictEqual(cfg.harsh_cooldown, 2)
+  assert.strictEqual(cfg.loading_timeout, 45)
+  assert.strictEqual(cfg.trip_extra_time, 0)
+  assert.strictEqual(cfg.rating_window, 100)
+  assert.strictEqual(cfg.pickup_grace, 40)
+  assert.strictEqual(cfg.pickup_late_fee, 20)
+  assert.strictEqual(cfg.waiting_free_seconds, 15)
+  assert.strictEqual(cfg.waiting_pay_per_sec, 4)
+  assert.strictEqual(cfg.rating_bonus_max, 12)
+  assert.strictEqual(cfg.cargo_weight_bonus_max, 9)
+  assert.strictEqual(cfg.events_enabled, 0)
+  assert.strictEqual(cfg.no_show_chance, 18)
+  assert.strictEqual(cfg.address_change_chance, 22)
+  assert.strictEqual(cfg.multi_stop_enabled, 0)
+  assert.strictEqual(cfg.multi_stop_chance, 33)
+  assert.strictEqual(cfg.chaining_enabled, 1)
+  assert.deepStrictEqual(cfg.class_overrides, { hiddenvan: 'pickup_van', citybus: 'truck' })
+  assert.strictEqual(input.value, '', 'name input cleared after save')
+  assert.strictEqual(el('mission-preset-name-error').hidden, true)
+  assert.ok(el('mission-presets-note').textContent.includes('Конфиг «Rush hour» сохранён.'),
+    el('mission-presets-note').textContent)
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-ok')
+  assert.ok(el('mission-preset-cards').innerHTML.includes('Rush hour'))
+  assert.ok(calls.some(function (c) {
+    return c.path === '/api/p0/missions/presets' && !(c.options && c.options.method)
+  }), 'preset list reloaded after save')
+  assert.strictEqual(state.missionsConfigDirty, true, 'saving a preset keeps config draft dirty')
+
+  mode = '409'
+  input.value = 'Rush hour'
+  await P0._saveMissionPreset(btn)
+  assert.strictEqual(el('mission-preset-name-error').hidden, false)
+  assert.ok(el('mission-preset-name-error').textContent.includes('занято'))
+  assert.ok(el('mission-presets-note').textContent.includes('занято'))
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+  assert.strictEqual(input.value, 'Rush hour', 'name kept on 409')
+  assert.strictEqual(toasts[toasts.length - 1].type, 'error')
+
+  mode = '400'
+  input.value = 'Bad config'
+  await P0._saveMissionPreset(btn)
+  assert.ok(el('mission-preset-name-error').textContent.includes('Некорректный конфиг'))
+  assert.ok(el('mission-presets-note').textContent.includes('Некорректный конфиг'))
+  assert.strictEqual(input.value, 'Bad config', 'name kept on 400')
+
+  mode = 'ok'
+  state.role = 'viewer'
+  const viewerCalls = calls.length
+  input.value = 'Viewer attempt'
+  await P0._saveMissionPreset(btn)
+  assert.strictEqual(calls.length, viewerCalls, 'viewer cannot save preset')
+  assert.strictEqual(toasts[toasts.length - 1].type, 'error')
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mission_preset_apply_updates_state_form_and_dirty(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _applyMissionPreset: p0ApplyMissionPreset,\n'
+            '    _renderMissionsConfig: p0RenderMissionsConfig,\n'
+            '    _renderMissionPresets: p0RenderMissionPresets,', 1)
+        self.assertIn('_applyMissionPreset: p0ApplyMissionPreset', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '',
+      step: '', className: '', attrs: {}, dataset: {}, parentElement: null,
+      focused: false,
+      classList: {
+        _set: {},
+        add: function (c) { this._set[c] = true },
+        remove: function (c) { delete this._set[c] },
+        contains: function (c) { return !!this._set[c] },
+        toggle: function (c, on) { if (on) this._set[c] = true; else delete this._set[c] }
+      },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      focus: function () { this.focused = true }
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  body: {},
+  addEventListener: function () {},
+  getElementById: el,
+  querySelector: function () { return null },
+  querySelectorAll: function () { return [] }
+}
+const toasts = []
+global.window = {
+  console: console,
+  toast: function (message, type) { toasts.push({ message: message, type: type }) }
+}
+const newConfig = {
+  taxi_classes: ['pickup_van'], delivery_classes: ['truck'],
+  offer_timeout: 60, active_timeout: 900, tariff_scale: 1.5,
+  taxi_damage_limit: 40, harsh_cooldown: 3, loading_timeout: 40,
+  trip_extra_time: 15, rating_window: 120, pickup_grace: 20,
+  pickup_late_fee: 10, waiting_free_seconds: 12, waiting_pay_per_sec: 3,
+  rating_bonus_max: 8, cargo_weight_bonus_max: 9, events_enabled: 1,
+  no_show_chance: 12, address_change_chance: 20, multi_stop_enabled: 1,
+  multi_stop_chance: 30, chaining_enabled: 1,
+  class_overrides: { citybus: 'truck' }
+}
+const newClasses = [
+  { id: 'pickup_van', label: 'Пикапы/фургоны' },
+  { id: 'truck', label: 'Грузовики' }
+]
+const newMods = [
+  { model: 'CityBus', name: 'City Bus', zip: 'bus.zip', detected_class: 'bus',
+    override: 'truck', effective_class: 'truck', class_label: 'Грузовики' }
+]
+const newLimits = {
+  offer_timeout: { min: 10, max: 600 },
+  tariff_scale: { min: 0.5, max: 2, step: 0.01 }
+}
+let mode = 'ok'
+const calls = []
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  if (path === '/api/p0/missions/presets/' + encodeURIComponent('builtin:rush') + '/apply') {
+    if (mode === '409') {
+      const e = new Error('Конфликт применений')
+      e.status = 409
+      return Promise.reject(e)
+    }
+    return Promise.resolve({
+      success: true,
+      preset: { id: 'builtin:rush', name: 'Час пик', name_en: 'Rush hour',
+        builtin: true, config: newConfig, can_delete: false },
+      config: Object.assign({}, newConfig),
+      classes: newClasses,
+      mod_vehicles: newMods,
+      mod_scan_error: true,
+      limits: newLimits
+    })
+  }
+  if (path === '/api/p0/missions/presets') {
+    return Promise.resolve({ success: true, presets: [
+      { id: 'builtin:rush', name: 'Час пик', name_en: 'Rush hour', builtin: true,
+        config: newConfig, can_delete: false }
+    ] })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+;(async function () {
+  state.roleKnown = true
+  state.role = 'operator'
+  state.busy = {}
+  state.missionsClasses = [{ id: 'passenger', label: 'Легковые' }]
+  state.missionsModVehicles = []
+  state.missionsConfigLimits = {}
+  state.missionsModScanError = false
+  state.missionsConfig = {
+    taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+    offer_timeout: 90, active_timeout: 1200, tariff_scale: 1,
+    taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+    trip_extra_time: 0, rating_window: 100, pickup_grace: 30,
+    pickup_late_fee: 15, waiting_free_seconds: 10, waiting_pay_per_sec: 2,
+    rating_bonus_max: 10, cargo_weight_bonus_max: 10, events_enabled: 0,
+    no_show_chance: 10, address_change_chance: 15, multi_stop_enabled: 0,
+    multi_stop_chance: 25, chaining_enabled: 0, class_overrides: {}
+  }
+  state.missionsConfigDirty = true
+  state.missionsModOverrides = { CityBus: 'pickup_van' }
+  state.missionPresets = []
+  state.appliedMissionPresetId = ''
+  const btn = el('mission-preset-save')
+  await P0._applyMissionPreset('builtin:rush', btn)
+  const applyCall = calls.find(function (c) { return c.path.indexOf('/apply') !== -1 })
+  assert.ok(applyCall, 'apply POST expected')
+  assert.strictEqual(applyCall.path,
+    '/api/p0/missions/presets/' + encodeURIComponent('builtin:rush') + '/apply')
+  assert.strictEqual(applyCall.options.method, 'POST')
+  assert.strictEqual(state.missionsConfig.pickup_grace, 20)
+  assert.strictEqual(state.missionsConfig.offer_timeout, 60)
+  assert.strictEqual(state.missionsConfigDirty, false)
+  assert.strictEqual(state.missionsModOverrides, null)
+  assert.strictEqual(state.missionsModScanError, true)
+  assert.strictEqual(state.missionsConfigLimits.tariff_scale.step, 0.01)
+  assert.strictEqual(state.missionsClasses.length, 2)
+  assert.strictEqual(state.missionsModVehicles.length, 1)
+  assert.strictEqual(state.appliedMissionPresetId, 'builtin:rush')
+  assert.strictEqual(el('p0-missions-pickup-grace').value, '20')
+  assert.strictEqual(el('p0-missions-offer-timeout').value, '60')
+  assert.strictEqual(el('p0-missions-tariff-scale').value, '1.5')
+  assert.strictEqual(el('p0-missions-active-timeout').value, '900')
+  assert.strictEqual(el('p0-missions-events-enabled').checked, true)
+  assert.strictEqual(el('p0-missions-multi-stop-enabled').checked, true)
+  assert.strictEqual(el('p0-missions-chaining-enabled').checked, true)
+  assert.ok(el('p0-missions-taxi-classes').innerHTML.includes('data-class="pickup_van" checked'))
+  assert.ok(el('p0-missions-delivery-classes').innerHTML.includes('data-class="truck" checked'))
+  assert.ok(el('p0-missions-mod-classes').innerHTML.includes('City Bus'))
+  assert.ok(el('mission-preset-cards').innerHTML.includes('data-applied="1"'))
+  assert.ok(el('mission-presets-note').textContent.includes('Конфиг «Час пик» применён.'),
+    el('mission-presets-note').textContent)
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-ok')
+  assert.ok(calls.some(function (c) {
+    return c.path === '/api/p0/missions/presets' && !(c.options && c.options.method)
+  }), 'preset list reloaded after apply')
+
+  const previousConfig = state.missionsConfig
+  const previousDirty = state.missionsConfigDirty
+  mode = '409'
+  await P0._applyMissionPreset('builtin:rush', btn)
+  assert.strictEqual(state.missionsConfig, previousConfig)
+  assert.strictEqual(state.missionsConfigDirty, previousDirty)
+  assert.ok(el('mission-presets-note').textContent.includes('Конфликт применений'))
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+
+  mode = 'ok'
+  state.role = 'viewer'
+  const viewerCalls = calls.length
+  await P0._applyMissionPreset('builtin:rush', btn)
+  assert.strictEqual(calls.length, viewerCalls, 'viewer cannot apply preset')
+  assert.strictEqual(toasts[toasts.length - 1].type, 'error')
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mission_preset_delete_confirms_and_reloads(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _deleteMissionPreset: p0DeleteMissionPreset,\n'
+            '    _closeConfirm: p0CloseConfirm,', 1)
+        self.assertIn('_deleteMissionPreset: p0DeleteMissionPreset', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, className: '',
+      attrs: {}, dataset: {}, parentElement: null, focused: false,
+      classList: {
+        _set: {},
+        add: function (c) { this._set[c] = true },
+        remove: function (c) { delete this._set[c] },
+        contains: function (c) { return !!this._set[c] },
+        toggle: function (c, on) { if (on) this._set[c] = true; else delete this._set[c] }
+      },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      focus: function () { this.focused = true }
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  body: {},
+  addEventListener: function () {},
+  getElementById: el,
+  contains: function () { return false },
+  querySelector: function () { return null },
+  querySelectorAll: function () { return [] }
+}
+function p0ModalIsOpen(node) {
+  return !!(node && node.classList && node.classList.contains('is-open'))
+}
+function p0SetModalOpen(node, open) {
+  if (!node || !node.classList) return
+  if (open) node.classList.add('is-open')
+  else node.classList.remove('is-open')
+}
+global.p0ModalIsOpen = p0ModalIsOpen
+global.p0SetModalOpen = p0SetModalOpen
+const toasts = []
+global.window = {
+  console: console,
+  p0ModalIsOpen: p0ModalIsOpen,
+  p0SetModalOpen: p0SetModalOpen,
+  toast: function (message, type) { toasts.push({ message: message, type: type }) }
+}
+let presets = [
+  { id: 'builtin:speed', name: 'Скорость', name_en: 'Speed', builtin: true,
+    can_delete: false, config: { offer_timeout: 60 } },
+  { id: 'user-1', name: 'Rush hour', builtin: false, created_by: 'me',
+    can_delete: true, config: { offer_timeout: 90 } },
+  { id: 'user-2', name: 'Other', builtin: false, created_by: 'bob',
+    can_delete: false, config: { offer_timeout: 100 } }
+]
+let deleteError = false
+const calls = []
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  if (path.indexOf('/api/p0/missions/presets/') === 0 && options && options.method === 'DELETE') {
+    if (deleteError) {
+      const e = new Error('Сбой удаления')
+      e.status = 500
+      return Promise.reject(e)
+    }
+    const deletedId = decodeURIComponent(path.slice('/api/p0/missions/presets/'.length))
+    presets = presets.filter(function (item) { return item.id !== deletedId })
+    return Promise.resolve({ success: true, id: deletedId })
+  }
+  if (path === '/api/p0/missions/presets') {
+    return Promise.resolve({ success: true, presets: presets })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+;(async function () {
+  state.roleKnown = true
+  state.role = 'admin'
+  state.busy = {}
+  state.missionsConfig = { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'] }
+  state.missionPresets = presets.slice()
+  state.appliedMissionPresetId = 'user-1'
+  const btn = el('mission-preset-save')
+
+  const cancelPromise = P0._deleteMissionPreset('user-1', btn)
+  assert.strictEqual(el('p0-confirm-title').textContent, 'Удалить конфиг «Rush hour»?')
+  assert.strictEqual(el('p0-confirm-text').textContent, 'Конфиг «Rush hour» будет удалён.')
+  P0._closeConfirm(false)
+  await cancelPromise
+  assert.strictEqual(calls.length, 0, 'cancel does not DELETE')
+  assert.strictEqual(state.missionPresets.length, 3)
+  assert.strictEqual(state.appliedMissionPresetId, 'user-1')
+
+  const deletePromise = P0._deleteMissionPreset('user-1', btn)
+  P0._closeConfirm(true)
+  await deletePromise
+  const deleteCall = calls.find(function (c) { return c.options && c.options.method === 'DELETE' })
+  assert.ok(deleteCall, 'DELETE expected')
+  assert.strictEqual(deleteCall.path, '/api/p0/missions/presets/user-1')
+  assert.strictEqual(state.appliedMissionPresetId, '')
+  assert.strictEqual(state.missionPresets.length, 2)
+  assert.ok(state.missionPresets.every(function (item) { return item.id !== 'user-1' }))
+  assert.ok(el('mission-presets-note').textContent.includes('Конфиг удалён'))
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-ok')
+  assert.ok(el('mission-preset-cards').innerHTML.includes('builtin:speed'))
+  assert.ok(!el('mission-preset-cards').innerHTML.includes('user-1'))
+  assert.strictEqual(toasts[toasts.length - 1].type, 'success')
+
+  const builtinCalls = calls.length
+  await P0._deleteMissionPreset('builtin:speed', btn)
+  assert.strictEqual(calls.length, builtinCalls, 'builtin is not deleted')
+  assert.strictEqual(toasts[toasts.length - 1].type, 'error')
+  await P0._deleteMissionPreset('user-2', btn)
+  assert.strictEqual(calls.length, builtinCalls, 'non-deletable preset is not deleted')
+  assert.strictEqual(toasts[toasts.length - 1].type, 'error')
+
+  presets.push({ id: 'user-3', name: 'Temp', builtin: false, created_by: 'me',
+    can_delete: true, config: {} })
+  state.missionPresets = presets.slice()
+  deleteError = true
+  const failCalls = calls.length
+  const failPromise = P0._deleteMissionPreset('user-3', btn)
+  P0._closeConfirm(true)
+  await failPromise
+  assert.strictEqual(calls.length, failCalls + 1)
+  assert.ok(el('mission-presets-note').textContent.includes('Сбой удаления'))
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+  assert.ok(state.missionPresets.some(function (item) { return item.id === 'user-3' }))
+})().catch(function (err) {
   console.error(err)
   process.exit(1)
 })

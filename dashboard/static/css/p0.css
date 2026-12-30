@@ -1016,7 +1016,8 @@
 }
 
 /* Race config save field error */
-#race-preset-name-error { margin: 0 0 10px; }
+#race-preset-name-error,
+#mission-preset-name-error { margin: 0 0 10px; }
 .race-preset-empty {
   grid-column: 1 / -1;
   padding: 18px 16px;

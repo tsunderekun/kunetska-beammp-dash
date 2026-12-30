@@ -392,6 +392,11 @@ def _init_db(db_path):
               created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
               created_by TEXT NOT NULL, updated_by TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS mission_presets (
+              id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, config TEXT NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+              created_by TEXT NOT NULL, updated_by TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS race_events (
               id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
               starts_at INTEGER NOT NULL, preset_id INTEGER, format TEXT NOT NULL,

@@ -1,4 +1,5 @@
-"""P0 race configs: read-only built-ins plus user presets, apply and start APIs."""
+"""P0 race configs and mission configs: built-ins, user presets and apply APIs."""
+import copy
 import json
 import sqlite3
 import time
@@ -6,13 +7,203 @@ import time
 from flask import jsonify, session
 
 try:
+    from . import events_api
     from . import p0_core as core
     from . import p0_calendar as calendar
     from . import race_configs
 except ImportError:
+    import events_api
     import p0_core as core
     import p0_calendar as calendar
     import race_configs
+
+
+MISSION_BASE_CONFIG = {
+    'taxi_classes': ['passenger'],
+    'delivery_classes': ['pickup_van'],
+    'offer_timeout': 90,
+    'active_timeout': 1200,
+    'tariff_scale': 1.0,
+    'taxi_damage_limit': 50,
+    'harsh_cooldown': 2,
+    'loading_timeout': 45,
+    'trip_extra_time': 0,
+    'rating_window': 100,
+    'pickup_grace': 30,
+    'pickup_late_fee': 15,
+    'waiting_free_seconds': 10,
+    'waiting_pay_per_sec': 2,
+    'rating_bonus_max': 10,
+    'cargo_weight_bonus_max': 10,
+    'events_enabled': 0,
+    'no_show_chance': 10,
+    'address_change_chance': 15,
+    'multi_stop_enabled': 0,
+    'multi_stop_chance': 25,
+    'chaining_enabled': 0,
+}
+
+
+def _mission_builtin(identifier, name, name_en, **fields):
+    config = copy.deepcopy(MISSION_BASE_CONFIG)
+    config.update(copy.deepcopy(fields))
+    return {
+        'id': 'builtin:' + identifier,
+        'name': name,
+        'name_en': name_en,
+        'config': config,
+        'builtin': True,
+        'created_by': 'system',
+        'updated_by': 'system',
+        'updated_at': 0,
+    }
+
+
+MISSION_BUILTIN_PRESETS = [
+    _mission_builtin('standard', 'Стандарт', 'Standard'),
+    _mission_builtin(
+        'quick', 'Быстрая смена', 'Quick shift',
+        offer_timeout=45, active_timeout=600, loading_timeout=30,
+        pickup_grace=15, pickup_late_fee=25, waiting_free_seconds=5,
+        rating_window=50,
+    ),
+    _mission_builtin(
+        'relaxed', 'Спокойная работа', 'Relaxed work',
+        offer_timeout=150, active_timeout=2400, loading_timeout=90,
+        trip_extra_time=120, pickup_grace=60, pickup_late_fee=5,
+        waiting_free_seconds=20, waiting_pay_per_sec=1, rating_window=200,
+        rating_bonus_max=15, cargo_weight_bonus_max=15, harsh_cooldown=3,
+        taxi_damage_limit=60,
+    ),
+    _mission_builtin(
+        'events', 'События и цепочки', 'Events & chaining',
+        loading_timeout=60, events_enabled=1, no_show_chance=10,
+        address_change_chance=20, multi_stop_enabled=1, multi_stop_chance=25,
+        chaining_enabled=1,
+    ),
+    _mission_builtin(
+        'hardcore', 'Хардкор', 'Hardcore',
+        tariff_scale=0.8, taxi_damage_limit=35, harsh_cooldown=1,
+        offer_timeout=30, active_timeout=600, loading_timeout=25,
+        pickup_grace=10, pickup_late_fee=30, waiting_free_seconds=0,
+        waiting_pay_per_sec=1, rating_window=50, events_enabled=1,
+        no_show_chance=15, address_change_chance=25, multi_stop_enabled=1,
+        multi_stop_chance=30, chaining_enabled=0,
+    ),
+]
+
+
+def _mission_summary(config, lang):
+    merged = events_api.default_mission_config()
+    if isinstance(config, dict):
+        for key, value in config.items():
+            if key in merged and key != 'class_overrides':
+                merged[key] = value
+    scale = merged['tariff_scale']
+    if lang == 'ru':
+        parts = [
+            f"Оффер {merged['offer_timeout']} с",
+            f"заказ {merged['active_timeout']} с",
+            f"тариф ×{scale:g}",
+        ]
+        if merged['events_enabled']:
+            parts.append('события')
+        if merged['chaining_enabled']:
+            parts.append('цепочки')
+    else:
+        parts = [
+            f"Offer {merged['offer_timeout']}s",
+            f"active {merged['active_timeout']}s",
+            f"rate ×{scale:g}",
+        ]
+        if merged['events_enabled']:
+            parts.append('events')
+        if merged['chaining_enabled']:
+            parts.append('chaining')
+    return ' · '.join(parts)
+
+
+def _mission_summaries(config):
+    return _mission_summary(config, 'ru'), _mission_summary(config, 'en')
+
+
+def _mission_builtin_presets():
+    items = []
+    for item in MISSION_BUILTIN_PRESETS:
+        entry = copy.deepcopy(item)
+        entry['summary'], entry['summary_en'] = _mission_summaries(entry['config'])
+        items.append(entry)
+    return items
+
+
+def _mission_builtin_names_lower():
+    names = set()
+    for item in MISSION_BUILTIN_PRESETS:
+        names.add(item['name'].strip().casefold())
+        names.add(item['name_en'].strip().casefold())
+    return names
+
+
+def _mission_user_record(row):
+    raw = row['config']
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            raw = {}
+    try:
+        clean = events_api.normalize_mission_config(
+            raw if isinstance(raw, dict) else {},
+            base=events_api.default_mission_config())
+    except ValueError:
+        clean = raw if isinstance(raw, dict) else {}
+    summary, summary_en = _mission_summaries(clean)
+    return {
+        'id': int(row['id']),
+        'name': row['name'],
+        'name_en': row['name'],
+        'config': clean,
+        'builtin': False,
+        'created_by': row['created_by'],
+        'updated_by': row['updated_by'],
+        'updated_at': int(row['updated_at'] or 0),
+        'summary': summary,
+        'summary_en': summary_en,
+    }
+
+
+def _serialize_mission(record, username, role):
+    builtin = bool(record.get('builtin'))
+    admin = core.role_at_least(role, 'admin')
+    owner = record.get('created_by') == username
+    can_change = (not builtin) and (admin or owner)
+    summary = record.get('summary')
+    summary_en = record.get('summary_en')
+    if not summary or not summary_en:
+        summary, summary_en = _mission_summaries(record.get('config') or {})
+    return {
+        'id': record['id'] if builtin else int(record['id']),
+        'name': record['name'],
+        'name_en': record.get('name_en') or record['name'],
+        'config': record.get('config') or {},
+        'builtin': builtin,
+        'created_by': record.get('created_by') or 'system',
+        'updated_by': record.get('updated_by') or ('system' if builtin else ''),
+        'updated_at': 0 if builtin else int(record.get('updated_at') or 0),
+        'summary': summary,
+        'summary_en': summary_en,
+        'can_edit': can_change,
+        'can_delete': can_change,
+    }
+
+
+def _mission_preset_ref(record):
+    return {
+        'id': record['id'] if record.get('builtin') else int(record['id']),
+        'name': record['name'],
+        'builtin': bool(record.get('builtin')),
+        'config': record.get('config') or {},
+    }
 
 
 def _user_record(row):
@@ -90,6 +281,27 @@ def register_preset_routes(app, runtime):
         if error or record is None:
             return None, core._response_error('Preset not found', 404)
         return record, None
+
+    def resolve_mission_preset(reference):
+        text = str(reference)
+        if text.startswith('builtin:'):
+            for item in _mission_builtin_presets():
+                if item['id'] == text:
+                    return item, None
+            return None, core._response_error('Preset not found', 404)
+        try:
+            target = int(text)
+        except (TypeError, ValueError):
+            return None, core._response_error('Preset not found', 404)
+        if target < 1:
+            return None, core._response_error('Preset not found', 404)
+        with core._connect(db_path) as conn:
+            row = conn.execute(
+                'SELECT id,name,config,created_at,updated_at,created_by,updated_by '
+                'FROM mission_presets WHERE id=?', (target,)).fetchone()
+        if not row:
+            return None, core._response_error('Preset not found', 404)
+        return _mission_user_record(dict(row)), None
 
     @app.get('/api/p0/presets')
     @runtime.p0_endpoint
@@ -325,3 +537,172 @@ def register_preset_routes(app, runtime):
             return jsonify(result), status
         finally:
             calendar._CALENDAR_RUN_LOCK.release()
+
+    @app.get('/api/p0/missions/presets')
+    @runtime.p0_endpoint
+    def p0_mission_presets():
+        username = session['user']
+        with core._connect(db_path) as conn:
+            role = core._role(conn, username)
+            rows = [dict(row) for row in conn.execute(
+                'SELECT id,name,config,created_at,updated_at,created_by,updated_by '
+                'FROM mission_presets ORDER BY name COLLATE NOCASE, name')]
+        items = [_serialize_mission(item, username, role)
+                 for item in _mission_builtin_presets()]
+        for row in rows:
+            items.append(_serialize_mission(_mission_user_record(row), username, role))
+        return jsonify({'success': True, 'presets': items})
+
+    @app.post('/api/p0/missions/presets')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_mission_preset_save():
+        data = core._json_body()
+        try:
+            name = race_configs.validate_preset_name(data.get('name'))
+        except ValueError as exc:
+            return core._response_error(str(exc), 400)
+        try:
+            clean_config = events_api.normalize_mission_config(
+                data.get('config'), base=events_api.default_mission_config())
+        except ValueError as exc:
+            return core._response_error(str(exc), 400)
+        config_text = json.dumps(clean_config, ensure_ascii=False, separators=(',', ':'))
+        now = int(time.time())
+        username = session['user']
+        raw_id = data.get('id')
+        preset_id = None
+        if raw_id is not None:
+            if isinstance(raw_id, bool):
+                return core._response_error('Preset id is invalid', 400)
+            if isinstance(raw_id, str) and raw_id.strip().startswith('builtin:'):
+                return core._response_error('Built-in configs are read-only', 403)
+            if isinstance(raw_id, int):
+                preset_id = raw_id
+            elif isinstance(raw_id, str) and raw_id.strip().isdigit():
+                preset_id = int(raw_id.strip())
+            else:
+                return core._response_error('Preset id is invalid', 400)
+            if preset_id < 1:
+                return core._response_error('Preset id is invalid', 400)
+
+        builtin_names = _mission_builtin_names_lower()
+        folded = name.casefold()
+        updated_existing = False
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            role = core._role(conn, username)
+            admin = core.role_at_least(role, 'admin')
+            if folded in builtin_names:
+                return core._response_error(
+                    'A config with this name already exists (built-in)', 409)
+            if preset_id is not None:
+                existing = conn.execute(
+                    'SELECT id,name,created_by FROM mission_presets WHERE id=?',
+                    (preset_id,)).fetchone()
+                if not existing:
+                    return core._response_error('Preset not found', 404)
+                if not admin and existing['created_by'] != username:
+                    return core._response_error(
+                        'Only the owner or an admin can edit this config', 403)
+                conflict = conn.execute(
+                    'SELECT id FROM mission_presets WHERE lower(name)=lower(?) AND id<>?',
+                    (name, preset_id)).fetchone()
+                if conflict:
+                    return core._response_error(
+                        'A config with this name already exists', 409)
+                try:
+                    conn.execute(
+                        'UPDATE mission_presets SET name=?,config=?,updated_at=?,'
+                        'updated_by=? WHERE id=?',
+                        (name, config_text, now, username, preset_id))
+                except sqlite3.IntegrityError:
+                    return core._response_error(
+                        'A config with this name already exists', 409)
+                updated_existing = True
+            else:
+                existing = conn.execute(
+                    'SELECT id,name,created_by FROM mission_presets '
+                    'WHERE lower(name)=lower(?) ORDER BY id LIMIT 1',
+                    (name,)).fetchone()
+                if existing is not None:
+                    if existing['created_by'] != username:
+                        return core._response_error(
+                            'A config with this name already exists', 409)
+                    preset_id = int(existing['id'])
+                    try:
+                        conn.execute(
+                            'UPDATE mission_presets SET name=?,config=?,updated_at=?,'
+                            'updated_by=? WHERE id=?',
+                            (name, config_text, now, username, preset_id))
+                    except sqlite3.IntegrityError:
+                        return core._response_error(
+                            'A config with this name already exists', 409)
+                    updated_existing = True
+                else:
+                    try:
+                        cursor = conn.execute(
+                            'INSERT INTO mission_presets(name,config,created_at,'
+                            'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?)',
+                            (name, config_text, now, now, username, username))
+                    except sqlite3.IntegrityError:
+                        return core._response_error(
+                            'A config with this name already exists', 409)
+                    preset_id = cursor.lastrowid
+            row = conn.execute(
+                'SELECT id,name,config,created_at,updated_at,created_by,updated_by '
+                'FROM mission_presets WHERE id=?', (preset_id,)).fetchone()
+            core._audit(conn, username, 'mission.preset.save', {
+                'id': int(row['id']), 'name': row['name'],
+            })
+        preset = _serialize_mission(
+            _mission_user_record(dict(row)), username, role)
+        return jsonify({'success': True, 'preset': preset}), (
+            200 if updated_existing else 201)
+
+    @app.delete('/api/p0/missions/presets/<preset_id>')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_mission_preset_delete(preset_id):
+        if isinstance(preset_id, str) and preset_id.startswith('builtin:'):
+            return core._response_error('Built-in configs are read-only', 403)
+        try:
+            target = int(preset_id)
+        except (TypeError, ValueError):
+            return core._response_error('Preset not found', 404)
+        if target < 1:
+            return core._response_error('Preset not found', 404)
+        username = session['user']
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            row = conn.execute(
+                'SELECT id,name,created_by FROM mission_presets WHERE id=?',
+                (target,)).fetchone()
+            if not row:
+                return core._response_error('Preset not found', 404)
+            role = core._role(conn, username)
+            if not core.role_at_least(role, 'admin') and row['created_by'] != username:
+                return core._response_error(
+                    'Only the owner or an admin can delete this config', 403)
+            conn.execute('DELETE FROM mission_presets WHERE id=?', (target,))
+            core._audit(conn, username, 'mission.preset.delete', {
+                'id': target, 'name': row['name'],
+            })
+        return jsonify({'success': True, 'id': target})
+
+    @app.post('/api/p0/missions/presets/<preset_id>/apply')
+    @runtime.p0_endpoint(mutate=True)
+    def p0_mission_preset_apply(preset_id):
+        username = session['user']
+        record, error = resolve_mission_preset(preset_id)
+        if error:
+            return error
+        with events_api._EVENTS_POOL_LOCK:
+            saved = events_api.save_mission_config(record['config'])
+        with core._DB_LOCK, core._connect(db_path) as conn:
+            core._audit(conn, username, 'mission.preset.apply', {
+                'id': record['id'], 'name': record['name'],
+                'result': 'applied',
+            })
+        payload = events_api.mission_config_payload(saved)
+        return jsonify({
+            'success': True,
+            'preset': _mission_preset_ref(record),
+            **payload,
+        }), 200

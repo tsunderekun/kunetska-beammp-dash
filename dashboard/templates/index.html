@@ -1730,6 +1730,26 @@
           </div>
         </div>
         <p class="p0-hint" data-i18n="Соло-миссии: такси и доставка">Соло-миссии: такси и доставка</p>
+        <div class="card race-presets-card" id="mission-preset-panel">
+          <div class="race-preset-header">
+            <div>
+              <div class="race-preset-heading" data-i18n="Конфиги работы">Конфиги работы</div>
+              <p class="race-preset-subtitle" data-i18n="Встроенные и свои конфиги: классы машин, тарифы, штрафы, таймеры, события и цепочки. Примените конфиг — он сразу сохранится в настройках работы.">Встроенные и свои конфиги: классы машин, тарифы, штрафы, таймеры, события и цепочки. Примените конфиг — он сразу сохранится в настройках работы.</p>
+            </div>
+          </div>
+          <div class="race-preset-save">
+            <label class="p0-field race-preset-name-field" for="mission-preset-name-input">
+              <span data-i18n="Название конфига">Название конфига</span>
+              <input type="text" id="mission-preset-name-input" class="input-field" maxlength="80" placeholder="Название конфига" autocomplete="off">
+            </label>
+            <button type="button" class="btn btn-primary" id="mission-preset-save" data-p0-min-role="operator" disabled data-i18n="Сохранить текущий конфиг">Сохранить текущий конфиг</button>
+          </div>
+          <div id="mission-preset-name-error" class="p0-field-error" role="alert" hidden></div>
+          <div id="mission-preset-cards" class="race-preset-cards" data-i18n-skip>
+            <div class="race-preset-empty">Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.</div>
+          </div>
+          <p id="mission-presets-note" class="p0-note" hidden></p>
+        </div>
         <div class="card" id="p0-missions-settings">
           <div class="card-title"><span data-i18n="Настройки работы">Настройки работы</span></div>
           <div class="p0-readonly-banner" id="p0-missions-config-readonly" role="status" hidden data-i18n="Только просмотр: роли viewer недоступно изменение настроек работы.">Только просмотр: роли viewer недоступно изменение настроек работы.</div>
