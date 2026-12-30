@@ -1953,6 +1953,14 @@
   transform: translateY(-8px);
 }
 
+/* Work screen: local driver radio controls (no server sync). */
+.km-radio { display: flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem 0.35rem; }
+.km-radio-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 0.35rem; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: #f0f0f0; font: inherit; font-size: 0.78rem; font-weight: 700; line-height: 1; cursor: pointer; pointer-events: auto; }
+.km-radio-btn:active { transform: scale(0.97); }
+.km-radio-btn:focus-visible { outline: 2px solid #ffa64d; outline-offset: 2px; }
+.km-radio-label { margin-left: auto; font-size: 0.7rem; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) { .km-radio-btn:hover { background: rgba(255, 255, 255, 0.16); color: #ffb380; } }
+
 /* ===== Header controls ===== */
 .kl-head-right {
   display: flex;

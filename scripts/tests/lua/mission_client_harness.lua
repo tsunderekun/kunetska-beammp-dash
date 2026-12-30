@@ -197,6 +197,7 @@ _G.gameplay_rawPois = nil
 local M = dofile("plugins/client/KunetskaEvents/lua/ge/extensions/kunetskaEvents.lua")
 
 -- ---------- helpers ----------
+local vehicleCommands = {}
 local function makeVehicle(opts)
   opts = opts or {}
   local v = {
@@ -214,7 +215,27 @@ local function makeVehicle(opts)
   function v:getDirectionVector() return vec(0, 1, 0) end
   function v:getSectionDamageSum() return self.sectionDamage end
   function v:getDeformation() return self.deformation or 0 end
+  function v:queueLuaCommand(cmd) vehicleCommands[#vehicleCommands + 1] = tostring(cmd) end
   return v
+end
+
+local function runDoorCommand(cmd, names)
+  local calls = {}
+  local list = {}
+  for _, name in ipairs(names or {}) do
+    list[#list + 1] = {
+      name = name,
+      detachGroup = function() calls[#calls + 1] = tostring(name) .. ":detach" end,
+      tryAttachGroupImpulse = function() calls[#calls + 1] = tostring(name) .. ":attach" end,
+    }
+  end
+  local env = { controller = { getControllersByType = function() return list end } }
+  setmetatable(env, { __index = _G })
+  local chunk, err = load(cmd, "missionDoorCmd", "t", env)
+  if not chunk then return nil, err end
+  local ok, runErr = pcall(chunk)
+  if not ok then return nil, runErr end
+  return calls
 end
 
 local function resetState()
@@ -224,6 +245,7 @@ local function resetState()
   guiEvents = {}
   logs = {}
   vehicleActions = {}
+  vehicleCommands = {}
   setPaths = {}
   setPathCalls = {}
   seatLogs.setCalls = {}
@@ -624,16 +646,42 @@ do
   M._missionTick(0.1)
   fakeClock = 42.1
   M._missionTick(0.1)
-  local openActions, closeActions = 0, 0
-  for _, a in ipairs(vehicleActions) do
-    if a == "latchesOpen" then openActions = openActions + 1 end
-    if a == "latchesClose" then closeActions = closeActions + 1 end
-  end
   local doorEvents = sentData("ke_mission_door")
+  local taxiControllers = { "door_FL_coupler", "door_FR_coupler", "door_RR_coupler", "door_RL_coupler", "hoodLatchCoupler", "trunkCoupler" }
+  local openCalls = runDoorCommand(vehicleCommands[1] or "", taxiControllers)
+  local closeCalls = runDoorCommand(vehicleCommands[2] or "", taxiControllers)
   report("doors_open_then_close_once",
-    openActions == 1 and closeActions == 1 and earlyClose == 0
+    #vehicleCommands == 2 and openCalls and closeCalls
+      and #openCalls == 1 and openCalls[1] == "door_FR_coupler:detach"
+      and #closeCalls == 1 and closeCalls[1] == "door_FR_coupler:attach"
+      and #vehicleActions == 0 and earlyClose == 0
       and #doorEvents == 2 and doorEvents[1] == "open" and doorEvents[2] == "close",
-    table.concat(doorEvents, ",") .. " actions=" .. table.concat(vehicleActions, ","))
+    table.concat(doorEvents, ",") .. " open=" .. tostring(openCalls and openCalls[1]))
+
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  M.onMission("start|delivery|cargo|Cargo|100|200|5")
+  M.onMission("prompt|wait_loading")
+  fakeClock = 50
+  M._missionTick(0.1)
+  local vanControllers = { "door_FR_coupler", "door_FL_coupler", "hoodLatchCoupler",
+    "barndoor_R_coupler", "barndoor_L_coupler", "sidedoor_F_coupler" }
+  local cargoCalls = runDoorCommand(vehicleCommands[1] or "", vanControllers)
+  local cargoOk = cargoCalls and #cargoCalls == 2
+  if cargoOk then
+    table.sort(cargoCalls)
+    cargoOk = cargoCalls[1] == "barndoor_L_coupler:detach"
+      and cargoCalls[2] == "barndoor_R_coupler:detach"
+  end
+  local twoDoorCalls = runDoorCommand(M._missionDoorLua("taxi", "open"),
+    { "door_L_coupler", "door_R_coupler", "hoodLatchCoupler", "tailgateCoupler" })
+  local emptyCalls = runDoorCommand(M._missionDoorLua("taxi", "open"), {})
+  report("door_targets_expected_parts_only",
+    cargoOk and twoDoorCalls and #twoDoorCalls == 1
+      and twoDoorCalls[1] == "door_R_coupler:detach"
+      and emptyCalls and #emptyCalls == 0,
+    "cargo=" .. tostring(cargoCalls and table.concat(cargoCalls, ","))
+      .. " twoDoor=" .. tostring(twoDoorCalls and table.concat(twoDoorCalls, ",")))
 
   resetState()
   vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
@@ -965,6 +1013,30 @@ do
     M._mission.active == false and M._mission.passengerDummy == nil
       and #seatLogs.clearCalls >= 1 and M._markerState.mission == nil,
     "active=" .. tostring(M._mission.active) .. " clears=" .. tostring(#seatLogs.clearCalls))
+end
+
+-- ===========================================================================
+-- 7. Driver radio bridge returns the same race playlist, locally only
+-- ===========================================================================
+do
+  local originalFS = _G.FS
+  _G.FS = {
+    findFiles = function(self, dir, ext)
+      if ext == "*.ogg" then return { "art/sound/race/radio_a.ogg" } end
+      return {}
+    end,
+  }
+  local before = #guiEvents
+  local count = ke_radio_request()
+  _G.FS = originalFS
+  local ev = guiEvents[before + 1]
+  report("radio_bridge_returns_same_playlist",
+    count == 1 and ev and ev.name == "KunetskaMusic" and ev.payload
+      and ev.payload.action == "radio" and type(ev.payload.tracks) == "table"
+      and #ev.payload.tracks == 1 and ev.payload.tracks[1] == "/art/sound/race/radio_a.ogg"
+      and #sent == 0,
+    "count=" .. tostring(count) .. " event=" .. tostring(ev and ev.name)
+      .. " action=" .. tostring(ev and ev.payload and ev.payload.action))
 end
 
 _G.results_text = table.concat(results, "\n")

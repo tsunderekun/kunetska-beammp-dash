@@ -40,6 +40,7 @@ EXPECTED = [
     'PASS arrival_sent_once_then_retried_after_2_5s',
     'PASS arrival_requires_stopped_car',
     'PASS doors_open_then_close_once',
+    'PASS door_targets_expected_parts_only',
     'PASS door_close_retried_on_wait_loading',
     'PASS harsh_sends_flag_and_rate_limit',
     'PASS harsh_ignores_hitch_and_teleport',
@@ -59,6 +60,7 @@ EXPECTED = [
     'PASS modules_missions_on_restores_flag_and_bridge',
     'PASS on_stop_keeps_mission_and_restores_gps',
     'PASS client_end_mission_resets_and_clears_dummy',
+    'PASS radio_bridge_returns_same_playlist',
 ]
 
 

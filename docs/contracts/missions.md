@@ -94,7 +94,7 @@ ke_mission_profile_request  (без payload)
 
 ## Двери, пассажир и маркер
 
-Цикл дверей/багажника выполняет сам мод: `latchesOpen`/`latchesClose` через `core_vehicleBridge.executeAction`, если API доступно; иначе анимации нет (фоллбек). Клиент ждёт 1.8 с перед `ke_mission_door|close`, сервер требует не менее 1 с между `open` и `close`.
+Цикл дверей/багажника выполняет сам мод через `advancedCouplerControl`: `queueLuaCommand` вызывает `detachGroup()` для выбранных контроллеров (такси — передняя правая дверь; доставка — `trunk`/`tailgate`/`barndoor`/`reardoor`/`sidedoor`) и `tryAttachGroupImpulse()` для закрытия; капот и лишние двери не открываются. Если подходящего контроллера нет, конкретная дверь не открывается (общий `latchesOpen` не используется). Клиент ждёт 1.8 с перед `ke_mission_door|close`, сервер требует не менее 1 с между `open` и `close`.
 
 В такси на пассажирское место садится манекен через `gameplay_seatOccupants.setDummyOccupant` (BeamNG 0.40+); без API миссия продолжается без манекена. Маркер цели — нативный `ringMarker` (как финиш в заездах), при недоступности модуля или выключенных маркерах используется debug-луч. GPS ведёт к текущей цели через `core_groundMarkers.setPath`.
 

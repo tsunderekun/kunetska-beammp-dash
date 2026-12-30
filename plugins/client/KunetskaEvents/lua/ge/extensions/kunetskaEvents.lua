@@ -744,6 +744,30 @@ function ke_musicHudReady()
 end
 M.ke_musicHudReady = ke_musicHudReady
 
+-- Driver radio: local-only playback controls use the same race playlist.
+-- This bridge only hands the current track list to the HUD; nothing is sent
+-- to the server and no other player is synchronised.
+function ke_radio_request()
+    local tracks = {}
+    local ok, files = pcall(function() return M._audio.getRaceMusicFiles(true) end)
+    if ok and type(files) == "table" then
+        for _, path in ipairs(files) do
+            local p = tostring(path or "")
+            if p ~= "" then
+                if p:sub(1, 1) ~= "/" then p = "/" .. p end
+                tracks[#tracks + 1] = p
+            end
+        end
+    end
+    pcall(function()
+        if guihooks and guihooks.trigger then
+            guihooks.trigger("KunetskaMusic", { action = "radio", tracks = tracks })
+        end
+    end)
+    return #tracks
+end
+M.ke_radio_request = ke_radio_request
+
 M._audio.onMusicSeed = function(raw)
     local seed = tonumber(raw)
     if not seed then return end
@@ -10234,6 +10258,60 @@ function M.onMission(raw)
         M._missionPickRoadPoint(p[2] or "pickup", p[3], p[4], p[5], p[6], p[7])
     end
 end
+M._missionDoorLua = function(mode, action)
+    local delivery = mode == "delivery"
+    local fn = action == "open" and "detachGroup" or "tryAttachGroupImpulse"
+    return string.format([[
+local function missionDoorPick(delivery)
+  local groups = {}
+  if controller and controller.getControllersByType then
+    for _, c in pairs(controller.getControllersByType("advancedCouplerControl") or {}) do
+      if type(c) == "table" and type(c.name) == "string" then groups[#groups + 1] = c end
+    end
+  end
+  local function lowName(c) return tostring(c.name or ""):lower() end
+  local function pick(patterns)
+    local out = {}
+    for _, pattern in ipairs(patterns) do
+      for _, c in ipairs(groups) do
+        if lowName(c):find(pattern, 1, true) then out[#out + 1] = c end
+      end
+      if #out > 0 then return out end
+    end
+    return out
+  end
+  if delivery then
+    local out = pick({ "trunk", "tailgate", "barndoor", "reardoor", "liftgate", "boot", "cargo", "sidedoor_f", "sidedoor" })
+    if #out > 0 then return out end
+  end
+  local passenger = pick({ "door_fr", "passenger", "door_r_coupler", "door_right", "door_rr" })
+  if #passenger > 0 then return passenger end
+  local out = {}
+  for _, c in ipairs(groups) do
+    local name = lowName(c)
+    if name:find("door", 1, true) and not name:find("hood", 1, true)
+        and not name:find("fl", 1, true) and not name:find("rl", 1, true)
+        and not name:find("left", 1, true) and not name:find("driver", 1, true) then
+      out[#out + 1] = c
+      break
+    end
+  end
+  return out
+end
+for _, c in ipairs(missionDoorPick(%s)) do
+  if c.%s then c.%s() end
+end
+]], tostring(delivery), fn, fn)
+end
+
+M._missionDoorsAction = function(veh, mode, action)
+    if not veh or not veh.queueLuaCommand then return false end
+    local ok = pcall(function()
+        veh:queueLuaCommand(M._missionDoorLua(mode, action))
+    end)
+    return ok
+end
+
 M._missionTick = function(dt)
     if M.modulesMissions == false then return end
     local m = M._mission
@@ -10354,31 +10432,21 @@ M._missionTick = function(dt)
         m.damage = dmg
     end
 
-    -- 4. Door cycle while loading/unloading: physically open the latches
-    -- (BeamNG's latchesOpen/latchesClose actions) and tell the server.
-    -- Known issue (noted 2026-12-30): latchesOpen opens the hood/trunk on some
-    -- cars instead of the passenger door; a per-car door/trunk part animation
-    -- is still to be done.
+    -- 4. Door cycle while loading/unloading: open only the passenger door for
+    -- taxi or the trunk/cargo door for delivery via targeted
+    -- advancedCouplerControl groups, then tell the server.
     if m.stage == "loading" or m.stage == "unloading" then
         if not m.doorStartedAt then
             m.doorStartedAt = now
             m.doorOpenSent = false
             m.doorCloseSent = false
-            pcall(function()
-                if core_vehicleBridge and core_vehicleBridge.executeAction then
-                    core_vehicleBridge.executeAction(veh, "latchesOpen")
-                end
-            end)
+            M._missionDoorsAction(veh, m.format, "open")
             pcall(TriggerServerEvent, "ke_mission_door", "open")
         end
         local elapsed = now - m.doorStartedAt
         if not m.doorCloseSent and elapsed >= 1.8 then
             m.doorCloseSent = true
-            pcall(function()
-                if core_vehicleBridge and core_vehicleBridge.executeAction then
-                    core_vehicleBridge.executeAction(veh, "latchesClose")
-                end
-            end)
+            M._missionDoorsAction(veh, m.format, "close")
             pcall(TriggerServerEvent, "ke_mission_door", "close")
         end
     end

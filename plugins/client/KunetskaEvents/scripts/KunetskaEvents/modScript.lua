@@ -9,6 +9,7 @@ if not ke_uiGetSphereVolume then function ke_uiGetSphereVolume() return 1.0 end 
 if not ke_uiSetSphereVolume then function ke_uiSetSphereVolume(value) end end
 if not ke_rouletteDone then function ke_rouletteDone() end end
 if not ke_musicHudReady then function ke_musicHudReady() end end
+if not ke_radio_request then function ke_radio_request() return false end end
 if not ke_use_boost then function ke_use_boost() end end
 if not ke_recover_car then function ke_recover_car() end end
 if not ke_proposal_configs_request then function ke_proposal_configs_request() return { configs = {} } end end

@@ -14,6 +14,8 @@ const musicNoTracks = ref(false)
 // Autoplay policy hint: shown only while the browser refuses to start the
 // soundtrack before the first gesture. It never blocks game input.
 const musicHintVisible = ref(false)
+const radioAvailable = ref(false)
+const radioPlaying = ref(false)
 
 // Local mirror of what the race soundtrack should sound like. Lua is the
 // source of truth (it persists the volume) and pushes it through KunetskaMusic,
@@ -42,7 +44,12 @@ let musicNeedsGesture = false
 let musicGestureArmed = false
 // The src whose failure was already handled, so a play() rejection and the
 // element's own error event cannot skip two tracks for one bad file.
+// Only the race soundtrack uses a server-seeded order; driver radio is a local
+// playlist handed over by Lua on demand and never syncs with other players.
 let musicSkippedSrc = ''
+let radioMode = false
+let radioTracks = []
+let pendingRadioStart = false
 
 function resetMusicRetries() {
   // A late extension load (or a fresh KunetskaMusic start) proves the music
@@ -78,6 +85,7 @@ function loadMusicState() {
     }
     musicRetry = 0
     musicNoTracks.value = false
+    engineLua('ke_radio_request()')
     engineLua('ke_uiGetMusicVolume()', (vol) => {
       const volume = Number(vol)
       if (Number.isFinite(volume)) {
@@ -278,6 +286,83 @@ function onMusicPlaying() {
   // The element confirms audible playback: the gesture hint is obsolete.
   musicNeedsGesture = false
   setMusicHint(false)
+  if (radioMode) radioPlaying.value = true
+}
+
+function requestRadioTracks() {
+  engineLua('ke_radio_request()')
+}
+
+function startRadio(index = 0) {
+  if (!radioTracks.length) return false
+  stopRaceMusic()
+  radioMode = true
+  musicSignature = 'radio|' + radioTracks.join('|')
+  musicTracks = radioTracks.slice()
+  musicFailStreak = 0
+  radioPlaying.value = true
+  playMusicTrack(Number.isFinite(index) ? index : 0)
+  return true
+}
+
+function toggleRadio() {
+  if (radioMode && musicPlayer) {
+    if (musicPlayer.paused) {
+      radioPlaying.value = true
+      startMusicPlayback()
+    } else {
+      radioPlaying.value = false
+      try { musicPlayer.pause() } catch (err) {}
+    }
+    return
+  }
+  if (!radioTracks.length) {
+    pendingRadioStart = true
+    radioPlaying.value = true
+    requestRadioTracks()
+    return
+  }
+  radioPlaying.value = true
+  startRadio(musicIndex >= 0 ? musicIndex : 0)
+}
+
+function radioStep(delta) {
+  if (!radioTracks.length) {
+    pendingRadioStart = true
+    radioPlaying.value = true
+    requestRadioTracks()
+    return
+  }
+  if (!radioMode) {
+    radioPlaying.value = true
+    const total = radioTracks.length
+    startRadio(delta < 0 ? total - 1 : (total > 1 ? 1 : 0))
+    return
+  }
+  if (!musicTracks.length || !musicPlayer) {
+    radioPlaying.value = true
+    startRadio(0)
+    return
+  }
+  radioPlaying.value = true
+  playMusicTrack(musicIndex + delta)
+}
+
+function applyRadioEvent(payload) {
+  if (!payload || typeof payload !== 'object') return
+  radioTracks = Array.isArray(payload.tracks)
+    ? payload.tracks.map(track => String(track ?? '').trim()).filter(Boolean)
+    : []
+  radioAvailable.value = radioTracks.length > 0
+  if (pendingRadioStart) {
+    pendingRadioStart = false
+    if (radioTracks.length) {
+      radioPlaying.value = true
+      startRadio(0)
+    } else {
+      radioPlaying.value = false
+    }
+  }
 }
 
 function armMusicGesture() {
@@ -434,6 +519,8 @@ function playMusicTrack(index) {
 function stopRaceMusic() {
   // Invalidate every in-flight load before tearing the element down.
   musicLoadSeq += 1
+  radioMode = false
+  radioPlaying.value = false
   if (musicXhr) {
     try {
       musicXhr.abort()
@@ -481,6 +568,8 @@ function startRaceMusic(payload) {
     return
   }
 
+  radioMode = false
+  radioPlaying.value = false
   readMusicGain(payload)
   if (musicAvailable.value === false) musicAvailable.value = true
   musicNoTracks.value = false
@@ -507,6 +596,7 @@ function startRaceMusic(payload) {
 function onMusicEnded() {
   if (!musicTracks.length) return
   // Wrap at the end of the list, so a single track loops on itself.
+  if (radioMode) radioPlaying.value = true
   playMusicTrack(musicIndex + 1)
 }
 
@@ -538,6 +628,9 @@ function applyMusicEvent(payload) {
     }
     case 'stop':
       stopRaceMusic()
+      break
+    case 'radio':
+      applyRadioEvent(payload)
       break
     case 'empty':
       // Lua rescanned and the optional playlist is gone: drop the player and
@@ -579,6 +672,9 @@ function initRaceMusic() {
 
 function disposeRaceMusic() {
   stopRaceMusic()
+  radioTracks = []
+  radioAvailable.value = false
+  pendingRadioStart = false
   if (musicPlayer) {
     musicPlayer.removeEventListener('ended', onMusicEnded)
     musicPlayer.removeEventListener('error', onMusicError)
@@ -587,13 +683,14 @@ function disposeRaceMusic() {
   musicPlayer = null
 }
 
-  return { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, musicGain,
-    musicRetry, musicRetryTimer, musicPlayer, musicTracks, musicIndex, musicSignature,
+  return { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, radioAvailable, radioPlaying,
+    musicGain, musicRetry, musicRetryTimer, musicPlayer, musicTracks, musicIndex, musicSignature,
     musicBlobUrl, musicXhr, musicLoadSeq, musicFailStreak, musicNeedsGesture, musicGestureArmed,
     musicSkippedSrc, resetMusicRetries, loadMusicState, setMusicHint, onMusicHintClick,
     onMusicVolume, toggleMusicMute, clamp01, applyMusicGain, readMusicGain, syncMusicHud,
     revokeMusicBlob, musicPathCandidates, musicBlobType, startMusicPlayback, onMusicGesture,
     onMusicPlaying, armMusicGesture, disarmMusicGesture, attachMusicBuffer, skipMusicTrack,
     loadMusicTrack, playMusicTrack, stopRaceMusic, startRaceMusic, onMusicEnded, onMusicError,
+    requestRadioTracks, startRadio, toggleRadio, radioStep, applyRadioEvent,
     applyMusicEvent, initRaceMusic, disposeRaceMusic }
 }

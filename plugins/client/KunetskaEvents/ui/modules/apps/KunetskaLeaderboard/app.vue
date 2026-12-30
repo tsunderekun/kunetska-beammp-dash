@@ -133,6 +133,12 @@
 
     <!-- Screen: Work (solo taxi/delivery missions). -->
     <div v-if="hudScreen === 'work'" class="kl-screen kl-screen--work">
+      <div v-if="modulesMissions && radioAvailable" class="km-radio" role="group" :aria-label="t('Радио водителя', 'Driver radio')">
+        <button type="button" class="km-radio-btn" :aria-label="t('Предыдущий трек', 'Previous track')" :title="t('Предыдущий трек', 'Previous track')" @click="radioStep(-1)">‹</button>
+        <button type="button" class="km-radio-btn" :aria-label="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" :title="radioPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')" :aria-pressed="radioPlaying" @click="toggleRadio">{{ radioPlaying ? '⏸' : '▶' }}</button>
+        <button type="button" class="km-radio-btn" :aria-label="t('Следующий трек', 'Next track')" :title="t('Следующий трек', 'Next track')" @click="radioStep(1)">›</button>
+        <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span>
+      </div>
       <div class="kl-work-content">
         <template v-if="modulesMissions && offersOpen && offersList.length > 0">
           <div class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
@@ -1010,23 +1016,18 @@ const { mode, phase, raceFormat, elapsed, players, recoverCooldown, intro, intro
   countdownVisible, resultVisible, isDerby, rowModeClass, modeLabel, formatLabel, headerTitle, trackName, phaseLabel,
   emptyLabel, proposeVisible, isCountdownGo, dragCountdown, resultFooter, applyRaceFormat,
   applyRaceTrack, fmtTime, fmtDist, fmtScore, fmtPenalty, rowClass } = state
-const { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, resetMusicRetries,
+const { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, radioAvailable, radioPlaying, resetMusicRetries,
   loadMusicState, onMusicHintClick, onMusicVolume, toggleMusicMute, applyMusicEvent, initRaceMusic,
-  disposeRaceMusic } = music
-
+  disposeRaceMusic, toggleRadio, radioStep } = music
 const { sphereVolume, loadSphereVolume, reloadSphereVolume, onSphereVolumeInput,
   clearSphereRetry } = sounds
-
 const { rouletteVisible, rouletteStage, rouletteDone, rouletteModel, rouletteConfig, rouletteColor,
   mysteryVisible, mysteryLabel, mysteryDurationMs, mysteryRunId, rouletteColorLabel,
   clearRouletteTimers, hideRoulette, applyRoulette, clearMysteryTimers, hideMystery, applyMystery } = effects
-
 const { boostVisible, boostCharges, boostMax, boostLevel, boostBarPct, applyBoost, useBoost,
   clearRecoverTimer, resetBoostPanel, clearRecoverCooldown, useRecover } = boost
-
 const { abilityList, abilitiesVisible, abilityTone, abilityCoolPct, abilityTitle, hideAbilities,
   applyAbilities, useAbility } = abilities
-
 const { fairnessResets, fairnessLimit, fairnessNotice, fairnessViolation, fairnessViolationText,
   fairnessViolationTitle, resetFairnessHud, resetFairnessViolation, applyFairnessViolation,
   applyFairnessReset } = fairness
