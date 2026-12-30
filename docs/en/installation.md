@@ -65,7 +65,7 @@ The installer copies code over the old directory and does not delete accumulated
 
 | Path | What is there |
 |---|---|
-| `DASHBOARD_DIR/data/kunetska.db` | SQLite: race history, solo mission results (`mission_results`), profiles, seasons, presets, calendar, roles and audit |
+| `DASHBOARD_DIR/data/kunetska.db` | SQLite: race history, solo mission results (`mission_results`), profiles, seasons, race and Work presets (`mission_presets`), calendar, roles and audit |
 | `DASHBOARD_DIR/backups/` | archives of `ServerConfig.toml` and `Resources/Server`; automatic copies taken before a restart carry an `auto` marker in the name, the five newest are kept |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | manual snapshots of `main.lua`, `modules.json`, `settings.txt` and the client zip |
 | `DASHBOARD_DIR/data/audio/` | uploaded music files and `manifest.json` |

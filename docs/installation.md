@@ -65,7 +65,7 @@ BEAMMP_AUTH_KEY="твой_ключ_с_keymaster" WITH_DASHBOARD=1 \
 
 | Путь | Что там |
 |---|---|
-| `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, результаты соло-миссий (`mission_results`), профили, сезоны, пресеты, календарь, роли и аудит |
+| `DASHBOARD_DIR/data/kunetska.db` | SQLite: история заездов, результаты соло-миссий (`mission_results`), профили, сезоны, пресеты заездов и работы (`mission_presets`), календарь, роли и аудит |
 | `DASHBOARD_DIR/backups/` | архивы `ServerConfig.toml` и `Resources/Server`; автоматические копии перед рестартом помечены `auto` в имени, хранятся пять последних |
 | `DASHBOARD_DIR/data/bundle_snapshots/` | ручные снимки `main.lua`, `modules.json`, `settings.txt` и клиентского zip |
 | `DASHBOARD_DIR/data/audio/` | загруженные треки и `manifest.json` |
