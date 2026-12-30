@@ -18,6 +18,7 @@ For the project history see [CHANGELOG.md](../CHANGELOG.md). Contribution and se
 | [In-game commands](en/commands.md) | [Команды в игре](commands.md) | Chat commands for races and duels |
 | [Notifications](en/notifications.md) | [Уведомления](notifications.md) | Generic webhook, Discord, Telegram, race fields, proxy and limits |
 | [Roadmap](en/roadmap.md) | [Планы](roadmap.md) | P0–P3: own stack, priorities and what we do not build |
+| [Taxi algorithms and reference](en/taxi-algorithms.md) | [Алгоритмы такси и референс](taxi-algorithms.md) | Real taxi app mechanics vs our missions; TaxiDriver Reloaded UX notes |
 
 ## Development and QA
 

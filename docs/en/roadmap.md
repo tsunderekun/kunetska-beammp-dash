@@ -91,10 +91,13 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel; an abnormal-completion reason is shown; delivery damage no longer aborts the order (payment drops proportionally to damage); Work settings in the panel — vehicle classes for taxi/delivery, offer and active mission timeouts, manual mod vehicle class overrides (plus a `Van`/`Фургон` → `pickup_van` heuristic); shared server customer base and order market; route library `runtime/mission_routes.txt` with reuse and deduplication; gradual offers (one by one, up to three); an offer already contains pickup + dropoff, POI labels, route distance, ETA, fixed fare and urgency; urgent orders (purple label and lightning, ×1.1–2.0 coefficient, shorter wait and trip limit); client wait timer and trip timer (early finish gives up to +15% score, lateness penalises score down to −50% and takes 1–2★); fixed fare over the full route and tariff; client satisfaction indicator (stars = satisfaction = fare multiplier); penalties for damage and harsh driving (stars/cargo condition); local driver radio over the race music (‹ / ▶⏸ / ›, no sync with other players); targeted door/trunk opening via `advancedCouplerControl`.
 
+Research into real taxi app algorithms and the TaxiDriver Reloaded UX reference (without using its code/assets): [taxi-algorithms.md](taxi-algorithms.md).
+
 Planned:
 - Extend Work settings in the panel: tariffs, penalties and the new timers (driver wait, order completion).
-- Refine the penalty system for careless driving and vehicle damage (basic penalties through stars and cargo condition are in place).
-- Deepen the analysis of real taxi-app algorithms (order distribution, rating, waiting) and pick extra mechanics for the game experience.
+- Rolling rating window (last 100–300 orders), review history with reasons and penalty breakdown in the HUD/panel.
+- Paid waiting after arrival, client no-show, acceptance/cancellation rate and dispatch priority.
+- Optional multi-stop rides, order chaining and rare events (no-show, address change) as toggleable settings.
 
 ## What we do not do
 

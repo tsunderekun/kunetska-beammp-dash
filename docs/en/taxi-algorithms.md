@@ -1,0 +1,65 @@
+# Taxi app algorithms and the TaxiDriver Reloaded UX reference
+
+Updated: 2026-12-30.
+
+## Scope and sources
+
+The goal is to compare our solo mission model with how real taxi marketplaces work and decide what fits the game. Only public descriptions and documentation were used; TaxiDriver Reloaded code and assets were not opened and were not used as a codebase.
+
+- **Yandex.Taxi / Yandex Pro:** buffered (batched) order dispatching and maximising completed orders; route ETA rather than straight-line distance; driver priority and priority-point losses for cancellations/skips; rating over the last 300 reviews with unfair reviews filtered out; free and paid waiting, the "arrived" status; order chaining before the current ride ends; rider trip index.
+- **Uber:** batched matching optimising total pickup time; surge pricing driven by local supply/demand imbalance; acceptance and cancellation rates over the last 100 requests; a Wait Time fee after a grace period (2–15 minutes depending on product); driver rating over the last 500 ratings with exclusions; cancellation and no-show rules.
+- **Bolt:** fare estimate as base fare + minute rate + kilometre rate + dynamic pricing; the price is shown before ordering for the optimal route and ETA.
+- **TaxiDriver Reloaded (public BeamNG page):** UX observations only — a gradually populated pool of 10–12 mixed orders sortable by fare, pickup distance, duration, income per minute and per kilometre; rush orders with extra pay and a tighter target; passenger mood in percent reacting to speeding, collisions, harsh manoeuvres and lateness; a detailed penalty list and a rating bonus of up to 15%; random events (cancellations, no-shows, destination changes, extra stops, tips); dedicated boarding/alighting screens and door animations; cargo weight and trunk opening; optional fuel/repair economy and a hired fleet.
+
+## Real-world algorithms
+
+- **Order matching.** The nearest driver is only a first approximation. Mature services use road-network ETA and batched matching to reduce average pickup time and empty driving; ties are broken by priority/rating. The driver sees a limited set of offers, not an endless feed.
+- **Pricing.** Base + minutes + kilometres + a dynamic multiplier. Once a driver accepts, the price for that trip is fixed from the route and tariff; demand/surge multipliers depend on local supply/demand and are capped. Urgent/rush orders are a special case of higher pay for a tighter deadline.
+- **Timers.** Pickup time (driving to A), the passenger grace period at the pickup point, and the trip itself are separate. Late pickup or trip penalises score and rating; waiting beyond the grace period can be paid. Real apps avoid abruptly cancelling a ride and prefer penalties; cancellations and no-shows have separate rules.
+- **Rating and satisfaction.** Driver rating uses a sliding window of reviews (for example, 300 for Yandex Pro or 500 for Uber), not an all-time average; a single bad review does not tank the rating, and reasons/unfair cases are filtered. Current client satisfaction is a separate value that changes during the ride with driving style, damage and lateness.
+- **Cancellations and discipline.** Uber tracks acceptance and cancellation rates over the last 100 requests; Yandex lowers driver priority for cancelling after acceptance and for skipping offers, with cancellation after acceptance costing more than skipping. Passenger no-shows and rider-side cancellations normally do not penalise the driver.
+- **Chaining and stops.** Large services offer the next order before the current trip ends (chaining) and support multi-stop rides; for a small game server this is a later step rather than the foundation.
+
+## What we adopt
+
+- **Shared order market with atomic acceptance** — a simplified batched-matching analogue for several players: one order, first accept wins, the others see the updated list. For a small online population this is fairer and simpler than greedy dispatch.
+- **Route library and reuse** — like the race track cache: clients feed the shared `runtime/mission_routes.txt`, the server deduplicates and reuses routes instead of regenerating the world.
+- **Gradual offers** — 1–3 offers spaced over time instead of 10–12 at once: it simulates a dispatcher and fits the compact HUD. Each card shows pickup/dropoff, POI labels, route length, ETA, fare and urgency.
+- **Urgent orders** — a purple lightning label, a ×1.1–2.0 coefficient and shorter wait/trip limits. This is the game analogue of rush/dynamic pricing without a full surge market.
+- **Fixed price after acceptance** — base + kilometres by the PS tariff × urgency coefficient; the price does not shrink as the target gets closer.
+- **Timers.** Client wait until pickup (expiry fails the order with `wait_timeout`) and a trip timer after loading: early completion gives up to +15% score, lateness penalises score down to −50% and takes 1–2★ without aborting the order. This aligns with the reference's rush bonus and late penalty.
+- **Satisfaction = order stars.** Start at 5★; damage >3%, harsh driving (`harsh`) and lateness reduce stars; stars set the fare multiplier; driver rating is the average over completed orders. The HUD has an explicit satisfaction indicator.
+- **Penalties without needless aborts.** Taxi: the passenger leaves only above 50% damage (`passenger_left`). Delivery: damage does not abort the order and reduces pay by cargo condition (down to 0 at 100% damage; the order still completes as `completed`). This follows the "penalise with money/rating instead of cancelling the ride" principle.
+- **Targeted doors/trunk and the dummy passenger** — part of the boarding/unloading scenario, without mandatory complex screens and without blocking the order when an animation is unavailable.
+
+## What we do not adopt yet
+
+- **Full batched matching and the Hungarian algorithm** — with 2–5 players the gain is not worth the complexity; the shared market with first-accept covers the core behaviour.
+- **Zone-based surge and demand heatmaps** — the fixed urgency coefficient is enough for now; surge can come later as a capped setting.
+- **10–12 offers, sorting and income per minute/kilometre** — the compact HUD needs 1–3 cards; extended sorting could move to the panel later.
+- **Order chaining, multi-stop rides, random events (no-shows, address changes, forgotten items), percentage passenger mood, fleet, fuel/repair, cargo weight** — interesting UX ideas from the reference, but separate large features; in the current scope they would bloat the HUD and the server model.
+- **Paid grace-period waiting at the pickup point** — currently we have the client wait timer before pickup; paid waiting after arrival and no-show handling are candidates for the next iteration.
+- **Full 300/500 review windows and unfair-review filtering** — the current rating is the average over all completed orders; a rolling window and review reasons should be added in the next iteration.
+
+## Reference UX observations
+
+The mod's public page describes a more "simulator" layer: a big sortable order pool, rush orders, percentage passenger mood with messages, random events, dedicated boarding/alighting screens, cargo weight requirements, optional fuel/repair economy and a hired fleet. What is valuable for us is not copying the UI or code but the principles:
+
+- orders should be comparable (fare, pickup, ETA, income);
+- urgency should be visually obvious and economically meaningful;
+- the consequences of bad driving should be clear (a penalty/reason breakdown, not just a final number);
+- waiting and lateness are different timers with different consequences;
+- boarding/unloading is part of the scenario, but a missing animation must not break the order.
+
+Our implementation remains independent: a different protocol, HUD and balance, with no borrowed code, text or assets from the mod.
+
+## Conclusions and next candidates
+
+The current implementation already covers the core of real taxi mechanics: a shared market, a route library, urgent orders, a fixed price, two timers, satisfaction and penalties. Priority for future work:
+
+1. **Rolling rating window** (for example, the last 100–300 orders) and review history with reasons, so one bad trip does not spoil the rating forever.
+2. **Paid waiting after arrival and client no-show** — a separate grace period at point A and clear cancellation rules.
+3. **Driver discipline** (acceptance/cancellation rate over the last 100 offers) and dispatch priority, excluding client-side cancellations.
+4. **Penalty breakdown in the HUD/panel** (what exactly reduced stars and pay) and extended Work settings: tariffs, urgency coefficients, timers, penalties.
+5. **Optional zone-based demand/urgency** with a capped coefficient if more dynamics are needed.
+6. **Multi-stop rides, order chaining and rare events** (no-show, address change) after the core stabilises and only as toggleable settings.
