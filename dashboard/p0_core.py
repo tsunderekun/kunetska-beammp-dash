@@ -307,6 +307,62 @@ def _normalize_season_points_keys(conn):
                 (new_key, row['rid']))
 
 
+def _mission_name_key(name):
+    """Case-folded Unicode key used to keep preset names unique."""
+    return str(name or '').strip().casefold()
+
+
+def _migrate_mission_presets(conn):
+    """Ensure ``mission_presets`` uses AUTOINCREMENT and a unique ``name_key``."""
+    table = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='mission_presets'"
+    ).fetchone()
+    if table is not None and 'AUTOINCREMENT' not in (table['sql'] or '').upper():
+        old_cols = [row['name'] for row in conn.execute(
+            'PRAGMA table_info(mission_presets)')]
+        conn.execute('ALTER TABLE mission_presets RENAME TO mission_presets_legacy')
+        conn.execute('''
+            CREATE TABLE mission_presets (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
+              name_key TEXT NOT NULL DEFAULT '', config TEXT NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+              created_by TEXT NOT NULL, updated_by TEXT NOT NULL
+            )
+        ''')
+        new_cols = [row['name'] for row in conn.execute(
+            'PRAGMA table_info(mission_presets)')]
+        shared = [col for col in new_cols if col in old_cols]
+        column_list = ','.join('"' + col.replace('"', '""') + '"' for col in shared)
+        conn.execute(
+            f'INSERT INTO mission_presets ({column_list}) '
+            f'SELECT {column_list} FROM mission_presets_legacy')
+        conn.execute('DROP TABLE mission_presets_legacy')
+    preset_cols = {row['name'] for row in conn.execute(
+        'PRAGMA table_info(mission_presets)')}
+    if 'name_key' not in preset_cols:
+        conn.execute(
+            "ALTER TABLE mission_presets ADD COLUMN name_key TEXT NOT NULL DEFAULT ''")
+    conn.execute('DROP INDEX IF EXISTS mission_presets_name_key_idx')
+    used = set()
+    rows = conn.execute(
+        'SELECT id,name FROM mission_presets ORDER BY id').fetchall()
+    for row in rows:
+        base = _mission_name_key(row['name'])
+        key = base
+        if key in used:
+            key = f'{base}#{int(row["id"])}'
+            counter = 1
+            while key in used:
+                key = f'{base}#{int(row["id"])}-{counter}'
+                counter += 1
+        used.add(key)
+        conn.execute('UPDATE mission_presets SET name_key=? WHERE id=?',
+                     (key, row['id']))
+    conn.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS mission_presets_name_key_idx '
+        'ON mission_presets(name_key)')
+
+
 def _init_db(db_path):
     with _DB_LOCK, _connect(db_path) as conn:
         conn.executescript('''
@@ -393,7 +449,8 @@ def _init_db(db_path):
               created_by TEXT NOT NULL, updated_by TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS mission_presets (
-              id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, config TEXT NOT NULL,
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
+              name_key TEXT NOT NULL DEFAULT '', config TEXT NOT NULL,
               created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
               created_by TEXT NOT NULL, updated_by TEXT NOT NULL
             );
@@ -450,6 +507,7 @@ def _init_db(db_path):
                 "ALTER TABLE race_participants ADD COLUMN driver_uid TEXT NOT NULL DEFAULT ''")
         conn.execute('CREATE INDEX IF NOT EXISTS race_participants_driver_uid_idx '
                      'ON race_participants(driver_uid)')
+        _migrate_mission_presets(conn)
         season_point_cols = {row['name'] for row in conn.execute(
             'PRAGMA table_info(season_points)')}
         if 'driver_key' not in season_point_cols:

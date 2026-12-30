@@ -1688,5 +1688,16 @@
   "Удержание {n}%": "Einbehalt {n}%",
   "События: {v}": "Ereignisse: {v}",
   "Мульти-стопы: {v}": "Multi-Stopps: {v}",
-  "Цепочка: {v}": "Kette: {v}"
+  "Цепочка: {v}": "Kette: {v}",
+  "Применить конфиг?": "Konfiguration anwenden?",
+  "Несохранённые изменения будут потеряны.": "Nicht gespeicherte Änderungen gehen verloren.",
+  "Стандарт": "Standard",
+  "Быстрая смена": "Schneller Wechsel",
+  "Спокойная работа": "Ruhige Arbeit",
+  "События и цепочки": "Ereignisse & Ketten",
+  "Повреждённый конфиг": "Beschädigte Konfiguration",
+  "Конфиг повреждён или несовместим": "Die Konfiguration ist beschädigt oder inkompatibel",
+  "Конфиг с таким названием уже существует": "Eine Konfiguration mit diesem Namen existiert bereits",
+  "Недостаточно прав": "Unzureichende Berechtigungen",
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Die Klassenüberschreibung gilt nur für Solo-Missionen. „Anwenden“ ändert nur den Entwurf — zum Speichern der Einstellungen die allgemeine Schaltfläche „Speichern“ verwenden."
 }

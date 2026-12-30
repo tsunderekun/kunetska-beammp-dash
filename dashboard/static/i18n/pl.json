@@ -1688,5 +1688,16 @@
   "Удержание {n}%": "Potrącenie {n}%",
   "События: {v}": "Zdarzenia: {v}",
   "Мульти-стопы: {v}": "Wielokrotne przystanki: {v}",
-  "Цепочка: {v}": "Łańcuch: {v}"
+  "Цепочка: {v}": "Łańcuch: {v}",
+  "Применить конфиг?": "Zastosować konfigurację?",
+  "Несохранённые изменения будут потеряны.": "Niezapisane zmiany zostaną utracone.",
+  "Стандарт": "Standard",
+  "Быстрая смена": "Szybka zmiana",
+  "Спокойная работа": "Spokojna praca",
+  "События и цепочки": "Zdarzenia i łańcuchy",
+  "Повреждённый конфиг": "Uszkodzona konfiguracja",
+  "Конфиг повреждён или несовместим": "Konfiguracja jest uszkodzona lub niekompatybilna",
+  "Конфиг с таким названием уже существует": "Konfiguracja o tej nazwie już istnieje",
+  "Недостаточно прав": "Niewystarczające uprawnienia",
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Nadpisanie klasy dotyczy tylko misji solo. „Zastosuj” zmienia tylko szkic — aby zapisać ustawienia, użyj wspólnego przycisku „Zapisz”."
 }

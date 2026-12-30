@@ -133,6 +133,18 @@ NEW_KEYS = (
     'События: {v}',
     'Мульти-стопы: {v}',
     'Цепочка: {v}',
+    'Применить конфиг?',
+    'Несохранённые изменения будут потеряны.',
+    'Стандарт',
+    'Быстрая смена',
+    'Спокойная работа',
+    'События и цепочки',
+    'Хардкор',
+    'Повреждённый конфиг',
+    'Конфиг повреждён или несовместим',
+    'Конфиг с таким названием уже существует',
+    'Недостаточно прав',
+    'Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».',
 )
 
 
@@ -2961,7 +2973,7 @@ const state = P0._state
                 self.assertIn('id="%s"' % element_id, modal)
         for text in (
             'Настройка класса машины', 'Класс для работы', 'Определённый класс',
-            'Переопределение класса действует только на соло-миссии.',
+            'Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».',
             'Сбросить', 'Отмена', 'Применить',
         ):
             with self.subTest(modal_i18n=text):
@@ -3019,7 +3031,7 @@ const state = P0._state
         self.assertIn('justify-content: flex-end;', field_css)
         list_css = self.css[self.css.index('.p0-missions-mod-list {'):]
         list_css = list_css[:list_css.index('}')]
-        self.assertIn('minmax(260px, 1fr)', list_css)
+        self.assertIn('minmax(min(100%, 260px), 1fr)', list_css)
         self.assertIn('max-height: 400px;', list_css)
         self.assertIn('overflow-y: auto;', list_css)
         card_css = self.css[self.css.index('.p0-missions-mod-card {'):]
@@ -3192,7 +3204,8 @@ async function run() {
   assert.ok(cards.includes('placeholder-mod.svg'), cards)
   assert.ok(!cards.includes('<img src=x'), cards)
   assert.ok(cards.includes('&lt;img src=x onerror=alert(1)&gt;'), cards)
-  assert.ok(cards.includes('data-p0-mission-mod-open="Mod&lt;Van&gt;"'), cards)
+  assert.ok(cards.includes('data-p0-mission-mod-open="x&quot;&gt;&lt;img src=x onerror=alert(2)&gt;.zip::Mod&lt;Van&gt;"'), cards)
+  assert.ok(!cards.includes('data-p0-mission-mod-open="Mod&lt;Van&gt;"'), cards)
   assert.ok(cards.includes('aria-label="Настроить класс для работы: &quot;&gt;&lt;img'), cards)
   assert.ok(cards.includes('2 конф.'), cards)
   assert.ok(cards.includes('180–220 л.с.'), cards)
@@ -3204,7 +3217,7 @@ async function run() {
   state.role = 'viewer'
   P0._renderMissionsConfig()
   cards = el('p0-missions-mod-classes').innerHTML
-  assert.ok(cards.includes('data-p0-mission-mod-open="CityBus"'), cards)
+  assert.ok(cards.includes('data-p0-mission-mod-open="bus.zip::CityBus"'), cards)
   assert.ok(cards.includes('title="Настроить класс для работы" disabled>'), cards)
   assert.ok(el('p0-missions-mod-select').disabled, 'viewer modal select disabled')
   P0._openMod('CityBus')
@@ -3536,7 +3549,7 @@ assert.ok(html.includes('data-preset-id="builtin:rush"'), html)
 assert.ok(html.includes('data-preset-kind="builtin"'), html)
 assert.ok(html.includes('Час пик'), html)
 assert.ok(html.includes('>Встроенный<'), html)
-assert.ok(html.includes('Быстрый режим'), html)
+assert.ok(!html.includes('Быстрый режим'), html)
 assert.ok(html.includes('Оффер 60 с'), html)
 assert.ok(html.includes('Активная 900 с'), html)
 assert.ok(html.includes('Погрузка 40 с'), html)
@@ -3569,7 +3582,7 @@ document.documentElement.lang = 'en'
 P0._renderMissionPresets()
 html = root.innerHTML
 assert.ok(html.includes('Rush hour'), html)
-assert.ok(html.includes('Fast mode'), html)
+assert.ok(!html.includes('Fast mode'), html)
 assert.ok(!html.includes('>Час пик<'), html)
 document.documentElement.lang = 'ru'
 
@@ -3691,6 +3704,16 @@ window.api = function (path, options) {
         e.status = 400
         return Promise.reject(e)
       }
+      if (mode === '403') {
+        const e = new Error('Forbidden')
+        e.status = 403
+        return Promise.reject(e)
+      }
+      if (mode === '422') {
+        const e = new Error('Preset config is invalid')
+        e.status = 422
+        return Promise.reject(e)
+      }
       const body = JSON.parse(options.body)
       const preset = { id: 'user-1', name: body.name, config: body.config,
         builtin: false, can_edit: true, can_delete: true }
@@ -3803,8 +3826,9 @@ el('p0-missions-multi-stop-chance').disabled = true
   input.value = 'Rush hour'
   await P0._saveMissionPreset(btn)
   assert.strictEqual(el('mission-preset-name-error').hidden, false)
-  assert.ok(el('mission-preset-name-error').textContent.includes('занято'))
-  assert.ok(el('mission-presets-note').textContent.includes('занято'))
+  assert.strictEqual(el('mission-preset-name-error').textContent,
+    'Конфиг с таким названием уже существует')
+  assert.ok(el('mission-presets-note').textContent.includes('Конфиг с таким названием уже существует'))
   assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
   assert.strictEqual(input.value, 'Rush hour', 'name kept on 409')
   assert.strictEqual(toasts[toasts.length - 1].type, 'error')
@@ -3812,9 +3836,25 @@ el('p0-missions-multi-stop-chance').disabled = true
   mode = '400'
   input.value = 'Bad config'
   await P0._saveMissionPreset(btn)
-  assert.ok(el('mission-preset-name-error').textContent.includes('Некорректный конфиг'))
+  assert.strictEqual(el('mission-preset-name-error').hidden, true, '400 is not a name error')
+  assert.strictEqual(el('mission-preset-name-error').textContent, '')
   assert.ok(el('mission-presets-note').textContent.includes('Некорректный конфиг'))
   assert.strictEqual(input.value, 'Bad config', 'name kept on 400')
+
+  mode = '403'
+  input.value = 'Denied'
+  await P0._saveMissionPreset(btn)
+  assert.strictEqual(el('mission-preset-name-error').hidden, true)
+  assert.strictEqual(el('mission-presets-note').textContent, 'Недостаточно прав')
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+  assert.strictEqual(toasts[toasts.length - 1].message, 'Недостаточно прав')
+
+  mode = '422'
+  input.value = 'Broken'
+  await P0._saveMissionPreset(btn)
+  assert.strictEqual(el('mission-preset-name-error').hidden, true)
+  assert.strictEqual(el('mission-presets-note').textContent, 'Конфиг повреждён или несовместим')
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
 
   mode = 'ok'
   state.role = 'viewer'
@@ -3840,7 +3880,8 @@ el('p0-missions-multi-stop-chance').disabled = true
             'window.P0 = {\n'
             '    _applyMissionPreset: p0ApplyMissionPreset,\n'
             '    _renderMissionsConfig: p0RenderMissionsConfig,\n'
-            '    _renderMissionPresets: p0RenderMissionPresets,', 1)
+            '    _renderMissionPresets: p0RenderMissionPresets,\n'
+            '    _closeConfirm: p0CloseConfirm,', 1)
         self.assertIn('_applyMissionPreset: p0ApplyMissionPreset', source)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -3886,9 +3927,21 @@ global.document = {
   querySelector: function () { return null },
   querySelectorAll: function () { return [] }
 }
+function p0ModalIsOpen(node) {
+  return !!(node && node.classList && node.classList.contains('is-open'))
+}
+function p0SetModalOpen(node, open) {
+  if (!node || !node.classList) return
+  if (open) node.classList.add('is-open')
+  else node.classList.remove('is-open')
+}
+global.p0ModalIsOpen = p0ModalIsOpen
+global.p0SetModalOpen = p0SetModalOpen
 const toasts = []
 global.window = {
   console: console,
+  p0ModalIsOpen: p0ModalIsOpen,
+  p0SetModalOpen: p0SetModalOpen,
   toast: function (message, type) { toasts.push({ message: message, type: type }) }
 }
 const newConfig = {
@@ -3922,6 +3975,16 @@ window.api = function (path, options) {
     if (mode === '409') {
       const e = new Error('Конфликт применений')
       e.status = 409
+      return Promise.reject(e)
+    }
+    if (mode === '422') {
+      const e = new Error('Preset config is invalid')
+      e.status = 422
+      return Promise.reject(e)
+    }
+    if (mode === '403') {
+      const e = new Error('Forbidden')
+      e.status = 403
       return Promise.reject(e)
     }
     return Promise.resolve({
@@ -3967,9 +4030,27 @@ const state = P0._state
   state.missionsConfigDirty = true
   state.missionsModOverrides = { CityBus: 'pickup_van' }
   state.missionPresets = []
-  state.appliedMissionPresetId = ''
+  state.appliedMissionPresetId = 'previous'
+  state.missionPresets = [{ id: 'builtin:rush', builtin: true, name: 'Час пик',
+    name_en: 'Rush hour', config: newConfig }]
   const btn = el('mission-preset-save')
-  await P0._applyMissionPreset('builtin:rush', btn)
+  const applyPromise = P0._applyMissionPreset('builtin:rush', btn)
+  await Promise.resolve()
+  assert.strictEqual(el('p0-confirm-title').textContent, 'Применить конфиг?')
+  assert.strictEqual(el('p0-confirm-text').textContent, 'Несохранённые изменения будут потеряны.')
+  assert.strictEqual(calls.length, 0, 'apply waits for dirty confirmation')
+  assert.strictEqual(state.missionsConfigDirty, true)
+  P0._closeConfirm(false)
+  await applyPromise
+  assert.strictEqual(calls.length, 0, 'cancel does not apply or change state')
+  assert.strictEqual(state.missionsConfigDirty, true)
+  assert.strictEqual(state.appliedMissionPresetId, 'previous')
+  assert.strictEqual(state.busy['missions-config'], undefined)
+
+  const confirmedPromise = P0._applyMissionPreset('builtin:rush', btn)
+  await Promise.resolve()
+  P0._closeConfirm(true)
+  await confirmedPromise
   const applyCall = calls.find(function (c) { return c.path.indexOf('/apply') !== -1 })
   assert.ok(applyCall, 'apply POST expected')
   assert.strictEqual(applyCall.path,
@@ -4009,6 +4090,17 @@ const state = P0._state
   assert.strictEqual(state.missionsConfig, previousConfig)
   assert.strictEqual(state.missionsConfigDirty, previousDirty)
   assert.ok(el('mission-presets-note').textContent.includes('Конфликт применений'))
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+
+  mode = '422'
+  await P0._applyMissionPreset('builtin:rush', btn)
+  assert.strictEqual(state.missionsConfig, previousConfig)
+  assert.strictEqual(el('mission-presets-note').textContent, 'Конфиг повреждён или несовместим')
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+
+  mode = '403'
+  await P0._applyMissionPreset('builtin:rush', btn)
+  assert.strictEqual(el('mission-presets-note').textContent, 'Недостаточно прав')
   assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
 
   mode = 'ok'
@@ -4186,6 +4278,850 @@ const state = P0._state
 """, encoding='utf-8')
             result = subprocess.run(
                 ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_mission_preset_accessibility_markup_and_locale_names(self):
+        dictionaries = {
+            code: json.loads((I18N_DIR / (code + '.json')).read_text(encoding='utf-8'))
+            for code in LOCALES
+        }
+        new_keys = (
+            'Применить конфиг?',
+            'Несохранённые изменения будут потеряны.',
+            'Стандарт',
+            'Быстрая смена',
+            'Спокойная работа',
+            'События и цепочки',
+            'Повреждённый конфиг',
+            'Конфиг повреждён или несовместим',
+            'Конфиг с таким названием уже существует',
+            'Недостаточно прав',
+            'Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».',
+        )
+        for key in new_keys:
+            for code in LOCALES:
+                with self.subTest(locale=code, key=key):
+                    self.assertIn(key, dictionaries[code])
+                    self.assertTrue(dictionaries[code][key].strip())
+        expected_names = {
+            'de': {
+                'Стандарт': 'Standard',
+                'Быстрая смена': 'Schneller Wechsel',
+                'Спокойная работа': 'Ruhige Arbeit',
+                'События и цепочки': 'Ereignisse & Ketten',
+                'Хардкор': 'Hardcore',
+            },
+            'es': {
+                'Стандарт': 'Estándar',
+                'Быстрая смена': 'Turno rápido',
+                'Спокойная работа': 'Trabajo tranquilo',
+                'События и цепочки': 'Eventos y cadenas',
+            },
+            'fr': {
+                'Стандарт': 'Standard',
+                'Быстрая смена': 'Changement rapide',
+                'Спокойная работа': 'Travail détendu',
+                'События и цепочки': 'Événements et chaînes',
+            },
+            'pl': {
+                'Стандарт': 'Standard',
+                'Быстрая смена': 'Szybka zmiana',
+                'Спокойная работа': 'Spokojna praca',
+                'События и цепочки': 'Zdarzenia i łańcuchy',
+            },
+            'pt-br': {
+                'Стандарт': 'Padrão',
+                'Быстрая смена': 'Troca rápida',
+                'Спокойная работа': 'Trabalho tranquilo',
+                'События и цепочки': 'Eventos e cadeias',
+            },
+        }
+        for code, expected in expected_names.items():
+            for key, value in expected.items():
+                with self.subTest(locale=code, builtin=key):
+                    self.assertEqual(value, dictionaries[code][key])
+        self.assertEqual('Apply config?', dictionaries['en']['Применить конфиг?'])
+        self.assertEqual('Unsaved changes will be lost.',
+                         dictionaries['en']['Несохранённые изменения будут потеряны.'])
+        self.assertEqual('A config with this name already exists',
+                         dictionaries['en']['Конфиг с таким названием уже существует'])
+        self.assertEqual('Corrupted config', dictionaries['en']['Повреждённый конфиг'])
+        self.assertEqual('Insufficient permissions', dictionaries['en']['Недостаточно прав'])
+        for code in ('de', 'es', 'fr', 'pl', 'pt-br'):
+            for key in ('Применить конфиг?', 'Несохранённые изменения будут потеряны.',
+                        'Стандарт', 'Быстрая смена', 'Спокойная работа',
+                        'События и цепочки', 'Повреждённый конфиг',
+                        'Конфиг повреждён или несовместим',
+                        'Конфиг с таким названием уже существует', 'Недостаточно прав'):
+                with self.subTest(locale=code, translated=key):
+                    self.assertNotEqual(dictionaries[code][key], key)
+
+        self.assertIn(
+            '<div id="race-preset-cards" class="race-preset-cards" data-i18n-skip '
+            'tabindex="0" role="region" aria-label="Конфиги заезда" '
+            'data-i18n-aria="Конфиги заезда">', self.html)
+        self.assertIn(
+            '<div id="mission-preset-cards" class="race-preset-cards" data-i18n-skip '
+            'tabindex="0" role="region" aria-label="Конфиги работы" '
+            'data-i18n-aria="Конфиги работы">', self.settings_pane)
+        for region_id in ('race-preset-cards', 'mission-preset-cards'):
+            start = self.html.index('id="%s"' % region_id)
+            tag = self.html[self.html.rfind('<', 0, start):self.html.index('>', start) + 1]
+            self.assertNotIn('disabled', tag)
+            self.assertNotIn('data-p0-min-role', tag)
+        focus_css = self.css[self.css.index('.race-preset-cards:focus-visible {'):]
+        focus_css = focus_css[:focus_css.index('}')]
+        self.assertIn('outline: 2px solid var(--focus-outline);', focus_css)
+        self.assertIn('outline-offset: 2px;', focus_css)
+        self.assertIn('.race-preset-actions .btn { scroll-margin: 8px; }', self.css)
+        self.assertIn('minmax(min(100%, 260px), 1fr)', self.css)
+        self.assertIn(
+            'Переопределение класса действует только на соло-миссии. «Применить» '
+            'меняет только черновик — чтобы записать настройки, нажмите общую кнопку '
+            '«Сохранить».', self.html)
+
+        self.assertIn('function p0RefreshMissionsForLanguage()', self.p0)
+        self.assertIn('p0RefreshMissionsForLanguage();', self.p0)
+        self.assertIn('p0RefreshMissionsModCards();', self.p0)
+        self.assertIn('p0RefreshMissionsModModalLocale();', self.p0)
+        self.assertIn('P0_MISSION_BUILTIN_NAME_KEYS', self.p0)
+        self.assertIn("'builtin:standard': 'Стандарт'", self.p0)
+        self.assertIn("'builtin:quick': 'Быстрая смена'", self.p0)
+        self.assertIn("'builtin:relaxed': 'Спокойная работа'", self.p0)
+        self.assertIn("'builtin:events': 'События и цепочки'", self.p0)
+        self.assertIn("'builtin:hardcore': 'Хардкор'", self.p0)
+        for marker in (
+            "p0T('Применить конфиг?')",
+            "p0T('Несохранённые изменения будут потеряны.')",
+            "p0T('Конфиг с таким названием уже существует')",
+            "p0T('Недостаточно прав')",
+            "p0T('Конфиг повреждён или несовместим')",
+            "p0T('Повреждённый конфиг')",
+            "p0T('Конфиги заезда')",
+            "p0T('Конфиги работы')",
+            'data-p0-action="mission-preset-apply"',
+            'data-p0-action="mission-preset-delete"',
+            'data-invalid="',
+            'race-preset-invalid',
+            'p0ModalIsOpen(modal)',
+        ):
+            with self.subTest(preset_marker=marker):
+                self.assertIn(marker, self.p0)
+        self.assertGreaterEqual(self.p0.count("p0Guard('missions-config'"), 5)
+        card_start = self.p0.index('function p0RenderMissionPresetCard(')
+        card_block = self.p0[card_start:self.p0.index('function p0SyncMissionPresetControls(', card_start)]
+        self.assertNotIn("p0PresetText(preset, 'summary')", card_block)
+        self.assertNotIn('race-preset-meta', card_block)
+        sync_start = self.p0.index('function p0SyncMissionPresetControls(')
+        sync_block = self.p0[sync_start:self.p0.index('function p0RenderMissionPresets()', sync_start)]
+        self.assertIn('mission-preset-apply', sync_block)
+        self.assertIn('mission-preset-delete', sync_block)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mission_presets_builtin_names_use_locale_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _renderMissionPresets: p0RenderMissionPresets,\n'
+            '    _renderMissionPresetCard: p0RenderMissionPresetCard,', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const path = require('path')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', disabled: false,
+      hidden: false, className: '', attrs: {}, dataset: {}, focused: false,
+      classList: { add: function () {}, remove: function () {}, toggle: function () {} },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      focus: function () { this.focused = true },
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      contains: function () { return false }
+    }
+  }
+  return elements[id]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  addEventListener: function () {},
+  getElementById: el,
+  querySelector: function () { return null },
+  querySelectorAll: function () { return [] }
+}
+const dictionaries = {}
+for (const code of ['ru', 'en', 'de', 'es', 'fr', 'pl', 'pt-br']) {
+  dictionaries[code] = JSON.parse(fs.readFileSync(path.join(process.argv[3], code + '.json'), 'utf8'))
+}
+let lang = 'ru'
+const ki = {
+  t: function (text) {
+    if (lang === 'ru') return text
+    const current = dictionaries[lang] || {}
+    if (Object.prototype.hasOwnProperty.call(current, text)) return current[text]
+    if (Object.prototype.hasOwnProperty.call(dictionaries.en, text)) return dictionaries.en[text]
+    return text
+  }
+}
+global.window = { ki18n: ki, console: console }
+function esc(value) {
+  return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  })
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+const builtinNames = ['Стандарт', 'Быстрая смена', 'Спокойная работа', 'События и цепочки', 'Хардкор']
+const specs = [
+  ['builtin:standard', 'Стандарт', 'Standard', 90],
+  ['builtin:quick', 'Быстрая смена', 'Quick shift', 45],
+  ['builtin:relaxed', 'Спокойная работа', 'Relaxed work', 150],
+  ['builtin:events', 'События и цепочки', 'Events & chaining', 90],
+  ['builtin:hardcore', 'Хардкор', 'Hardcore', 30]
+]
+function baseConfig(offer) {
+  return { offer_timeout: offer, active_timeout: 1200, loading_timeout: 45,
+    tariff_scale: 1, taxi_damage_limit: 50, harsh_cooldown: 2, pickup_grace: 30,
+    pickup_late_fee: 15, events_enabled: 0, multi_stop_enabled: 0, chaining_enabled: 0 }
+}
+state.roleKnown = true
+state.role = 'operator'
+state.busy = {}
+state.missionsConfig = { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'] }
+state.missionPresets = specs.map(function (spec) {
+  return { id: spec[0], builtin: true, name: spec[1], name_en: spec[2],
+    created_by: 'system', updated_by: 'system', can_delete: false, can_edit: false,
+    config: baseConfig(spec[3]), summary: 'Старое описание', summary_en: 'Old summary' }
+})
+const root = el('mission-preset-cards')
+for (const code of ['de', 'es', 'fr', 'pl', 'pt-br']) {
+  lang = code
+  document.documentElement.lang = code
+  P0._renderMissionPresets()
+  const html = root.innerHTML
+  for (const name of builtinNames) {
+    const localized = dictionaries[code][name]
+    assert.ok(localized && localized !== name, code + ' missing name ' + name)
+    assert.ok(html.includes('>' + esc(localized) + '</h3>'),
+      code + ' should render ' + localized + ': ' + html)
+    assert.ok(!html.includes('>' + esc(name) + '</h3>'), code + ' still shows Russian ' + name)
+  }
+  const quickChip = dictionaries[code]['Оффер {n} с'].replace('{n}', '45')
+  assert.ok(html.includes(esc(quickChip)), code + ' localized chip expected: ' + quickChip)
+  assert.ok(!html.includes('Старое описание'), code + ' must not show server ru summary')
+  assert.ok(!html.includes('Old summary'), code + ' must not show server en summary')
+}
+assert.strictEqual(dictionaries.de['Быстрая смена'], 'Schneller Wechsel')
+assert.strictEqual(dictionaries.es['Спокойная работа'], 'Trabajo tranquilo')
+assert.strictEqual(dictionaries.fr['События и цепочки'], 'Événements et chaînes')
+assert.strictEqual(dictionaries.pl['Стандарт'], 'Standard')
+assert.strictEqual(dictionaries['pt-br']['Хардкор'], 'Hardcore')
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js'), str(I18N_DIR)],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mission_presets_invalid_and_shared_lock_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _renderMissionPresets: p0RenderMissionPresets,\n'
+            '    _applyMissionPreset: p0ApplyMissionPreset,\n'
+            '    _saveMissionPreset: p0SaveMissionPreset,\n'
+            '    _saveMissionsConfig: p0SaveMissionsConfig,\n'
+            '    _loadMissionsConfig: p0LoadMissionsConfig,\n'
+            '    _deleteMissionPreset: p0DeleteMissionPreset,\n'
+            '    _closeConfirm: p0CloseConfirm,', 1)
+        self.assertIn('_loadMissionsConfig: p0LoadMissionsConfig', source)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '', step: '',
+      className: '', attrs: {}, dataset: {}, parentElement: null, focused: false,
+      classList: {
+        _set: {},
+        add: function (c) { this._set[c] = true },
+        remove: function (c) { delete this._set[c] },
+        contains: function (c) { return !!this._set[c] },
+        toggle: function (c, on) { if (on) this._set[c] = true; else delete this._set[c] }
+      },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      focus: function () { this.focused = true },
+      contains: function () { return false }
+    }
+  }
+  return elements[id]
+}
+function p0ModalIsOpen(node) {
+  return !!(node && node.classList && node.classList.contains('is-open'))
+}
+function p0SetModalOpen(node, open) {
+  if (!node || !node.classList) return
+  if (open) node.classList.add('is-open')
+  else node.classList.remove('is-open')
+}
+global.p0ModalIsOpen = p0ModalIsOpen
+global.p0SetModalOpen = p0SetModalOpen
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  body: {},
+  addEventListener: function () {},
+  getElementById: el,
+  contains: function () { return false },
+  querySelector: function () { return null },
+  querySelectorAll: function () { return [] }
+}
+const toasts = []
+global.window = {
+  console: console,
+  p0ModalIsOpen: p0ModalIsOpen,
+  p0SetModalOpen: p0SetModalOpen,
+  toast: function (message, type) { toasts.push({ message: message, type: type }) }
+}
+let state = null
+let applyCalls = 0
+let resolveApply = null
+let rejectApply = null
+const calls = []
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  if (path.indexOf('/apply') !== -1) {
+    applyCalls++
+    return new Promise(function (resolve, reject) { resolveApply = resolve; rejectApply = reject })
+  }
+  if (path.indexOf('/api/p0/missions/presets/') === 0 && options && options.method === 'DELETE') {
+    const id = decodeURIComponent(path.slice('/api/p0/missions/presets/'.length))
+    state.missionPresets = state.missionPresets.filter(function (item) { return String(item.id) !== id })
+    return Promise.resolve({ success: true })
+  }
+  if (path === '/api/p0/missions/presets') {
+    return Promise.resolve({ success: true, presets: state.missionPresets })
+  }
+  if (path === '/api/p0/missions/config') {
+    return Promise.resolve({ config: state.missionsConfig, classes: [], mod_vehicles: [], limits: {} })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+function buttonTag(html, action, id) {
+  const marker = 'data-p0-action="' + action + '" data-id="' + id + '"'
+  const start = html.indexOf(marker)
+  if (start === -1) return ''
+  const open = html.lastIndexOf('<button', start)
+  const end = html.indexOf('>', start)
+  return html.slice(open, end + 1)
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+state = P0._state
+;(async function () {
+  state.roleKnown = true
+  state.role = 'admin'
+  state.busy = {}
+  state.missionsClasses = []
+  state.missionsModVehicles = []
+  state.missionsConfigLimits = {}
+  state.missionsConfig = { taxi_classes: ['passenger'], delivery_classes: ['pickup_van'], class_overrides: {} }
+  state.missionsConfigDirty = false
+  state.appliedMissionPresetId = ''
+  state.missionPresets = [
+    { id: 'valid-1', name: 'Valid 1', builtin: false, created_by: 'me',
+      can_delete: true, can_edit: true, config: { offer_timeout: 90 } },
+    { id: 'valid-2', name: 'Valid 2', builtin: false, created_by: 'me',
+      can_delete: true, can_edit: true, config: { offer_timeout: 80 } },
+    { id: 'broken-1', name: 'Broken', builtin: false, created_by: 'me',
+      can_delete: true, can_edit: true, invalid: true, config: { offer_timeout: 70 } }
+  ]
+  P0._renderMissionPresets()
+  const root = el('mission-preset-cards')
+  let html = root.innerHTML
+  assert.ok(html.includes('Повреждённый конфиг'), html)
+  assert.ok(html.includes('data-invalid="1"'), html)
+  let invalidApply = buttonTag(html, 'mission-preset-apply', 'broken-1')
+  assert.ok(/ disabled>/.test(invalidApply), invalidApply)
+  let invalidDelete = buttonTag(html, 'mission-preset-delete', 'broken-1')
+  assert.ok(invalidDelete && !/ disabled>/.test(invalidDelete), invalidDelete)
+  let validApply = buttonTag(html, 'mission-preset-apply', 'valid-1')
+  assert.ok(validApply && !/ disabled>/.test(validApply), validApply)
+
+  state.role = 'viewer'
+  P0._renderMissionPresets()
+  html = root.innerHTML
+  invalidDelete = buttonTag(html, 'mission-preset-delete', 'broken-1')
+  assert.ok(invalidDelete && / disabled>/.test(invalidDelete), invalidDelete)
+  invalidApply = buttonTag(html, 'mission-preset-apply', 'broken-1')
+  assert.ok(/ disabled>/.test(invalidApply), invalidApply)
+
+  state.role = 'admin'
+  P0._renderMissionPresets()
+  const beforeInvalidApply = calls.length
+  await P0._applyMissionPreset('broken-1', el('mission-preset-save'))
+  assert.strictEqual(calls.length, beforeInvalidApply, 'invalid preset is not posted')
+  assert.strictEqual(el('mission-presets-note').textContent, 'Конфиг повреждён или несовместим')
+  assert.strictEqual(el('mission-presets-note').className, 'p0-note is-error')
+  assert.strictEqual(toasts[toasts.length - 1].type, 'error')
+
+  const deletePromise = P0._deleteMissionPreset('broken-1', el('mission-preset-save'))
+  P0._closeConfirm(true)
+  await deletePromise
+  assert.ok(calls.some(function (call) {
+    return call.path === '/api/p0/missions/presets/broken-1' &&
+      call.options && call.options.method === 'DELETE'
+  }), 'invalid preset can be deleted by its owner')
+  assert.ok(!state.missionPresets.some(function (item) { return item.id === 'broken-1' }))
+
+  state.missionPresets = [
+    { id: 'valid-1', name: 'Valid 1', builtin: false, created_by: 'me',
+      can_delete: true, can_edit: true, config: { offer_timeout: 90 } },
+    { id: 'valid-2', name: 'Valid 2', builtin: false, created_by: 'me',
+      can_delete: true, can_edit: true, config: { offer_timeout: 80 } }
+  ]
+  state.missionsConfigDirty = false
+  applyCalls = 0
+  P0._renderMissionPresets()
+  const first = P0._applyMissionPreset('valid-1', el('mission-preset-save'))
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.strictEqual(applyCalls, 1, 'first apply starts a request')
+  assert.strictEqual(state.busy['missions-config'], true)
+  const second = P0._applyMissionPreset('valid-2', el('mission-preset-save'))
+  const savePreset = P0._saveMissionPreset(el('mission-preset-save'))
+  const saveConfig = P0._saveMissionsConfig(el('p0-missions-config-save'))
+  const loadConfig = P0._loadMissionsConfig()
+  const raced = await Promise.all([second, savePreset, saveConfig, loadConfig])
+  assert.deepStrictEqual(raced, [null, null, null, null])
+  assert.strictEqual(applyCalls, 1, 'concurrent clicks do not start extra requests')
+  assert.strictEqual(state.busy['missions-config'], true, 'lock stays held')
+  assert.strictEqual(el('mission-preset-save').disabled, true)
+  assert.strictEqual(el('mission-preset-name-input').disabled, true)
+  assert.strictEqual(el('p0-missions-config-save').disabled, true)
+  assert.strictEqual(el('p0-missions-offer-timeout').disabled, true)
+  assert.strictEqual(el('p0-missions-mod-apply').disabled, true)
+  assert.strictEqual(el('p0-missions-mod-reset').disabled, true)
+  assert.strictEqual(el('p0-missions-mod-close').disabled, true)
+  assert.strictEqual(el('p0-missions-mod-cancel').disabled, true)
+  html = root.innerHTML
+  assert.ok(/ disabled>/.test(buttonTag(html, 'mission-preset-apply', 'valid-1')), html)
+  assert.ok(/ disabled>/.test(buttonTag(html, 'mission-preset-delete', 'valid-1')), html)
+
+  rejectApply(Object.assign(new Error('Preset config is invalid'), { status: 422 }))
+  await first
+  assert.strictEqual(state.busy['missions-config'], undefined, 'lock released after error')
+  assert.strictEqual(el('mission-presets-note').textContent, 'Конфиг повреждён или несовместим')
+  assert.strictEqual(el('mission-preset-save').disabled, false)
+  assert.strictEqual(el('mission-preset-name-input').disabled, false)
+  assert.strictEqual(el('p0-missions-config-save').disabled, false)
+  assert.strictEqual(el('p0-missions-offer-timeout').disabled, false)
+  assert.strictEqual(el('p0-missions-mod-apply').disabled, false)
+  assert.strictEqual(el('p0-missions-mod-close').disabled, false)
+  assert.strictEqual(el('p0-missions-mod-cancel').disabled, false)
+  html = root.innerHTML
+  assert.ok(!/ disabled>/.test(buttonTag(html, 'mission-preset-apply', 'valid-1')), html)
+  assert.ok(!/ disabled>/.test(buttonTag(html, 'mission-preset-delete', 'valid-1')), html)
+  assert.strictEqual(el('p0-missions-config-save').getAttribute('aria-busy'), null)
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_applied_mission_preset_badge_resets_on_manual_changes_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _renderMissionsConfig: p0RenderMissionsConfig,\n'
+            '    _renderMissionPresets: p0RenderMissionPresets,\n'
+            '    _onMissionsConfigInput: p0OnMissionsConfigInput,\n'
+            '    _setOverride: p0MissionsSetOverride,\n'
+            '    _loadMissionsConfig: p0LoadMissionsConfig,\n'
+            '    _saveMissionsConfig: p0SaveMissionsConfig,', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '', step: '',
+      className: '', attrs: {}, dataset: {}, parentElement: null, focused: false,
+      classList: {
+        _set: {},
+        add: function (c) { this._set[c] = true },
+        remove: function (c) { delete this._set[c] },
+        contains: function (c) { return !!this._set[c] },
+        toggle: function (c, on) { if (on) this._set[c] = true; else delete this._set[c] }
+      },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      focus: function () { this.focused = true },
+      contains: function () { return false }
+    }
+  }
+  return elements[id]
+}
+const selected = {
+  taxi: [{ getAttribute: function () { return 'passenger' } }],
+  delivery: [{ getAttribute: function () { return 'pickup_van' } }]
+}
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  body: {},
+  addEventListener: function () {},
+  getElementById: el,
+  contains: function () { return false },
+  querySelector: function () { return null },
+  querySelectorAll: function (sel) {
+    if (sel.indexOf('data-group="taxi"') !== -1) return selected.taxi
+    if (sel.indexOf('data-group="delivery"') !== -1) return selected.delivery
+    return []
+  }
+}
+global.window = { console: console, toast: function () {} }
+const baseConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['pickup_van'],
+  offer_timeout: 90, active_timeout: 1200, tariff_scale: 1,
+  taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+  trip_extra_time: 0, rating_window: 100, pickup_grace: 30,
+  pickup_late_fee: 15, waiting_free_seconds: 10, waiting_pay_per_sec: 2,
+  rating_bonus_max: 10, cargo_weight_bonus_max: 10, events_enabled: 0,
+  no_show_chance: 10, address_change_chance: 15, multi_stop_enabled: 0,
+  multi_stop_chance: 25, chaining_enabled: 0, class_overrides: {}
+}
+let state = null
+const calls = []
+window.api = function (path, options) {
+  calls.push({ path: path, options: options })
+  if (path === '/api/p0/missions/config') {
+    if (options && options.method === 'POST') {
+      const body = JSON.parse(options.body)
+      return Promise.resolve({
+        config: Object.assign({}, baseConfig, body),
+        classes: state.missionsClasses,
+        mod_vehicles: state.missionsModVehicles,
+        limits: state.missionsConfigLimits
+      })
+    }
+    return Promise.resolve({
+      config: Object.assign({}, baseConfig, { pickup_grace: 35 }),
+      classes: state.missionsClasses,
+      mod_vehicles: state.missionsModVehicles,
+      limits: state.missionsConfigLimits
+    })
+  }
+  if (path === '/api/p0/missions/presets') {
+    return Promise.resolve({ success: true, presets: state.missionPresets })
+  }
+  return Promise.reject(new Error('unexpected ' + path))
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+state = P0._state
+;(async function () {
+  state.roleKnown = true
+  state.role = 'admin'
+  state.busy = {}
+  state.missionsClasses = [{ id: 'truck', label: 'Грузовики' }]
+  state.missionsModVehicles = [{ id: 'm1', model: 'Dup', name: 'Dup Van', zip: 'dup.zip',
+    detected_class: 'other', detected_label: 'Прочее', override: '', config_count: 1 }]
+  state.missionsConfigLimits = {}
+  state.missionsModScanError = false
+  state.missionsConfig = Object.assign({}, baseConfig)
+  state.missionsModOverrides = null
+  state.missionsConfigDirty = false
+  state.missionPresets = [{ id: 'p1', name: 'Mine', builtin: false, created_by: 'me',
+    can_delete: true, config: { offer_timeout: 90 } }]
+  state.appliedMissionPresetId = 'p1'
+  const root = el('mission-preset-cards')
+  P0._renderMissionsConfig()
+  P0._renderMissionPresets()
+  assert.ok(root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+  assert.ok(root.innerHTML.includes('Применён'), root.innerHTML)
+
+  P0._onMissionsConfigInput({
+    type: 'input',
+    target: {
+      tagName: 'INPUT',
+      attrs: {},
+      closest: function (sel) { return sel === '.p0-missions-config' ? {} : null },
+      classList: { contains: function () { return false } },
+      getAttribute: function (k) { return this.attrs[k] === undefined ? null : this.attrs[k] },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] }
+    }
+  })
+  assert.strictEqual(state.appliedMissionPresetId, '', 'manual form edit clears applied badge')
+  assert.strictEqual(state.missionsConfigDirty, true)
+  assert.ok(!root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+  assert.ok(!root.innerHTML.includes('Применён'), root.innerHTML)
+
+  state.appliedMissionPresetId = 'p1'
+  state.missionsConfigDirty = false
+  P0._renderMissionPresets()
+  P0._setOverride('Dup', 'truck')
+  assert.strictEqual(state.missionsModOverrides.dup, 'truck')
+  assert.strictEqual(state.appliedMissionPresetId, '', 'override draft clears applied badge')
+  assert.strictEqual(state.missionsConfigDirty, true)
+  assert.ok(!root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+
+  state.appliedMissionPresetId = 'p1'
+  state.missionsConfigDirty = false
+  P0._renderMissionPresets()
+  assert.ok(root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+  await P0._loadMissionsConfig()
+  assert.strictEqual(state.appliedMissionPresetId, '', 'config load clears applied badge')
+  assert.ok(!root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+  assert.strictEqual(el('p0-missions-pickup-grace').value, '35')
+
+  state.appliedMissionPresetId = 'p1'
+  state.missionsConfigDirty = true
+  P0._renderMissionPresets()
+  assert.ok(root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+  await P0._saveMissionsConfig(el('p0-missions-config-save'))
+  assert.strictEqual(state.appliedMissionPresetId, '', 'saving settings clears applied badge')
+  assert.ok(!root.innerHTML.includes('data-applied="1"'), root.innerHTML)
+  assert.strictEqual(el('p0-missions-config-note').textContent, 'Настройки сохранены.')
+})().catch(function (err) {
+  console.error(err)
+  process.exit(1)
+})
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js')],
+                capture_output=True, encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required')
+    def test_mod_cards_duplicate_ids_focus_and_modal_locale_in_node(self):
+        source = self.p0.replace(
+            'window.P0 = {',
+            'window.P0 = {\n'
+            '    _renderMissionsConfig: p0RenderMissionsConfig,\n'
+            '    _openMod: p0OpenMissionsModModal,\n'
+            '    _applyMod: p0ApplyMissionsModModal,\n'
+            '    _refreshLanguage: p0RefreshMissionsForLanguage,', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'p0.js').write_text(source, encoding='utf-8')
+            (root / 'run.js').write_text("""
+const fs = require('fs')
+const path = require('path')
+const assert = require('assert')
+const elements = {}
+function el(id) {
+  if (!elements[id]) {
+    elements[id] = {
+      id: id, innerHTML: '', textContent: '', value: '', checked: false,
+      disabled: false, hidden: false, readOnly: false, min: '', max: '', step: '',
+      className: '', attrs: {}, dataset: {}, parentElement: null, focused: false,
+      classList: {
+        _set: {},
+        add: function (c) { this._set[c] = true },
+        remove: function (c) { delete this._set[c] },
+        contains: function (c) { return !!this._set[c] },
+        toggle: function (c, on) { if (on) this._set[c] = true; else delete this._set[c] }
+      },
+      setAttribute: function (k, v) { this.attrs[k] = String(v) },
+      removeAttribute: function (k) { delete this.attrs[k] },
+      getAttribute: function (k) {
+        return this.attrs[k] === undefined ? null : this.attrs[k]
+      },
+      addEventListener: function () {},
+      checkValidity: function () { return true },
+      querySelector: function () { return null },
+      querySelectorAll: function () { return [] },
+      focus: function () { this.focused = true },
+      contains: function () { return false }
+    }
+  }
+  return elements[id]
+}
+function p0ModalIsOpen(node) {
+  return !!(node && node.classList && node.classList.contains('is-open'))
+}
+function p0SetModalOpen(node, open) {
+  if (!node || !node.classList) return
+  if (open) node.classList.add('is-open')
+  else node.classList.remove('is-open')
+}
+global.p0ModalIsOpen = p0ModalIsOpen
+global.p0SetModalOpen = p0SetModalOpen
+let queryAllImpl = function () { return [] }
+global.document = {
+  readyState: 'loading',
+  documentElement: { lang: 'ru' },
+  activeElement: null,
+  body: {},
+  addEventListener: function () {},
+  getElementById: el,
+  contains: function () { return false },
+  querySelector: function () { return null },
+  querySelectorAll: function (sel) { return queryAllImpl(sel) }
+}
+const dictionaries = {}
+for (const code of ['ru', 'en', 'de']) {
+  dictionaries[code] = JSON.parse(fs.readFileSync(path.join(process.argv[3], code + '.json'), 'utf8'))
+}
+let lang = 'ru'
+const ki = {
+  t: function (text) {
+    if (lang === 'ru') return text
+    const current = dictionaries[lang] || {}
+    if (Object.prototype.hasOwnProperty.call(current, text)) return current[text]
+    if (Object.prototype.hasOwnProperty.call(dictionaries.en, text)) return dictionaries.en[text]
+    return text
+  }
+}
+global.window = {
+  console: console,
+  p0ModalIsOpen: p0ModalIsOpen,
+  p0SetModalOpen: p0SetModalOpen,
+  ki18n: ki,
+  toast: function () {}
+}
+eval(fs.readFileSync(process.argv[2], 'utf8'))
+const P0 = window.P0
+const state = P0._state
+state.roleKnown = true
+state.role = 'admin'
+state.busy = {}
+state.missionsClasses = [
+  { id: 'bus', label: 'Автобусы' },
+  { id: 'truck', label: 'Грузовики' },
+  { id: 'passenger', label: 'Легковые' }
+]
+state.missionsModVehicles = [
+  { id: 'zipA::Dup', model: 'Dup', name: 'Alpha', zip: 'zipA.zip',
+    detected_class: 'bus', detected_label: 'Автобусы', override: '',
+    effective_class: 'bus', effective_label: 'Автобусы', config_count: 1 },
+  { id: 'zipB::Dup', model: 'Dup', name: 'Beta', zip: 'zipB.zip',
+    detected_class: 'bus', detected_label: 'Автобусы', override: '',
+    effective_class: 'bus', effective_label: 'Автобусы', config_count: 2 }
+]
+state.missionsConfig = {
+  taxi_classes: ['passenger'], delivery_classes: ['passenger'],
+  offer_timeout: 90, active_timeout: 1200, tariff_scale: 1,
+  taxi_damage_limit: 50, harsh_cooldown: 2, loading_timeout: 45,
+  trip_extra_time: 0, rating_window: 100, pickup_grace: 30,
+  pickup_late_fee: 15, waiting_free_seconds: 10, waiting_pay_per_sec: 2,
+  rating_bonus_max: 10, cargo_weight_bonus_max: 10, events_enabled: 0,
+  no_show_chance: 10, address_change_chance: 15, multi_stop_enabled: 0,
+  multi_stop_chance: 25, chaining_enabled: 0, class_overrides: {}
+}
+state.missionsConfigLimits = {}
+state.missionsConfigDirty = false
+state.missionsModOverrides = null
+P0._renderMissionsConfig()
+const modBox = el('p0-missions-mod-classes')
+let cards = modBox.innerHTML
+assert.ok(cards.includes('data-p0-mission-mod-open="zipA::Dup"'), cards)
+assert.ok(cards.includes('data-p0-mission-mod-open="zipB::Dup"'), cards)
+assert.ok(!cards.includes('data-p0-mission-mod-open="Dup"'), cards)
+
+P0._openMod('zipB::Dup')
+assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), true)
+assert.strictEqual(el('p0-missions-mod-name').textContent, 'Beta')
+assert.strictEqual(el('p0-missions-mod-zip').textContent, 'zipB.zip')
+const select = el('p0-missions-mod-select')
+select.value = 'truck'
+P0._applyMod(false)
+assert.deepStrictEqual(state.missionsModOverrides, { dup: 'truck' })
+assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), false)
+
+P0._openMod('zipB::Dup')
+assert.strictEqual(el('p0-missions-mod-name').textContent, 'Beta')
+select.value = 'passenger'
+lang = 'de'
+document.documentElement.lang = 'de'
+P0._refreshLanguage()
+assert.strictEqual(p0ModalIsOpen(el('p0MissionsModModal')), true)
+assert.strictEqual(select.value, 'passenger', 'selected option survives language change')
+assert.ok(select.innerHTML.includes(dictionaries.de['Авто (определённый класс)']),
+  select.innerHTML)
+assert.ok(select.innerHTML.includes(dictionaries.de['Грузовики']), select.innerHTML)
+assert.strictEqual(el('p0-missions-mod-detected').textContent, dictionaries.de['Автобусы'])
+cards = modBox.innerHTML
+const manualBadge = dictionaries.de['Вручную: {value}'].replace('{value}', dictionaries.de['Грузовики'])
+assert.ok(cards.includes(manualBadge), cards)
+assert.ok(cards.includes(dictionaries.de['Настроить класс для работы'] + ': Beta'), cards)
+assert.ok(cards.includes(dictionaries.de['Настроить класс для работы'] + ': Alpha'), cards)
+
+let focusedButton = false
+const fakeButton = {
+  getAttribute: function (key) {
+    return key === 'data-p0-mission-mod-open' ? 'zipB::Dup' : null
+  },
+  focus: function () { focusedButton = true }
+}
+const active = {
+  closest: function (sel) {
+    if (sel !== '[data-p0-mission-mod-open]') return null
+    return { getAttribute: function (key) {
+      return key === 'data-p0-mission-mod-open' ? 'zipB::Dup' : null
+    } }
+  }
+}
+modBox.contains = function (node) { return node === active }
+document.activeElement = active
+queryAllImpl = function (sel) {
+  if (sel === '[data-p0-mission-mod-open]') return [fakeButton]
+  return []
+}
+P0._refreshLanguage()
+assert.strictEqual(focusedButton, true, 'focus returns to the same mod open button')
+""", encoding='utf-8')
+            result = subprocess.run(
+                ['node', str(root / 'run.js'), str(root / 'p0.js'), str(I18N_DIR)],
                 capture_output=True, encoding='utf-8', timeout=15)
             self.assertEqual(0, result.returncode, result.stderr)
 

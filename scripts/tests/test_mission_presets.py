@@ -377,9 +377,11 @@ class MissionPresetsApiTests(unittest.TestCase):
         self.assertIn('class_override=busmod|bus\n', text)
         self.assertIn('class_override=modvan|pickup_van\n', text)
         audit = self._audit('mission.preset.apply')
-        self.assertEqual(1, len(audit))
+        self.assertEqual(2, len(audit))
         self.assertEqual('mp_admin', audit[0]['user'])
         self.assertEqual('builtin:quick', audit[0]['detail']['id'])
+        self.assertEqual('requested', audit[0]['detail']['result'])
+        self.assertEqual('applied', audit[1]['detail']['result'])
         # Unknown builtin preset -> 404.
         self.assertEqual(404, self._apply(admin, 'builtin:missing').status_code)
 
@@ -517,7 +519,7 @@ class MissionPresetsApiTests(unittest.TestCase):
                     'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?)',
                     ('Migrated', '{}', 10, 10, 'admin', 'admin'))
             self.assertEqual([
-                'id', 'name', 'config', 'created_at', 'updated_at',
+                'id', 'name', 'name_key', 'config', 'created_at', 'updated_at',
                 'created_by', 'updated_by',
             ], columns)
             p0_core._init_db(db)
@@ -526,8 +528,261 @@ class MissionPresetsApiTests(unittest.TestCase):
                     'PRAGMA table_info(mission_presets)')]
                 count = conn.execute(
                     'SELECT COUNT(*) AS n FROM mission_presets').fetchone()['n']
+                table_sql = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' "
+                    "AND name='mission_presets'").fetchone()['sql']
             self.assertEqual(columns, columns_after_reinit)
             self.assertEqual(1, count)
+            self.assertIn('AUTOINCREMENT', table_sql.upper())
+
+    def _insert_raw_preset(self, name, config_text, created_by='mp_operator',
+                           key=None, preset_id=None):
+        key = name.strip().casefold() if key is None else key
+        with p0_core._connect(self.db) as conn:
+            if preset_id is None:
+                cursor = conn.execute(
+                    'INSERT INTO mission_presets(name,name_key,config,created_at,'
+                    'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?,?)',
+                    (name, key, config_text, 100, 100, created_by, created_by))
+                return cursor.lastrowid
+            conn.execute(
+                'INSERT INTO mission_presets(id,name,name_key,config,created_at,'
+                'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?)',
+                (preset_id, name, key, config_text, 100, 100,
+                 created_by, created_by))
+            return preset_id
+
+    def test_autoincrement_ids_not_reused_and_reinit_idempotent(self):
+        operator = self._client('mp_operator')
+        first = self._save(operator, 'First work', {})
+        self.assertEqual(201, first.status_code, first.get_json())
+        first_id = first.get_json()['preset']['id']
+        self.assertEqual(200, self._delete(operator, first_id).status_code)
+        second = self._save(operator, 'Second work', {})
+        self.assertEqual(201, second.status_code, second.get_json())
+        second_id = second.get_json()['preset']['id']
+        self.assertGreater(second_id, first_id)
+        p0_core._init_db(self.db)
+        p0_core._init_db(self.db)
+        third = self._save(operator, 'Third work', {})
+        self.assertEqual(201, third.status_code, third.get_json())
+        self.assertGreater(third.get_json()['preset']['id'], second_id)
+        with p0_core._connect(self.db) as conn:
+            table_sql = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' "
+                "AND name='mission_presets'").fetchone()['sql']
+        self.assertIn('AUTOINCREMENT', table_sql.upper())
+
+    def test_old_mission_presets_migration_adds_autoincrement_and_name_key(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'legacy.db')
+            conn = sqlite3.connect(db)
+            try:
+                conn.execute(
+                    'CREATE TABLE mission_presets ('
+                    'id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, '
+                    'config TEXT NOT NULL, created_at INTEGER NOT NULL, '
+                    'updated_at INTEGER NOT NULL, created_by TEXT NOT NULL, '
+                    'updated_by TEXT NOT NULL)')
+                rows = [
+                    (5, 'Смена', '{"offer_timeout":45}', 10, 11, 'a', 'b'),
+                    (6, 'смена', '{"offer_timeout":50}', 12, 13, 'c', 'd'),
+                    (9, 'Straße', '{"offer_timeout":60}', 14, 15, 'e', 'f'),
+                ]
+                conn.executemany(
+                    'INSERT INTO mission_presets VALUES (?,?,?,?,?,?,?)', rows)
+                conn.commit()
+            finally:
+                conn.close()
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                table_sql = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' "
+                    "AND name='mission_presets'").fetchone()['sql']
+                columns = [row['name'] for row in conn.execute(
+                    'PRAGMA table_info(mission_presets)')]
+                rows_after = [dict(row) for row in conn.execute(
+                    'SELECT * FROM mission_presets ORDER BY id')]
+                index_sql = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='index' "
+                    "AND name='mission_presets_name_key_idx'").fetchone()
+                conn.execute(
+                    'INSERT INTO mission_presets(name,name_key,config,created_at,'
+                    'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?,?)',
+                    ('New', 'new', '{}', 20, 20, 'a', 'a'))
+                new_id = conn.execute(
+                    'SELECT id FROM mission_presets WHERE name_key=?',
+                    ('new',)).fetchone()['id']
+                conn.execute('DELETE FROM mission_presets WHERE id=?', (new_id,))
+                conn.execute(
+                    'INSERT INTO mission_presets(name,name_key,config,created_at,'
+                    'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?,?)',
+                    ('Newer', 'newer', '{}', 21, 21, 'a', 'a'))
+                newer_id = conn.execute(
+                    'SELECT id FROM mission_presets WHERE name_key=?',
+                    ('newer',)).fetchone()['id']
+            self.assertIn('AUTOINCREMENT', table_sql.upper())
+            self.assertIn('name_key', columns)
+            self.assertEqual([5, 6, 9], [row['id'] for row in rows_after])
+            self.assertEqual(
+                ['{"offer_timeout":45}', '{"offer_timeout":50}',
+                 '{"offer_timeout":60}'],
+                [row['config'] for row in rows_after])
+            self.assertEqual(
+                ['смена', 'смена#6', 'strasse'],
+                [row['name_key'] for row in rows_after])
+            self.assertIsNotNone(index_sql)
+            self.assertEqual(10, new_id)
+            self.assertEqual(11, newer_id)
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                count = conn.execute(
+                    'SELECT COUNT(*) AS n FROM mission_presets').fetchone()['n']
+            self.assertEqual(4, count)
+
+    def test_unicode_names_unique_casefold(self):
+        operator = self._client('mp_operator')
+        other = self._client('mp_other')
+        response = self._save(operator, 'Смена', {'offer_timeout': 70})
+        self.assertEqual(201, response.status_code, response.get_json())
+        preset_id = response.get_json()['preset']['id']
+        # Another user cannot take the same Unicode name in another case.
+        self.assertEqual(409, self._save(other, 'смена', {}).status_code)
+        # The owner saving the same name in another case updates in place.
+        response = self._save(operator, 'смена', {'offer_timeout': 80})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(preset_id, response.get_json()['preset']['id'])
+        self.assertEqual('смена', response.get_json()['preset']['name'])
+        self.assertEqual(
+            1, len([item for item in self._presets()
+                    if not item['builtin']]))
+        with p0_core._connect(self.db) as conn:
+            stored = conn.execute(
+                'SELECT name_key FROM mission_presets WHERE id=?',
+                (preset_id,)).fetchone()['name_key']
+        self.assertEqual('смена', stored)
+        response = self._save(operator, 'Straße', {})
+        self.assertEqual(201, response.status_code, response.get_json())
+        second_id = response.get_json()['preset']['id']
+        self.assertEqual(409, self._save(other, 'STRASSE', {}).status_code)
+        response = self._save(operator, 'STRASSE', {'offer_timeout': 90})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(second_id, response.get_json()['preset']['id'])
+        # Explicit id rename must respect folded uniqueness.
+        self.assertEqual(409, self._save(
+            operator, 'СМЕНА', {}, id=second_id).status_code)
+        # Built-in Cyrillic names are reserved case-insensitively.
+        self.assertEqual(409, self._save(
+            operator, 'БЫСТРАЯ СМЕНА', {}).status_code)
+
+    def test_invalid_user_configs_are_flagged_and_apply_returns_422(self):
+        operator = self._client('mp_operator')
+        admin = self._client('mp_admin')
+        broken_id = self._insert_raw_preset(
+            'Broken JSON', '{not valid json', created_by='mp_operator')
+        bad_tariff_id = self._insert_raw_preset(
+            'Bad tariff', json.dumps({'tariff_scale': 'not-a-number'}),
+            created_by='mp_operator')
+        valid = self._save(operator, 'Valid work', {'offer_timeout': 65})
+        self.assertEqual(201, valid.status_code, valid.get_json())
+        presets = {item['name']: item for item in self._presets(admin)
+                   if not item['builtin']}
+        broken = presets['Broken JSON']
+        self.assertIs(True, broken['invalid'])
+        self.assertEqual({}, broken['config'])
+        self.assertEqual('', broken['summary'])
+        self.assertEqual('', broken['summary_en'])
+        self.assertTrue(broken['can_edit'])
+        self.assertTrue(broken['can_delete'])
+        bad_tariff = presets['Bad tariff']
+        self.assertIs(True, bad_tariff['invalid'])
+        self.assertEqual({}, bad_tariff['config'])
+        valid_item = presets['Valid work']
+        self.assertIs(False, valid_item['invalid'])
+        self.assertEqual(65, valid_item['config']['offer_timeout'])
+        self.assertTrue(valid_item['summary'])
+        # Applying an invalid preset returns 422 and leaves the file untouched.
+        events_api.save_mission_config({'offer_timeout': 77})
+        with open(self.config_path, 'rb') as handle:
+            before = handle.read()
+        for preset_id in (broken_id, bad_tariff_id):
+            response = self._apply(operator, preset_id)
+            self.assertEqual(422, response.status_code, response.get_json())
+            self.assertEqual('Preset config is invalid',
+                             response.get_json()['error'])
+            with open(self.config_path, 'rb') as handle:
+                self.assertEqual(before, handle.read())
+        self.assertEqual([], self._audit('mission.preset.apply'))
+
+    def test_apply_audit_failure_before_write_keeps_file(self):
+        admin = self._client('mp_admin')
+        events_api.save_mission_config({'offer_timeout': 77})
+        with open(self.config_path, 'rb') as handle:
+            before = handle.read()
+        with mock.patch.object(
+                p0_core, '_audit', side_effect=RuntimeError('db down')), \
+                mock.patch.object(
+                    events_api, 'save_mission_config',
+                    wraps=events_api.save_mission_config) as save_mock:
+            response = self._apply(admin, 'builtin:quick')
+        self.assertEqual(500, response.status_code, response.get_json())
+        self.assertFalse(save_mock.called)
+        with open(self.config_path, 'rb') as handle:
+            self.assertEqual(before, handle.read())
+
+    def test_apply_post_write_audit_failure_still_returns_200(self):
+        admin = self._client('mp_admin')
+        with mock.patch.object(
+                p0_core, '_audit',
+                side_effect=[None, RuntimeError('post audit failed')]) as audit:
+            response = self._apply(admin, 'builtin:quick')
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(2, audit.call_count)
+        self.assertTrue(os.path.isfile(self.config_path))
+        self.assertEqual(
+            45, events_api.load_mission_config()['offer_timeout'])
+
+    def test_preset_id_bounds_return_404_or_400_without_500(self):
+        admin = self._client('mp_admin')
+        operator = self._client('mp_operator')
+        max_id = 9223372036854775807
+        for bad in (str(max_id + 1), '-1', '0',
+                    '9' * 30, 'not-a-number'):
+            self.assertEqual(404, self._apply(admin, bad).status_code, bad)
+            self.assertEqual(404, self._delete(admin, bad).status_code, bad)
+        self.assertEqual(404, self._apply(admin, str(max_id)).status_code)
+        self.assertEqual(404, self._delete(admin, str(max_id)).status_code)
+        for bad_id in (max_id + 1, str(max_id + 1),
+                       -max_id - 1, '-' + str(max_id + 1)):
+            response = self._save(operator, 'Bad bound', {}, id=bad_id)
+            self.assertEqual(400, response.status_code, response.get_json())
+        self.assertEqual(404, self._save(
+            operator, 'Unused max', {}, id=max_id).status_code)
+
+    def test_viewer_owner_flags_false_operator_admin_rules(self):
+        operator = self._client('mp_operator')
+        admin = self._client('mp_admin')
+        response = self._save(operator, 'Owned work', {})
+        self.assertEqual(201, response.status_code, response.get_json())
+        preset_id = response.get_json()['preset']['id']
+        with p0_core._connect(self.db) as conn:
+            conn.execute(
+                "UPDATE settings SET value='viewer' WHERE key='role:mp_operator'")
+        try:
+            demoted = self._client('mp_operator')
+            item = [entry for entry in self._presets(demoted)
+                    if entry.get('id') == preset_id][0]
+            self.assertIs(False, item['can_edit'])
+            self.assertIs(False, item['can_delete'])
+            admin_item = [entry for entry in self._presets(admin)
+                          if entry.get('id') == preset_id][0]
+            self.assertIs(True, admin_item['can_edit'])
+            self.assertIs(True, admin_item['can_delete'])
+        finally:
+            with p0_core._connect(self.db) as conn:
+                conn.execute(
+                    "UPDATE settings SET value='operator' "
+                    "WHERE key='role:mp_operator'")
 
 
 if __name__ == '__main__':

@@ -146,24 +146,36 @@ def _mission_builtin_names_lower():
 
 def _mission_user_record(row):
     raw = row['config']
+    invalid = False
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            raw = {}
-    try:
-        clean = events_api.normalize_mission_config(
-            raw if isinstance(raw, dict) else {},
-            base=events_api.default_mission_config())
-    except ValueError:
-        clean = raw if isinstance(raw, dict) else {}
-    summary, summary_en = _mission_summaries(clean)
+        except (TypeError, ValueError):
+            raw = None
+            invalid = True
+    if not isinstance(raw, dict):
+        raw = {}
+        invalid = True
+    if invalid:
+        clean = {}
+        summary, summary_en = '', ''
+    else:
+        try:
+            clean = events_api.normalize_mission_config(
+                raw, base=events_api.default_mission_config())
+        except ValueError:
+            invalid = True
+            clean = {}
+            summary, summary_en = '', ''
+        else:
+            summary, summary_en = _mission_summaries(clean)
     return {
         'id': int(row['id']),
         'name': row['name'],
         'name_en': row['name'],
         'config': clean,
         'builtin': False,
+        'invalid': invalid,
         'created_by': row['created_by'],
         'updated_by': row['updated_by'],
         'updated_at': int(row['updated_at'] or 0),
@@ -174,12 +186,14 @@ def _mission_user_record(row):
 
 def _serialize_mission(record, username, role):
     builtin = bool(record.get('builtin'))
+    invalid = bool(record.get('invalid'))
     admin = core.role_at_least(role, 'admin')
+    can_mutate = core.role_at_least(role, 'operator')
     owner = record.get('created_by') == username
-    can_change = (not builtin) and (admin or owner)
+    can_change = (not builtin) and can_mutate and (admin or owner)
     summary = record.get('summary')
     summary_en = record.get('summary_en')
-    if not summary or not summary_en:
+    if not invalid and (not summary or not summary_en):
         summary, summary_en = _mission_summaries(record.get('config') or {})
     return {
         'id': record['id'] if builtin else int(record['id']),
@@ -187,6 +201,7 @@ def _serialize_mission(record, username, role):
         'name_en': record.get('name_en') or record['name'],
         'config': record.get('config') or {},
         'builtin': builtin,
+        'invalid': invalid,
         'created_by': record.get('created_by') or 'system',
         'updated_by': record.get('updated_by') or ('system' if builtin else ''),
         'updated_at': 0 if builtin else int(record.get('updated_at') or 0),
@@ -291,9 +306,9 @@ def register_preset_routes(app, runtime):
             return None, core._response_error('Preset not found', 404)
         try:
             target = int(text)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None, core._response_error('Preset not found', 404)
-        if target < 1:
+        if target < 1 or target > 9223372036854775807:
             return None, core._response_error('Preset not found', 404)
         with core._connect(db_path) as conn:
             row = conn.execute(
@@ -582,16 +597,16 @@ def register_preset_routes(app, runtime):
                 preset_id = int(raw_id.strip())
             else:
                 return core._response_error('Preset id is invalid', 400)
-            if preset_id < 1:
+            if preset_id < 1 or preset_id > 9223372036854775807:
                 return core._response_error('Preset id is invalid', 400)
 
         builtin_names = _mission_builtin_names_lower()
-        folded = name.casefold()
+        name_key = name.strip().casefold()
         updated_existing = False
         with core._DB_LOCK, core._connect(db_path) as conn:
             role = core._role(conn, username)
             admin = core.role_at_least(role, 'admin')
-            if folded in builtin_names:
+            if name_key in builtin_names:
                 return core._response_error(
                     'A config with this name already exists (built-in)', 409)
             if preset_id is not None:
@@ -604,16 +619,16 @@ def register_preset_routes(app, runtime):
                     return core._response_error(
                         'Only the owner or an admin can edit this config', 403)
                 conflict = conn.execute(
-                    'SELECT id FROM mission_presets WHERE lower(name)=lower(?) AND id<>?',
-                    (name, preset_id)).fetchone()
+                    'SELECT id FROM mission_presets WHERE name_key=? AND id<>?',
+                    (name_key, preset_id)).fetchone()
                 if conflict:
                     return core._response_error(
                         'A config with this name already exists', 409)
                 try:
                     conn.execute(
-                        'UPDATE mission_presets SET name=?,config=?,updated_at=?,'
-                        'updated_by=? WHERE id=?',
-                        (name, config_text, now, username, preset_id))
+                        'UPDATE mission_presets SET name=?,name_key=?,config=?,'
+                        'updated_at=?,updated_by=? WHERE id=?',
+                        (name, name_key, config_text, now, username, preset_id))
                 except sqlite3.IntegrityError:
                     return core._response_error(
                         'A config with this name already exists', 409)
@@ -621,8 +636,8 @@ def register_preset_routes(app, runtime):
             else:
                 existing = conn.execute(
                     'SELECT id,name,created_by FROM mission_presets '
-                    'WHERE lower(name)=lower(?) ORDER BY id LIMIT 1',
-                    (name,)).fetchone()
+                    'WHERE name_key=? ORDER BY id LIMIT 1',
+                    (name_key,)).fetchone()
                 if existing is not None:
                     if existing['created_by'] != username:
                         return core._response_error(
@@ -630,9 +645,9 @@ def register_preset_routes(app, runtime):
                     preset_id = int(existing['id'])
                     try:
                         conn.execute(
-                            'UPDATE mission_presets SET name=?,config=?,updated_at=?,'
-                            'updated_by=? WHERE id=?',
-                            (name, config_text, now, username, preset_id))
+                            'UPDATE mission_presets SET name=?,name_key=?,config=?,'
+                            'updated_at=?,updated_by=? WHERE id=?',
+                            (name, name_key, config_text, now, username, preset_id))
                     except sqlite3.IntegrityError:
                         return core._response_error(
                             'A config with this name already exists', 409)
@@ -640,9 +655,11 @@ def register_preset_routes(app, runtime):
                 else:
                     try:
                         cursor = conn.execute(
-                            'INSERT INTO mission_presets(name,config,created_at,'
-                            'updated_at,created_by,updated_by) VALUES(?,?,?,?,?,?)',
-                            (name, config_text, now, now, username, username))
+                            'INSERT INTO mission_presets(name,name_key,config,'
+                            'created_at,updated_at,created_by,updated_by) '
+                            'VALUES(?,?,?,?,?,?,?)',
+                            (name, name_key, config_text, now, now,
+                             username, username))
                     except sqlite3.IntegrityError:
                         return core._response_error(
                             'A config with this name already exists', 409)
@@ -665,9 +682,9 @@ def register_preset_routes(app, runtime):
             return core._response_error('Built-in configs are read-only', 403)
         try:
             target = int(preset_id)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return core._response_error('Preset not found', 404)
-        if target < 1:
+        if target < 1 or target > 9223372036854775807:
             return core._response_error('Preset not found', 404)
         username = session['user']
         with core._DB_LOCK, core._connect(db_path) as conn:
@@ -693,13 +710,27 @@ def register_preset_routes(app, runtime):
         record, error = resolve_mission_preset(preset_id)
         if error:
             return error
-        with events_api._EVENTS_POOL_LOCK:
-            saved = events_api.save_mission_config(record['config'])
+        if record.get('invalid'):
+            return core._response_error('Preset config is invalid', 422)
         with core._DB_LOCK, core._connect(db_path) as conn:
             core._audit(conn, username, 'mission.preset.apply', {
                 'id': record['id'], 'name': record['name'],
-                'result': 'applied',
+                'result': 'requested',
             })
+        with events_api._EVENTS_POOL_LOCK:
+            saved = events_api.save_mission_config(record['config'])
+        try:
+            with core._DB_LOCK, core._connect(db_path) as conn:
+                core._audit(conn, username, 'mission.preset.apply', {
+                    'id': record['id'], 'name': record['name'],
+                    'result': 'applied',
+                })
+        except Exception:
+            try:
+                runtime.app.logger.warning(
+                    'Failed to audit mission preset apply', exc_info=True)
+            except Exception:
+                pass
         payload = events_api.mission_config_payload(saved)
         return jsonify({
             'success': True,

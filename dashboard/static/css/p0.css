@@ -901,6 +901,11 @@
   padding-right: 4px;
   -webkit-overflow-scrolling: touch;
 }
+.race-preset-cards:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+.race-preset-actions .btn { scroll-margin: 8px; }
 .race-preset-card {
   scroll-margin: 8px;
   display: grid;
@@ -995,6 +1000,10 @@
 .race-preset-applied {
   background: var(--preset-active-bg);
   color: var(--preset-active-text);
+}
+.race-preset-invalid {
+  background: var(--rc-danger-soft);
+  color: var(--rc-danger);
 }
 .race-preset-actions {
   grid-area: actions;
@@ -3024,7 +3033,7 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
 .p0-missions-chip:has(input:disabled) { opacity: 0.65; cursor: default; }
 .p0-missions-mod-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 8px;
   max-height: 400px;
   overflow-y: auto;

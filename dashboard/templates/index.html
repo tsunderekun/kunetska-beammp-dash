@@ -802,7 +802,7 @@
             <button type="button" class="btn btn-primary" id="race-preset-save" data-p0-min-role="operator">Сохранить текущий конфиг</button>
           </div>
           <div id="race-preset-name-error" class="p0-field-error" role="alert" hidden></div>
-          <div id="race-preset-cards" class="race-preset-cards" data-i18n-skip>
+          <div id="race-preset-cards" class="race-preset-cards" data-i18n-skip tabindex="0" role="region" aria-label="Конфиги заезда" data-i18n-aria="Конфиги заезда">
             <div class="race-preset-empty">Конфигов пока нет. Выберите машины и правила, затем нажмите „Сохранить текущий конфиг“.</div>
           </div>
           <p id="race-presets-note" class="p0-note" hidden></p>
@@ -1745,7 +1745,7 @@
             <button type="button" class="btn btn-primary" id="mission-preset-save" data-p0-min-role="operator" disabled data-i18n="Сохранить текущий конфиг">Сохранить текущий конфиг</button>
           </div>
           <div id="mission-preset-name-error" class="p0-field-error" role="alert" hidden></div>
-          <div id="mission-preset-cards" class="race-preset-cards" data-i18n-skip>
+          <div id="mission-preset-cards" class="race-preset-cards" data-i18n-skip tabindex="0" role="region" aria-label="Конфиги работы" data-i18n-aria="Конфиги работы">
             <div class="race-preset-empty">Конфигов работы пока нет. Настройте параметры и нажмите „Сохранить текущий конфиг“.</div>
           </div>
           <p id="mission-presets-note" class="p0-note" hidden></p>
@@ -2415,7 +2415,7 @@
           <span data-i18n="Класс для работы">Класс для работы</span>
           <select class="input-field p0-missions-mod-select" id="p0-missions-mod-select" disabled></select>
         </label>
-        <p class="p0-hint p0-missions-mod-modal-hint" id="p0-missions-mod-hint" data-i18n="Переопределение класса действует только на соло-миссии.">Переопределение класса действует только на соло-миссии.</p>
+        <p class="p0-hint p0-missions-mod-modal-hint" id="p0-missions-mod-hint" data-i18n="Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».">Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».</p>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-sm" id="p0-missions-mod-reset" data-i18n="Сбросить">Сбросить</button>

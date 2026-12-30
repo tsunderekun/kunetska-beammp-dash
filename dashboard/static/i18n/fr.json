@@ -1688,5 +1688,16 @@
   "Удержание {n}%": "Retenue {n}%",
   "События: {v}": "Événements : {v}",
   "Мульти-стопы: {v}": "Arrêts multiples : {v}",
-  "Цепочка: {v}": "Chaîne : {v}"
+  "Цепочка: {v}": "Chaîne : {v}",
+  "Применить конфиг?": "Appliquer la configuration ?",
+  "Несохранённые изменения будут потеряны.": "Les modifications non enregistrées seront perdues.",
+  "Стандарт": "Standard",
+  "Быстрая смена": "Changement rapide",
+  "Спокойная работа": "Travail détendu",
+  "События и цепочки": "Événements et chaînes",
+  "Повреждённый конфиг": "Configuration corrompue",
+  "Конфиг повреждён или несовместим": "La configuration est corrompue ou incompatible",
+  "Конфиг с таким названием уже существует": "Une configuration avec ce nom existe déjà",
+  "Недостаточно прав": "Permissions insuffisantes",
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "Le remplacement de classe ne s’applique qu’aux missions solo. « Appliquer » ne modifie que le brouillon — pour enregistrer les paramètres, utilisez le bouton commun « Enregistrer »."
 }

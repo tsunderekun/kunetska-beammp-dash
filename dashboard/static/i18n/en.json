@@ -1688,5 +1688,16 @@
   "Удержание {n}%": "Withholding {n}%",
   "События: {v}": "Events: {v}",
   "Мульти-стопы: {v}": "Multi-stops: {v}",
-  "Цепочка: {v}": "Chain: {v}"
+  "Цепочка: {v}": "Chain: {v}",
+  "Применить конфиг?": "Apply config?",
+  "Несохранённые изменения будут потеряны.": "Unsaved changes will be lost.",
+  "Стандарт": "Standard",
+  "Быстрая смена": "Quick shift",
+  "Спокойная работа": "Relaxed work",
+  "События и цепочки": "Events & chaining",
+  "Повреждённый конфиг": "Corrupted config",
+  "Конфиг повреждён или несовместим": "The config is corrupted or incompatible",
+  "Конфиг с таким названием уже существует": "A config with this name already exists",
+  "Недостаточно прав": "Insufficient permissions",
+  "Переопределение класса действует только на соло-миссии. «Применить» меняет только черновик — чтобы записать настройки, нажмите общую кнопку «Сохранить».": "The class override applies to solo missions only. “Apply” changes only the draft — to save the settings, use the shared “Save” button."
 }
