@@ -59,11 +59,26 @@ function resetMusicRetries() {
     musicRetryTimer = null
   }
 }
-
+function loadMusicGain() {
+  // Persisted volume/mute live in Lua even with an empty local playlist.
+  engineLua('ke_uiGetMusicVolume()', (vol) => {
+    const volume = Number(vol)
+    if (!Number.isFinite(volume)) return
+    musicGain.volume = clamp01(volume, musicGain.volume)
+    musicVolume.value = Math.max(0, Math.min(100, Math.round(musicGain.volume * 100)))
+    applyMusicGain()
+  })
+  engineLua('ke_uiIsMusicMuted()', (muted) => {
+    musicGain.muted = luaBool(muted)
+    musicMuted.value = musicGain.muted
+    applyMusicGain()
+  })
+}
 function loadMusicState() {
   // modScript defines safe stubs for these globals, so a direct call is safe
   // even while the Lua extension is still loading. engineLua only accepts a
   // simple function-call statement, not an `or` expression.
+  loadMusicGain()
   engineLua('ke_uiHasRaceMusic()', (result) => {
     musicAvailable.value = luaBool(result)
     if (!musicAvailable.value) {
@@ -84,22 +99,8 @@ function loadMusicState() {
     musicRetry = 0
     musicNoTracks.value = false
     engineLua('ke_radio_request()')
-    engineLua('ke_uiGetMusicVolume()', (vol) => {
-      const volume = Number(vol)
-      if (Number.isFinite(volume)) {
-        musicGain.volume = clamp01(volume, musicGain.volume)
-        musicVolume.value = Math.max(0, Math.min(100, Math.round(musicGain.volume * 100)))
-        applyMusicGain()
-      }
-    })
-    engineLua('ke_uiIsMusicMuted()', (muted) => {
-      musicGain.muted = luaBool(muted)
-      musicMuted.value = musicGain.muted
-      applyMusicGain()
-    })
   })
 }
-
 function setMusicHint(show) {
   const next = show === true
   if (musicHintVisible.value === next) return
@@ -706,7 +707,7 @@ function disposeRaceMusic() {
   return { musicVolume, musicMuted, musicAvailable, musicNoTracks, musicHintVisible, radioAvailable, radioPlaying,
     musicGain, musicRetry, musicRetryTimer, musicPlayer, musicTracks, musicIndex, musicSignature,
     musicBlobUrl, musicXhr, musicLoadSeq, musicFailStreak, musicNeedsGesture, musicGestureArmed,
-    musicSkippedSrc, resetMusicRetries, loadMusicState, setMusicHint, onMusicHintClick,
+    musicSkippedSrc, resetMusicRetries, loadMusicGain, loadMusicState, setMusicHint, onMusicHintClick,
     onMusicVolume, toggleMusicMute, clamp01, applyMusicGain, readMusicGain, syncMusicHud,
     revokeMusicBlob, musicPathCandidates, musicBlobType, startMusicPlayback, onMusicGesture,
     onMusicPlaying, armMusicGesture, disarmMusicGesture, attachMusicBuffer, skipMusicTrack,

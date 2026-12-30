@@ -293,10 +293,43 @@ assert.deepEqual(m.missionPenalties.value, [])
 assert.deepEqual(m.missionPenaltyItems.value, [])
 assert.equal(m.formatPenaltyToken('damage:0'), '')
 assert.equal(m.formatPenaltyToken('damage:0.00'), '')
-assert.equal(m.formatPenaltyToken('damage:0.5'), 'Damage: 0.5')
+assert.equal(m.formatPenaltyToken('damage:0.02'), '')
+assert.equal(m.formatPenaltyToken('damage:0.5'), '')
+assert.equal(m.formatPenaltyToken('damage:0.99'), '')
+assert.equal(m.formatPenaltyToken('damage:0.995'), '')
+assert.equal(m.formatPenaltyToken('damage:1'), 'Damage: 1')
+assert.equal(m.formatPenaltyToken('damage:0.9999999995'), 'Damage: 1')
+assert.equal(m.formatPenaltyToken('damage:2.675'), 'Damage: 2.68')
 assert.equal(m.formatPenaltyToken('damage:5'), 'Damage: 5')
 assert.equal(m.formatPenaltyToken('damage:bad'), 'Damage: bad')
 assert.equal(m.formatPenaltyToken('damage'), 'Damage')
+// Damage below 1% is hidden entirely; sums reaching 1% are shown.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.5' })
+assert.deepEqual(m.missionPenalties.value, ['damage:0.5'])
+assert.deepEqual(m.missionPenaltyItems.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.995' })
+assert.deepEqual(m.missionPenaltyItems.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.5;damage:0.496' })
+assert.deepEqual(m.missionPenaltyItems.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.9999999995' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 1'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.5;damage:0.5' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 1'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:1.2;damage:0.5' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 1.7'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.02;damage:0.5' })
+assert.deepEqual(m.missionPenaltyItems.value, [])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.02;damage:1.2' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 1.22'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:1;damage:0.5' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 1.5'])
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:2.19;damage:0.5;harsh' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 2.69', 'Harsh driving'])
+lang = 'ru'
+assert.deepEqual(m.missionPenaltyItems.value, ['Урон: 2.69', 'Резкое вождение'])
+lang = 'en'
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.5;harsh;harsh' })
+assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving: 2'])
 
 // Penalty chips aggregate: damage sums, harsh counts, first-occurrence order.
 m.applyMission({
@@ -324,7 +357,7 @@ m.applyMission({
   active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
   penalties: 'damage:0.1;damage:0.2',
 })
-assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 0.3'])
+assert.deepEqual(m.missionPenaltyItems.value, [])
 m.applyMission({
   active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
   penalties: 'damage:3.19;harsh:2',
@@ -347,7 +380,7 @@ assert.deepEqual(m.missionPenaltyItems.value, [])
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0;damage:0.004' })
 assert.deepEqual(m.missionPenaltyItems.value, [])
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'damage:0.004;damage:0.004' })
-assert.deepEqual(m.missionPenaltyItems.value, ['Damage: 0.01'])
+assert.deepEqual(m.missionPenaltyItems.value, [])
 m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', penalties: 'harsh:2.0;harsh' })
 assert.deepEqual(m.missionPenaltyItems.value, ['Harsh driving: 3'])
 lang = 'ru'
@@ -378,6 +411,26 @@ assert.equal(m.missionResultSummary.value, '100 ₽ · 4★ · penalties: Damage
 lang = 'ru'
 assert.equal(m.missionResultSummary.value, '100 ₽ · 4★ · штрафы: Урон: 5')
 lang = 'en'
+m.applyMission({
+  active: false, ended: true, reason: 'completed', score: 100, stars: 4,
+  penalties: 'damage:0.02',
+})
+assert.equal(m.missionResultSummary.value, '100 ₽ · 4★')
+m.applyMission({
+  active: false, ended: true, reason: 'completed', score: 100, stars: 4,
+  penalties: 'damage:0.5',
+})
+assert.equal(m.missionResultSummary.value, '100 ₽ · 4★')
+m.applyMission({
+  active: false, ended: true, reason: 'completed', score: 100, stars: 4,
+  penalties: 'damage:0.995',
+})
+assert.equal(m.missionResultSummary.value, '100 ₽ · 4★')
+m.applyMission({
+  active: false, ended: true, reason: 'completed', score: 100, stars: 4,
+  penalties: 'damage:0.5;damage:0.496',
+})
+assert.equal(m.missionResultSummary.value, '100 ₽ · 4★')
 
 // Fare fallback uses the full route distance and stays stable while driving;
 // a server fare_estimate always wins.
@@ -1115,6 +1168,15 @@ m.clearMissionUi()
         radio = self._block(self.style, '.km-radio-btn')
         self.assertIn('min-width: 44px;', radio)
         self.assertIn('min-height: 44px;', radio)
+        volume = self._block(self.style, '.km-radio-volume')
+        self.assertIn('display: flex;', volume)
+        self.assertIn('pointer-events: auto;', volume)
+        radio_range = self._block(self.style, '.km-radio-range')
+        self.assertIn('flex: 1 1 auto;', radio_range)
+        self.assertIn('min-width: 0;', radio_range)
+        for selector in ('.km-radio-row', '.km-radio-mute', '.km-radio-mute-off',
+                         '.km-radio-val'):
+            self.assertIn(selector, self.style)
         route = self._block(self.style, '.km-offer-route')
         self.assertIn('overflow-wrap: anywhere;', route)
         self.assertIn('-webkit-line-clamp: 2;', route)

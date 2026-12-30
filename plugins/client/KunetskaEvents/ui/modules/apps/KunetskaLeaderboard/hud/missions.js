@@ -280,7 +280,7 @@ export function createMissions(core) {
     const idx = raw.indexOf(':')
     const kind = (idx >= 0 ? raw.slice(0, idx) : raw).trim()
     const value = idx >= 0 ? raw.slice(idx + 1).trim() : ''
-    if (kind === 'damage' && value && Number.isFinite(Number(value))) { const n = Math.round((Number(value) + 1e-9) * 100) / 100; return n <= 0 ? '' : `${t(PENALTY_LABELS.damage[0], PENALTY_LABELS.damage[1])}: ${n}` }
+    if (kind === 'damage' && value && Number.isFinite(Number(value))) { const v = Number(value); if (v < 1 - 1e-9) return ''; const n = Math.round((v + 1e-9) * 100) / 100; return `${t(PENALTY_LABELS.damage[0], PENALTY_LABELS.damage[1])}: ${n}` }
     const entry = PENALTY_LABELS[kind]
     if (!entry) return raw
     const label = t(entry[0], entry[1])
@@ -304,7 +304,7 @@ export function createMissions(core) {
         harsh += value ? num : 1
       } else entries.push({ at: i, token: raw })
     }
-    if (dmgAt >= 0) { const r = Math.round((dmg + 1e-9) * 100) / 100; if (r > 0) entries.push({ at: dmgAt, token: 'damage:' + r }) }
+    if (dmgAt >= 0 && dmg >= 1 - 1e-9) { const r = Math.round((dmg + 1e-9) * 100) / 100; entries.push({ at: dmgAt, token: 'damage:' + r }) }
     if (harshAt >= 0) entries.push({ at: harshAt, token: harsh === 1 ? 'harsh' : 'harsh:' + harsh })
     return entries.sort((a, b) => a.at - b.at).map(entry => entry.token)
   }

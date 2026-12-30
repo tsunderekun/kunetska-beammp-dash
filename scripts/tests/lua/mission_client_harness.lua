@@ -1409,12 +1409,12 @@ do
   vehicle.sectionDamage = 1.5
   fakeClock = 102.1
   M._missionTick(0.1)
-  vehicle.sectionDamage = 2.0
+  vehicle.sectionDamage = 3.0
   fakeClock = 104.2
   M._missionTick(0.1)
   local dmg = sentData("ke_mission_damage")
   report("damage_section_delta_reported",
-    #dmg == 2 and dmg[1] == "1.5" and dmg[2] == "0.5",
+    #dmg == 2 and dmg[1] == "1.5" and dmg[2] == "1.5",
     table.concat(dmg, ","))
 
   resetState()
@@ -1423,12 +1423,12 @@ do
   M.onMission("prompt|wait_loading")
   fakeClock = 110
   M._missionTick(0.1)
-  vehicle.deformation = 3.75
+  vehicle.deformation = 4.5
   fakeClock = 112.1
   M._missionTick(0.1)
   local dmg2 = sentData("ke_mission_damage")
   report("damage_deformation_fallback",
-    #dmg2 == 1 and dmg2[1] == "0.75", table.concat(dmg2, ","))
+    #dmg2 == 1 and dmg2[1] == "1.5", table.concat(dmg2, ","))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
@@ -1447,92 +1447,140 @@ do
   startTaxi(100, 200, 5)
   M.onMission("prompt|wait_loading")
   fakeClock = 102
-  vehicle.sectionDamage = 5.009
+  vehicle.sectionDamage = 5.6
   M._missionTick(0.1)
-  local tinyNoSend1 = countSent("ke_mission_damage") == 0
-    and approx(M._mission.dmgPrev, 5.009) and approx(M._mission.dmgPending, 0.009)
-    and approx(M._mission.damage, 5.009)
+  local subNoSend1 = countSent("ke_mission_damage") == 0
+    and approx(M._mission.dmgPrev, 5.6) and approx(M._mission.damage, 5.6)
   fakeClock = 104.1
-  vehicle.sectionDamage = 5.005
+  vehicle.sectionDamage = 6.2
   M._missionTick(0.1)
-  local tinyNoSend2 = countSent("ke_mission_damage") == 0
-    and approx(M._mission.dmgPrev, 5.005) and approx(M._mission.dmgPending, 0.009)
-    and approx(M._mission.damage, 5.005)
+  local subNoSend2 = countSent("ke_mission_damage") == 0
+    and approx(M._mission.dmgPrev, 6.2) and approx(M._mission.damage, 6.2)
   fakeClock = 106.2
-  vehicle.sectionDamage = 5.011
+  vehicle.sectionDamage = 7.2
   M._missionTick(0.1)
-  local tinySent = sentData("ke_mission_damage")
-  local tinyOk = #tinySent == 1 and approx(tonumber(tinySent[1]), 0.015)
-    and approx(M._mission.dmgPrev, 5.011) and approx(M._mission.dmgPending, 0)
-    and approx(M._mission.damage, 5.011)
+  local subSent1 = sentData("ke_mission_damage")
+  local subOneOk = #subSent1 == 1 and approx(tonumber(subSent1[1]), 1.0)
+    and approx(M._mission.dmgPrev, 7.2) and approx(M._mission.damage, 7.2)
   fakeClock = 108.3
-  vehicle.sectionDamage = 6.5
+  vehicle.sectionDamage = 3.0
   M._missionTick(0.1)
-  local bigSent = sentData("ke_mission_damage")
-  local bigOk = #bigSent == 2 and approx(tonumber(bigSent[2]), 1.489)
-    and approx(M._mission.dmgPrev, 6.5) and approx(M._mission.dmgPending, 0)
-  report("tiny_damage_accumulates_before_send",
-    tinyNoSend1 and tinyNoSend2 and tinyOk and bigOk,
-    "noSend1=" .. tostring(tinyNoSend1) .. " noSend2=" .. tostring(tinyNoSend2)
-      .. " sent=" .. table.concat(tinySent, ",")
-      .. " pending=" .. tostring(M._mission.dmgPending)
-      .. " big=" .. tostring(bigOk))
+  local subRepairOk = countSent("ke_mission_damage") == 1
+    and approx(M._mission.dmgPrev, 3.0) and approx(M._mission.damage, 3.0)
+  fakeClock = 110.4
+  vehicle.sectionDamage = 3.995
+  M._missionTick(0.1)
+  local sub995Ok = countSent("ke_mission_damage") == 1
+    and approx(M._mission.dmgPrev, 3.995)
+  fakeClock = 112.5
+  vehicle.sectionDamage = 4.994
+  M._missionTick(0.1)
+  local sub999Ok = countSent("ke_mission_damage") == 1
+    and approx(M._mission.dmgPrev, 4.994)
+  fakeClock = 114.6
+  vehicle.sectionDamage = 5.994
+  M._missionTick(0.1)
+  local subSent2 = sentData("ke_mission_damage")
+  local subSecondOk = #subSent2 == 2 and approx(tonumber(subSent2[2]), 1.0)
+    and approx(M._mission.dmgPrev, 5.994) and approx(M._mission.damage, 5.994)
+  report("sub_one_percent_deltas_dropped",
+    subNoSend1 and subNoSend2 and subOneOk and subRepairOk
+      and sub995Ok and sub999Ok and subSecondOk,
+    "noSend1=" .. tostring(subNoSend1) .. " noSend2=" .. tostring(subNoSend2)
+      .. " one=" .. tostring(subOneOk) .. " repair=" .. tostring(subRepairOk)
+      .. " 995=" .. tostring(sub995Ok) .. " 999=" .. tostring(sub999Ok)
+      .. " sent=" .. table.concat(subSent2, ",")
+      .. " prev=" .. tostring(M._mission.dmgPrev))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
   startTaxi(100, 200, 5)
   M.onMission("prompt|wait_loading")
   fakeClock = 102
-  vehicle.sectionDamage = 5.01
+  vehicle.sectionDamage = 6.0
   M._missionTick(0.1)
   local exactSent = sentData("ke_mission_damage")
   report("exact_one_percent_damage_sent",
-    #exactSent == 1 and approx(tonumber(exactSent[1]), 0.01)
-      and approx(M._mission.dmgPrev, 5.01) and approx(M._mission.dmgPending, 0),
-    "sent=" .. table.concat(exactSent, ",")
-      .. " pending=" .. tostring(M._mission.dmgPending))
+    #exactSent == 1 and approx(tonumber(exactSent[1]), 1.0)
+      and approx(M._mission.dmgPrev, 6.0) and approx(M._mission.damage, 6.0),
+    "sent=" .. table.concat(exactSent, ","))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
   startTaxi(100, 200, 5)
   M.onMission("prompt|wait_loading")
   fakeClock = 102
-  vehicle.sectionDamage = 5.004
+  vehicle.sectionDamage = 5.9999999995
+  M._missionTick(0.1)
+  local boundarySent = sentData("ke_mission_damage")
+  local boundarySentOk = #boundarySent == 1 and boundarySent[1] == "1"
+    and math.abs((M._mission.dmgPrev or 0) - 5.9999999995) < 1e-12
+    and math.abs((M._mission.damage or 0) - 5.9999999995) < 1e-12
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 102
+  vehicle.sectionDamage = 5.999999998
+  M._missionTick(0.1)
+  local boundaryDropOk = countSent("ke_mission_damage") == 0
+    and math.abs((M._mission.dmgPrev or 0) - 5.999999998) < 1e-12
+  report("damage_boundary_normalized_to_one",
+    boundarySentOk and boundaryDropOk,
+    "sent=" .. table.concat(boundarySent, ",")
+      .. " drop=" .. tostring(boundaryDropOk))
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 102
+  vehicle.sectionDamage = 5.4
   M._missionTick(0.1)
   local flushNoSend1 = countSent("ke_mission_damage") == 0
-    and approx(M._mission.dmgPending, 0.004)
+    and approx(M._mission.dmgPrev, 5.4) and approx(M._mission.damage, 5.4)
   fakeClock = 104.1
-  vehicle.sectionDamage = 5.0
   M._missionTick(0.1)
-  local flushRepair = countSent("ke_mission_damage") == 0
-    and approx(M._mission.dmgPending, 0.004)
-  fakeClock = 106.2
-  vehicle.sectionDamage = 5.005
-  M._missionTick(0.1)
-  local flushPending = countSent("ke_mission_damage") == 0
-    and approx(M._mission.dmgPending, 0.009)
   M.onMission("loaded|300|400|6|Drop")
   local flushDropStage = M._mission.stage == "to_dropoff"
-  fakeClock = 108.3
-  vehicle.sectionDamage = 5.002
+  fakeClock = 106.2
   M._missionTick(0.1)
-  local flushDropRepair = countSent("ke_mission_damage") == 0
-    and approx(M._mission.dmgPending, 0.009)
+  local flushDropNoSend = countSent("ke_mission_damage") == 0
+    and approx(M._mission.dmgPrev, 5.4)
   M.onMission("prompt|wait_loading")
   local flushUnloadStage = M._mission.stage == "unloading"
-  sent = {}
-  fakeClock = 109
+  fakeClock = 108.3
+  vehicle.sectionDamage = 5.9
   M._missionTick(0.1)
-  fakeClock = 111.0
+  local flushSmallCheck = countSent("ke_mission_damage") == 0
+    and approx(M._mission.dmgPrev, 5.9) and approx(M._mission.damage, 5.9)
+  sent = {}
+  fakeClock = 110.3
+  M._missionTick(0.1)
+  local flushSmallNoSend = countSent("ke_mission_damage") == 0
+    and approx(M._mission.dmgPrev, 5.9) and approx(M._mission.damage, 5.9)
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 202
+  vehicle.sectionDamage = 5.4
+  M._missionTick(0.1)
+  M.onMission("loaded|300|400|6|Drop")
+  M.onMission("prompt|wait_loading")
+  sent = {}
+  fakeClock = 204.1
+  M._missionTick(0.1)
+  vehicle.sectionDamage = 6.6
+  fakeClock = 205.9
   M._missionTick(0.1)
   local flushDmgIdx, flushCloseIdx = nil, nil
-  local flushPayload = nil
   for i, item in ipairs(sent) do
     if item.name == "ke_mission_damage" then
       local fp = split(item.data)
-      if approx(tonumber(fp[1] or ""), 0.009) and fp[2] == "final" then
+      if math.abs(tonumber(fp[1] or 0) - 1.2) < 1e-9 and fp[2] == "final" then
         flushDmgIdx = i
-        flushPayload = item.data
       end
     elseif item.name == "ke_mission_door" and item.data == "close" then
       flushCloseIdx = i
@@ -1540,25 +1588,59 @@ do
   end
   local flushOrdered = flushUnloadStage and flushDmgIdx ~= nil
     and flushCloseIdx ~= nil and flushDmgIdx < flushCloseIdx
-  local flushStateOk = approx(M._mission.dmgPending, 0)
-    and approx(M._mission.dmgPrev, 5.002) and approx(M._mission.damage, 5.002)
+  local flushStateOk = approx(M._mission.dmgPrev, 6.6)
+    and approx(M._mission.damage, 6.6)
   local afterFlushCount = countSent("ke_mission_damage")
-  fakeClock = 113.2
+  fakeClock = 208.2
   M._missionTick(0.1)
-  fakeClock = 114.0
+  local noDuplicate = afterFlushCount == 1 and countSent("ke_mission_damage") == 1
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  fakeClock = 102
   M._missionTick(0.1)
-  local noDuplicate = afterFlushCount == 1
-    and countSent("ke_mission_damage") == 1
-    and approx(M._mission.dmgPending, 0)
+  M.onMission("loaded|300|400|6|Drop")
+  M.onMission("prompt|wait_loading")
+  sent = {}
+  fakeClock = 103.9
+  M._missionTick(0.1)
+  fakeClock = 104.1
+  M._missionTick(0.1)
+  vehicle.sectionDamage = 5.9999999995
+  fakeClock = 105.9
+  M._missionTick(0.1)
+  local flushBoundaryDmg = false
+  local flushBoundaryClose = false
+  for _, item in ipairs(sent) do
+    if item.name == "ke_mission_damage" then
+      local fp = split(item.data)
+      if fp[1] == "1" and fp[2] == "final" then flushBoundaryDmg = true end
+    elseif item.name == "ke_mission_door" and item.data == "close" then
+      flushBoundaryClose = true
+    end
+  end
+  local flushBoundaryNoDup = countSent("ke_mission_damage") == 1
+  fakeClock = 108.0
+  M._missionTick(0.1)
+  local flushBoundaryOk = flushBoundaryDmg and flushBoundaryClose
+    and flushBoundaryNoDup and countSent("ke_mission_damage") == 1
+    and math.abs((M._mission.dmgPrev or 0) - 5.9999999995) < 1e-12
+    and math.abs((M._mission.damage or 0) - 5.9999999995) < 1e-12
+
   report("mission_flushes_pending_damage_before_unloading_close",
-    flushNoSend1 and flushRepair and flushPending and flushDropStage
-      and flushDropRepair and flushOrdered and flushStateOk and noDuplicate,
-    "noSend1=" .. tostring(flushNoSend1) .. " repair=" .. tostring(flushRepair)
-      .. " pending=" .. tostring(flushPending) .. " drop=" .. tostring(flushDropStage)
-      .. " dropRepair=" .. tostring(flushDropRepair)
+    flushNoSend1 and flushDropStage and flushDropNoSend and flushUnloadStage
+      and flushSmallCheck and flushSmallNoSend and flushOrdered and flushStateOk
+      and noDuplicate and flushBoundaryOk,
+    "noSend1=" .. tostring(flushNoSend1) .. " drop=" .. tostring(flushDropStage)
+      .. " dropNoSend=" .. tostring(flushDropNoSend)
+      .. " small=" .. tostring(flushSmallCheck)
+      .. " smallNoSend=" .. tostring(flushSmallNoSend)
       .. " ordered=" .. tostring(flushOrdered)
       .. " dmgIdx=" .. tostring(flushDmgIdx) .. " closeIdx=" .. tostring(flushCloseIdx)
-      .. " duplicate=" .. tostring(not noDuplicate))
+      .. " duplicate=" .. tostring(not noDuplicate)
+      .. " boundary=" .. tostring(flushBoundaryOk))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0, sectionDamage = 2 })
@@ -1582,10 +1664,10 @@ do
     if d == "0.5|harsh" then noHarshInLoading = false end
   end
   fakeClock = 202.2
-  vehicle.sectionDamage = 2.7
+  vehicle.sectionDamage = 3.5
   M._missionTick(0.05)
   local delDmg = sentData("ke_mission_damage")
-  local normalDamageOk = #delDmg == 1 and approx(tonumber(delDmg[1]), 0.7)
+  local normalDamageOk = #delDmg == 1 and approx(tonumber(delDmg[1]), 1.5)
   M.onMission("loaded|300|400|6|Склад")
   local delDropStage = M._mission.stage == "to_dropoff"
   fakeClock = 203.0
@@ -1939,11 +2021,11 @@ do
   M._missionTick(0.05)
   local firstTickNoHarsh = countSent("ke_mission_damage") == 0
     and M._mission.dmgPrev == 5
-  vehicle.sectionDamage = 6
+  vehicle.sectionDamage = 6.5
   fakeClock = 204.2
   M._missionTick(0.1)
   local deltaSent = sentData("ke_mission_damage")
-  local deltaOk = #deltaSent == 1 and deltaSent[1] == "1"
+  local deltaOk = #deltaSent == 1 and approx(tonumber(deltaSent[1]), 1.5)
   vehicle.vx = 8
   fakeClock = 204.25
   M._missionTick(0.05)

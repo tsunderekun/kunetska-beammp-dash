@@ -685,13 +685,12 @@ do
   local taxiHarshM = state_ref().missions[0]
   local st = split_payload(last_event_for(0, "state|"))
   local taxiOk = taxiStage and taxiHarshM ~= nil
-    and math.abs((tonumber(taxiHarshM.damage_pct) or 0) - 0.5) < 1e-9
+    and math.abs((tonumber(taxiHarshM.damage_pct) or 0)) < 1e-9
     and tonumber(taxiHarshM.stars) == 4
     and taxiHarshM.last_harsh_at ~= nil
-    and type(taxiHarshM.penalties) == "table" and #taxiHarshM.penalties == 2
-    and taxiHarshM.penalties[1] == "damage:0.5"
-    and taxiHarshM.penalties[2] == "harsh"
-    and st[1] == "state" and st[5] == "damage:0.5;harsh"
+    and type(taxiHarshM.penalties) == "table" and #taxiHarshM.penalties == 1
+    and taxiHarshM.penalties[1] == "harsh"
+    and st[1] == "state" and st[4] == "0" and st[5] == "harsh"
     and last_event_for(0, "abandoned|") == nil
   report("taxi_harsh_still_counted_after_arrival",
     taxiOk,
@@ -718,14 +717,14 @@ do
   local m1 = state_ref().missions[0]
   local st = split_payload(last_event_for(0, "state|"))
   local ok = stageOk and m1 ~= nil
-    and math.abs((tonumber(m1.damage_pct) or 0) - 10.5) < 1e-9
+    and math.abs((tonumber(m1.damage_pct) or 0) - 10) < 1e-9
     and tonumber(m1.stars) == 3
     and m1.last_harsh_at ~= nil
     and type(m1.penalties) == "table" and #m1.penalties == 2
-    and m1.penalties[1] == "damage:10.5"
-    and m1.penalties[2] == "harsh"
+    and m1.penalties[1] == "harsh"
+    and m1.penalties[2] == "damage:10"
     and st[1] == "state" and st[2] == "3" and st[4] == "10"
-    and st[5] == "damage:10.5;harsh"
+    and st[5] == "harsh;damage:10"
   report("separate_damage_rate_limits_harsh_and_normal",
     ok and last_event_for(0, "end|") == nil,
     "stage=" .. tostring(stageOk) .. " pct=" .. tostring(m1 and m1.damage_pct)
@@ -748,15 +747,17 @@ do
   local stageLoad = sp ~= nil and m0 ~= nil and m0.stage == "loading"
   ke_onMissionDamage(0, "10")
   ke_onMissionDamage(0, "1") -- same-second normal damage is still rate-limited
+  ke_onMissionDamage(0, "0.5|final") -- sub-1% final is ignored entirely
   ke_onMissionDamage(0, "0.009|final")
+  ke_onMissionDamage(0, "2|final") -- final >=1 bypasses the rate limit
   local m1 = state_ref().missions[0]
   local st = split_payload(last_event_for(0, "state|"))
   local loadOk = stageLoad and m1 ~= nil
-    and math.abs((tonumber(m1.damage_pct) or 0) - 10.009) < 1e-9
+    and math.abs((tonumber(m1.damage_pct) or 0) - 12) < 1e-9
     and tonumber(m1.stars) == 4
     and type(m1.penalties) == "table" and #m1.penalties == 1
-    and m1.penalties[1] == "damage:10.01"
-    and st[5] == "damage:10.01"
+    and m1.penalties[1] == "damage:12"
+    and st[5] == "damage:12"
 
   setup_world()
   reset_market()
@@ -770,10 +771,11 @@ do
     unloadStageOk = mU ~= nil and mU.stage == "unloading"
     ke_onMissionDamage(0, "4")
     ke_onMissionDamage(0, "0.009|final")
+    ke_onMissionDamage(0, "1|final")
   end)
   local ep = split_payload(endEv)
   local endOk = endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
-    and ep[7] == "damage:4.01"
+    and ep[7] == "damage:5"
   report("final_damage_bypasses_rate_limit",
     loadOk and unloadStageOk and endOk,
     "load=" .. tostring(loadOk) .. " pct=" .. tostring(m1 and m1.damage_pct)
@@ -876,8 +878,8 @@ do
   ke_onMissionDamage(0, "0.5|harsh")
   local st2 = split_payload(last_event_for(0, "state|"))
   local after2 = state_ref().missions[0]
-  local harshOk = after2 ~= nil and (tonumber(after2.damage_pct) or 0) == 30.5
-    and tonumber(after2.stars) == 3 and st2[2] == "3"
+  local harshOk = after2 ~= nil and (tonumber(after2.damage_pct) or 0) == 30
+    and tonumber(after2.stars) == 3 and st2[2] == "3" and st2[5] == "damage:30;harsh"
   ke_onMissionDoor(0, "open"); advance(1); ke_onMissionDoor(0, "close")
   set_vehicle(0, sp.dx, sp.dy, sp.dz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
@@ -885,7 +887,7 @@ do
   local endEv = last_event_for(0, "end|")
   local ep = split_payload(endEv)
   local endOk = endEv ~= nil and ep[1] == "end" and ep[3] == "3"
-    and ep[6] == "completed" and ep[7] == "damage:30.5;harsh"
+    and ep[6] == "completed" and ep[7] == "damage:30;harsh"
   report("penalties_ignored_before_pickup",
     beforeOk and ignoredOk and loadingOk and damageOk and harshOk and endOk,
     "before=" .. tostring(beforeOk) .. " ignored=" .. tostring(ignoredOk)
@@ -1659,7 +1661,7 @@ do
   ke_onMissionDamage(0, "0.5|harsh")
   local stEv2 = split_payload(last_event_for(0, "state|"))
   advance(1)
-  ke_onMissionDamage(0, "0.5|harsh") -- cooldown: adds damage only, no harsh
+  ke_onMissionDamage(0, "0.5|harsh") -- cooldown: no harsh, no damage addition
   local stEv3 = split_payload(last_event_for(0, "state|"))
   local activePenalties = {}
   local penM = state_ref().missions[0]
@@ -1669,14 +1671,14 @@ do
   local penEnd = drive_accepted_to_end(0, penStart)
   local penParts = split_payload(penEnd)
   KE.io.logEvent = realLog
-  local expectedPen = "damage:6;harsh"
+  local expectedPen = "damage:5;harsh"
   local jsonOk = false
   for _, js in ipairs(completedJson) do
     if js:find('"penalties":"' .. expectedPen .. '"', 1, true) ~= nil then jsonOk = true end
   end
   report("penalties_state_end_and_mission_complete",
     penStart ~= nil and stEv1[5] == "damage:5" and stEv1[7] == "0"
-      and stEv2[5] == "damage:5.5;harsh"
+      and stEv2[5] == "damage:5;harsh"
       and stEv3[5] == expectedPen and #activePenalties == 2
       and penParts[1] == "end" and penParts[6] == "completed"
       and penParts[7] == expectedPen and jsonOk,
@@ -1735,6 +1737,11 @@ do
   local ninetyOk = capM ~= nil and tonumber(capM.damage_pct) == 90
     and table.concat(capM.penalties, ";") == "damage:90"
   advance(1)
+  ke_onMissionDamage(0, "9.5")
+  local ninetyNineOk = capM ~= nil
+    and math.abs((tonumber(capM.damage_pct) or 0) - 99.5) < 1e-9
+    and table.concat(capM.penalties, ";") == "damage:99.5"
+  advance(1)
   ke_onMissionDamage(0, "30")
   local hundredOk = capM ~= nil and tonumber(capM.damage_pct) == 100
     and table.concat(capM.penalties, ";") == "damage:100"
@@ -1743,9 +1750,38 @@ do
   local cappedOk = capM ~= nil and tonumber(capM.damage_pct) == 100
     and table.concat(capM.penalties, ";") == "damage:100"
   report("damage_token_capped_at_100",
-    ninetyOk and hundredOk and cappedOk,
+    ninetyOk and ninetyNineOk and hundredOk and cappedOk,
     "pct=" .. tostring(capM and capM.damage_pct)
       .. " pen=" .. tostring(capM and table.concat(capM.penalties, ";")))
+end
+
+do
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local rStart = start_and_accept(0, "delivery", 400, "pickup",
+    { px = 300, py = 400, dx = 700, dy = 400, dist = 600, eta = 120 })
+  set_vehicle(0, rStart.px, rStart.py, rStart.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", rStart.px, rStart.py, rStart.pz))
+  for _ = 1, 9 do
+    advance(1)
+    ke_onMissionDamage(0, "10.126")
+  end
+  advance(1)
+  ke_onMissionDamage(0, "15")
+  local rM = state_ref().missions[0]
+  local rPct = rM and tonumber(rM.damage_pct) or -1
+  local rPen = rM and type(rM.penalties) == "table"
+    and table.concat(rM.penalties, ";") or ""
+  local expectedR = "damage:" .. KE.mission.penaltyNum(rPct)
+  report("damage_rounding_matches_total",
+    rStart ~= nil and rPct == 100 and rPen == "damage:100"
+      and rPen == expectedR,
+    "pct=" .. tostring(rPct) .. " pen=" .. rPen
+      .. " expected=" .. tostring(expectedR))
 end
 
 do
@@ -1805,7 +1841,7 @@ do
   local stAgg2 = split_payload(last_event_for(0, "state|"))
   local aggM1 = state_ref().missions[0]
   local harshOneOk = aggM1 ~= nil and type(aggM1.penalties) == "table" and #aggM1.penalties == 2
-    and aggM1.penalties[1] == "damage:2.5" and aggM1.penalties[2] == "harsh"
+    and aggM1.penalties[1] == "damage:2" and aggM1.penalties[2] == "harsh"
   advance(2)
   ke_onMissionDamage(0, "0.5|harsh")
   local stAgg3 = split_payload(last_event_for(0, "state|"))
@@ -1818,7 +1854,7 @@ do
   local aggEnd = drive_accepted_to_end(0, aggStart)
   local aggParts = split_payload(aggEnd)
   KE.io.logEvent = realLog
-  local expectedAgg = "damage:6;harsh:2"
+  local expectedAgg = "damage:5;harsh:2"
   local jsonOk = false
   for _, js in ipairs(completedJson) do
     if js:find('"penalties":"' .. expectedAgg .. '"', 1, true) ~= nil then jsonOk = true end
@@ -1841,11 +1877,11 @@ do
     and legacyText == "late;damage:3;wait;harsh:3;harsh:0.5"
   report("penalties_aggregate_damage_and_harsh",
     aggStart ~= nil and stAgg1[5] == "damage:2"
-      and stAgg2[5] == "damage:2.5;harsh" and harshOneOk
-      and stAgg3[5] == "damage:3;harsh:2"
+      and stAgg2[5] == "damage:2;harsh" and harshOneOk
+      and stAgg3[5] == "damage:2;harsh:2"
       and stAgg4[5] == expectedAgg
       and aggPen == expectedAgg and #((aggM and aggM.penalties) or {}) == 2
-      and math.abs((tonumber(aggM and aggM.damage_pct) or 0) - 6) < 1e-9
+      and math.abs((tonumber(aggM and aggM.damage_pct) or 0) - 5) < 1e-9
       and aggParts[1] == "end" and aggParts[6] == "completed"
       and aggParts[7] == expectedAgg and jsonOk and orderOk,
     "s1=" .. tostring(stAgg1[5]) .. " s2=" .. tostring(stAgg2[5])
@@ -1877,42 +1913,51 @@ do
   local tinyStart = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
   set_vehicle(0, tinyStart.px, tinyStart.py, tinyStart.pz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", tinyStart.px, tinyStart.py, tinyStart.pz))
+  events = {}
   ke_onMissionDamage(0, "0.004")
   local tinyM1 = state_ref().missions[0]
   local p1 = penaltyText(tinyM1)
   local pct1 = tonumber(tinyM1 and tinyM1.damage_pct) or -1
-  local stTiny1 = split_payload(last_event_for(0, "state|"))
-  advance(1)
-  ke_onMissionDamage(0, "0.004")
+  local noStateTiny = last_event_for(0, "state|") == nil
+  ke_onMissionDamage(0, "0.5")
   local tinyM2 = state_ref().missions[0]
   local p2 = penaltyText(tinyM2)
   local pct2 = tonumber(tinyM2 and tinyM2.damage_pct) or -1
-  local stTiny2 = split_payload(last_event_for(0, "state|"))
-  advance(1)
-  ke_onMissionDamage(0, "0.5")
+  local noStateHalf = last_event_for(0, "state|") == nil
+  ke_onMissionDamage(0, "1.5")
   local tinyM3 = state_ref().missions[0]
   local p3 = penaltyText(tinyM3)
+  local pct3 = tonumber(tinyM3 and tinyM3.damage_pct) or -1
   local stTiny3 = split_payload(last_event_for(0, "state|"))
+  advance(1)
+  ke_onMissionDamage(0, "0.5|harsh")
+  local tinyM4 = state_ref().missions[0]
+  local p4 = penaltyText(tinyM4)
+  local pct4 = tonumber(tinyM4 and tinyM4.damage_pct) or -1
+  local stars4 = tonumber(tinyM4 and tinyM4.stars) or 0
+  local stTiny4 = split_payload(last_event_for(0, "state|"))
   local tinyEnd = drive_accepted_to_end(0, tinyStart)
   local tinyParts = split_payload(tinyEnd)
   KE.io.logEvent = realLog
-  local noZero = p1 == "" and p2 == "" and stTiny1[5] == "" and stTiny2[5] == ""
-  local pctOk = math.abs(pct1 - 0.004) < 1e-9
-    and math.abs(pct2 - 0.008) < 1e-9 and stTiny2[4] == "0"
-  local halfOk = p3 == "damage:0.5" and stTiny3[5] == "damage:0.5"
+  local ignoredOk = p1 == "" and p2 == "" and math.abs(pct1) < 1e-9
+    and math.abs(pct2) < 1e-9 and noStateTiny and noStateHalf
+  local halfOk = p3 == "damage:1.5" and math.abs(pct3 - 1.5) < 1e-9
+    and stTiny3[5] == "damage:1.5"
+  local harshOk = p4 == "damage:1.5;harsh" and math.abs(pct4 - 1.5) < 1e-9
+    and stars4 == 4 and stTiny4[2] == "4"
   local endOk = tinyParts[1] == "end" and tinyParts[6] == "completed"
-    and tinyParts[7] == "damage:0.5"
+    and tinyParts[7] == "damage:1.5;harsh"
   local jsonOk = false
   for _, js in ipairs(completedJson) do
-    if js:find('"penalties":"damage:0.5"', 1, true) ~= nil then jsonOk = true end
+    if js:find('"penalties":"damage:1.5;harsh"', 1, true) ~= nil then jsonOk = true end
     if js:find('"penalties":"damage:0"', 1, true) ~= nil
         or js:find('damage:0;', 1, true) ~= nil then jsonOk = false end
   end
-  report("tiny_damage_skips_zero_penalty",
-    tinyStart ~= nil and noZero and pctOk and halfOk and endOk and jsonOk,
+  report("sub_one_percent_damage_ignored",
+    tinyStart ~= nil and ignoredOk and halfOk and harshOk and endOk and jsonOk,
     "p1=" .. p1 .. " p2=" .. p2 .. " pct1=" .. tostring(pct1) .. " pct2=" .. tostring(pct2)
-      .. " p3=" .. p3 .. " end=" .. tostring(tinyParts[7])
-      .. " state1=" .. tostring(stTiny1[5]) .. " state2=" .. tostring(stTiny2[5]))
+      .. " p3=" .. p3 .. " p4=" .. p4 .. " stars=" .. tostring(stars4)
+      .. " end=" .. tostring(tinyParts[7]))
 end
 
 -- =====================================================================

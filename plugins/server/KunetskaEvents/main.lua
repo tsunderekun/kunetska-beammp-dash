@@ -13829,6 +13829,23 @@ function KE.mission.addPenalty(m, token)
     KE.mission.appendPenalty(penalties, token)
 end
 
+function KE.mission.setDamagePenalty(m, total)
+    if type(m) ~= "table" then return end
+    total = tonumber(total) or 0
+    if total <= 0 then return end
+    if type(m.penalties) ~= "table" then m.penalties = {} end
+    local penalties = m.penalties
+    local token = "damage:" .. KE.mission.penaltyNum(total)
+    for i = 1, #penalties do
+        local old = penalties[i]
+        if type(old) == "string" and old:match("^damage:") then
+            penalties[i] = token
+            return
+        end
+    end
+    KE.mission.appendPenalty(penalties, token)
+end
+
 function KE.mission.penaltiesText(m)
     if type(m) ~= "table" or type(m.penalties) ~= "table" or #m.penalties == 0 then
         return ""
@@ -14632,23 +14649,24 @@ function ke_onMissionDamage(playerID, data)
     if harsh and m.format == "delivery" then return end
     local raw = finiteNum(parts[1], 0, 1e9)
     if not raw or raw <= 0 then return end
+    local amount = math.min(30, raw)
+    local applyDamage = amount >= 1
+    if not harsh and not applyDamage then return end
     if not final then
         local rateKey = harsh and "ke_mission_damage_harsh" or "ke_mission_damage"
         if not KE.io.allowAt(playerID, rateKey, 1) then return end
     end
-    local amount = math.min(30, raw)
-    local before = tonumber(m.damage_pct) or 0
-    local after = math.min(100, before + amount)
-    local applied = after - before
-    m.damage_pct = after
-    if applied > 0 then
-        local num = KE.mission.penaltyNum(applied)
-        if num ~= "0" then
-            KE.mission.addPenalty(m, "damage:" .. num)
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local penalize = applyDamage and amount > 3
+    if applyDamage then
+        local before = tonumber(m.damage_pct) or 0
+        local after = math.min(100, before + amount)
+        local applied = after - before
+        m.damage_pct = after
+        if applied > 0 then
+            KE.mission.setDamagePenalty(m, after)
         end
     end
-    local cfg = KE.mission.config or KE.mission.defaultConfig()
-    local penalize = amount > 3
     if harsh then
         local now = os.time()
         local harshCooldown = tonumber(cfg.harsh_cooldown) or 2

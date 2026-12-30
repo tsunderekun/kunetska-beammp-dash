@@ -1369,8 +1369,8 @@
       entries.push({ kind: 'token', token: token });
     });
     function formatDamage(sum) {
-      var rounded = Math.round((sum + 1e-9) * 100) / 100;
-      return rounded > 0 ? String(rounded) : '';
+      if (sum < 1 - 1e-9) return '';
+      return String(Math.round((sum + 1e-9) * 100) / 100);
     }
     var rendered = entries.map(function (entry) {
       if (entry.kind === 'damage') {

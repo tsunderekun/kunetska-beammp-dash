@@ -9895,7 +9895,7 @@ M._resetMission = function(emit)
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
         prompt = nil, passengerDummy = nil, lastPos = nil,
         -- internal timers/telemetry
-        sharpCalmAt = nil, lastDmgCheckAt = nil, dmgPrev = nil, dmgPending = 0,
+        sharpCalmAt = nil, lastDmgCheckAt = nil, dmgPrev = nil,
         doorStartedAt = nil, doorOpenSent = false, doorCloseSent = false,
         doorRetries = 0,
     }
@@ -10525,7 +10525,6 @@ function M.onMission(raw)
                 m.waitSoftDeadline = nil
                 local veh = be and be:getPlayerVehicle(0)
                 m.dmgPrev = M._missionCurrentDamage(veh) or 0
-                m.dmgPending = 0
                 m.damage = m.dmgPrev
                 m.lastVel = nil
                 m.sharpCalmAt = nil
@@ -10734,27 +10733,19 @@ M._missionCurrentDamage = function(veh)
     return dmg
 end
 
--- Flush any remaining positive damage before the unloading door closes so
--- the final delivery/taxi total includes sub-0.01 residue. Sends before the
--- door close event; repair only rebases dmgPrev without clearing pending.
+-- Flush a final 1%+ damage delta before the unloading door closes so the
+-- delivery/taxi total includes damage taken since the last 2 s check.
+-- Sub-1% deltas are dropped without accumulating.
 M._missionFlushDamage = function(m, veh, now)
     if not m then return end
     local dmg = M._missionCurrentDamage(veh) or 0
-    if m.dmgPrev == nil then
-        m.dmgPrev = dmg
-        m.dmgPending = 0
-    else
-        local delta = dmg - m.dmgPrev
-        if delta > 0 then
-            m.dmgPending = (m.dmgPending or 0) + delta
-        end
-        m.dmgPrev = dmg
+    local delta = dmg - (m.dmgPrev or dmg)
+    if delta >= 1 - 1e-9 then
+        pcall(TriggerServerEvent, "ke_mission_damage",
+            tostring(math.max(1, delta)) .. "|final")
     end
+    m.dmgPrev = dmg
     m.damage = dmg
-    if (m.dmgPending or 0) > 0 then
-        pcall(TriggerServerEvent, "ke_mission_damage", tostring(m.dmgPending) .. "|final")
-        m.dmgPending = 0
-    end
 end
 
 M._missionTick = function(dt)
@@ -10857,8 +10848,8 @@ M._missionTick = function(dt)
     end
 
     -- 3. Vehicle deformation check every 2 s. Section damage sum is the
-    -- modern 0.40 metric; getDeformation is the older fallback. Positive
-    -- deltas accumulate so a partial repair does not discard pending damage.
+    -- modern 0.40 metric; getDeformation is the older fallback. Each delta
+    -- below 1% is dropped as noise and never accumulates.
     if now - (m.lastDmgCheckAt or 0) >= 2 then
         m.lastDmgCheckAt = now
         local dmg = M._missionCurrentDamage(veh) or 0
@@ -10866,22 +10857,13 @@ M._missionTick = function(dt)
             or m.stage == "to_dropoff" or m.stage == "unloading"
         if m.dmgPrev == nil then
             m.dmgPrev = dmg
-            m.dmgPending = 0
         else
             local delta = dmg - m.dmgPrev
-            if not stageOk then
-                m.dmgPrev = dmg
-                m.dmgPending = 0
-            elseif delta > 0 then
-                m.dmgPending = (m.dmgPending or 0) + delta
-                if m.dmgPending >= 0.01 - 1e-9 then
-                    pcall(TriggerServerEvent, "ke_mission_damage", tostring(m.dmgPending))
-                    m.dmgPending = 0
-                end
-                m.dmgPrev = dmg
-            else
-                m.dmgPrev = dmg
+            if stageOk and delta >= 1 - 1e-9 then
+                pcall(TriggerServerEvent, "ke_mission_damage",
+                    tostring(math.max(1, delta)))
             end
+            m.dmgPrev = dmg
         end
         m.damage = dmg
     end

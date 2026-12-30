@@ -7,10 +7,13 @@ position choice, accessible names) so a regression cannot silently drop one of
 the two new options.
 """
 
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.hud_assets import check_node_syntax, hud_assets
+from scripts.hud_assets import HUD_DIR, check_node_syntax, hud_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 VUE = (ROOT / 'plugins' / 'client' / 'KunetskaEvents' / 'ui' / 'modules'
@@ -123,6 +126,35 @@ class HudSettingsTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.vue)
 
+    def test_music_volume_lives_in_settings_and_not_on_race_screen(self):
+        panel_start = self.vue.index('class="kst-panel"')
+        panel = self.vue[panel_start:self.vue.index('</Teleport>', panel_start)]
+        for marker in (
+            "t('Громкость музыки', 'Music volume')",
+            'class="kst-music-mute"',
+            'class="kst-music-hint"',
+            'class="kst-range" type="range" min="0" max="100" step="1"',
+            ':value="musicVolume"',
+            ':aria-valuetext="`${musicVolume}%`"',
+            '@input="onMusicVolume"',
+            '@click="toggleMusicMute"',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, panel)
+        races_start = self.vue.index('class="kl-screen kl-screen--races"')
+        races = self.vue[races_start:self.vue.index('<!-- Screen: Work', races_start)]
+        for forbidden in ('kl-music', 'musicVolume', 'Race soundtrack',
+                          'Громкость гоночного саундтрека', 'musicNoTracks',
+                          'musicHintVisible', 'onMusicHintClick'):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, races)
+        radio_start = self.vue.index('class="km-radio"')
+        radio = self.vue[radio_start:self.vue.index('<p v-if="missionActionError"', radio_start)]
+        for marker in ('musicVolume', 'onMusicVolume', 'toggleMusicMute',
+                       'km-radio-mute', 'km-radio-range'):
+            with self.subTest(radio=marker):
+                self.assertIn(marker, radio)
+
     def test_settings_panel_has_the_position_choice(self):
         for marker in (
             "t('Панель способностей', 'Abilities panel')",
@@ -225,6 +257,52 @@ class HudSettingsTests(unittest.TestCase):
         self.assertIn('if (settingsOpen.value) closeSettings()', self.script)
         self.assertIn('class="kst-panel"', self.vue)
         self.assertIn('role="dialog"', self.vue)
+
+    def test_music_state_loads_gain_with_empty_playlist(self):
+        source = (HUD_DIR / 'hud' / 'music.js').read_text(encoding='utf-8')
+        self.assertIn('function loadMusicGain() {', source)
+        state_start = source.index('function loadMusicState() {')
+        state_block = source[state_start:source.index('\nfunction setMusicHint', state_start)]
+        self.assertLess(state_block.index('loadMusicGain()'),
+                        state_block.index("engineLua('ke_uiHasRaceMusic()'"))
+        if not shutil.which('node'):
+            self.skipTest('node is required')
+        with tempfile.TemporaryDirectory(prefix='ke-music-gain-') as tmp:
+            root = Path(tmp)
+            (root / 'package.json').write_text('{"type":"module"}', encoding='utf-8')
+            (root / 'bridge.js').write_text(
+                'export const ref = value => ({ value })\n', encoding='utf-8')
+            (root / 'music.js').write_text(
+                source.replace("from 'vue'", "from './bridge.js'"), encoding='utf-8')
+            (root / 'run.js').write_text(r"""
+import assert from 'node:assert/strict'
+import { createMusic } from './music.js'
+
+const music = createMusic({
+  engineLua: (cmd, cb) => {
+    if (!cb) return
+    setTimeout(() => {
+      if (cmd === 'ke_uiHasRaceMusic()') cb(false)
+      else if (cmd === 'ke_uiGetMusicVolume()') cb(0.3)
+      else if (cmd === 'ke_uiIsMusicMuted()') cb(true)
+    }, 0)
+  },
+  luaBool: v => v === true,
+})
+const tick = () => new Promise(resolve => setTimeout(resolve, 10))
+music.loadMusicState()
+await tick()
+assert.equal(music.musicAvailable.value, false)
+assert.equal(music.musicVolume.value, 30, 'saved volume applies with an empty playlist')
+assert.equal(music.musicMuted.value, true, 'saved mute applies with an empty playlist')
+assert.equal(music.musicGain.volume, 0.3)
+assert.equal(music.musicGain.muted, true)
+assert.equal(music.musicNoTracks.value, false, 'no-tracks settles only after retries')
+music.resetMusicRetries()
+""", encoding='utf-8')
+            result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
+                                    encoding='utf-8', timeout=15)
+            self.assertEqual(0, result.returncode, result.stderr + result.stdout)
 
     def test_script_setup_passes_node_check(self):
         check_node_syntax(self)

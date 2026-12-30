@@ -232,7 +232,8 @@ music.applyMusicEvent({ action: 'empty' })
 assert.equal(music.radioAvailable.value, false)
 assert.equal(music.radioPlaying.value, false)
 assert.equal(player.getAttribute('src'), null)
-assert.ok(commands.every(cmd => cmd === 'ke_radio_request()' || cmd === 'ke_uiHasRaceMusic()'),
+assert.ok(commands.every(cmd => cmd === 'ke_radio_request()' || cmd === 'ke_uiHasRaceMusic()'
+    || cmd === 'ke_uiGetMusicVolume()' || cmd === 'ke_uiIsMusicMuted()'),
   'radio must never send server sync commands: ' + JSON.stringify(commands))
 """, encoding='utf-8')
             result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
@@ -243,14 +244,31 @@ assert.ok(commands.every(cmd => cmd === 'ke_radio_request()' || cmd === 'ke_uiHa
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_radio_shuffles_by_default_without_toggle(self):
         app_vue = (HUD_DIR / 'app.vue').read_text(encoding='utf-8')
-        match = re.search(r'class="km-radio"[^>]*>.*?</div>', app_vue, re.S)
-        self.assertIsNotNone(match, 'driver radio controls must exist in app.vue')
-        block = match.group(0)
+        start = app_vue.find('class="km-radio"')
+        self.assertNotEqual(-1, start, 'driver radio controls must exist in app.vue')
+        end = app_vue.find('<p v-if="missionActionError"', start)
+        self.assertNotEqual(-1, end, 'driver radio block must end before mission action error')
+        block = app_vue[start:end]
         self.assertEqual(3, block.count('km-radio-btn'),
                          'driver radio keeps exactly prev/play-pause/next buttons')
+        for marker in (
+            'km-radio-volume', 'km-radio-mute', 'km-radio-range',
+            'type="range"', ':value="musicVolume"',
+            ":aria-label=\"t('Громкость радио', 'Radio volume')\"",
+            ':aria-valuetext="`${musicVolume}%`"',
+            '@input="onMusicVolume"', '{{ musicVolume }}%',
+            '@click="toggleMusicMute"', ':aria-pressed="musicMuted"',
+            ":class=\"{ 'km-radio-muted': musicMuted }\"",
+            ":class=\"{ 'km-radio-mute-off': musicMuted }\"",
+            ":aria-label=\"t('Выключить музыку', 'Mute music')\"",
+            ":title=\"musicMuted ? t('Включить музыку', 'Unmute music') : t('Выключить музыку', 'Mute music')\"",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, block)
         self.assertNotIn('shuffle', block.lower())
         self.assertNotIn('shuffle', app_vue.lower())
         self.assertNotIn('перемеш', block.lower())
+        self.assertNotIn('kl-music', app_vue)
 
         source = (HUD_DIR / 'hud' / 'music.js').read_text(encoding='utf-8')
         with tempfile.TemporaryDirectory(prefix='ke-radio-shuffle-') as tmp:

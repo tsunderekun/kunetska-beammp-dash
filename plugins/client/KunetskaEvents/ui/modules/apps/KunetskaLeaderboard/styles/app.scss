@@ -468,91 +468,6 @@
   color: rgba(255, 255, 255, 0.75);
   text-align: center;
 }
-.kl-music {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  padding: 0.25rem 0.25rem 0.05rem;
-  margin-top: 0.1rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  pointer-events: auto;
-  user-select: none;
-}
-.kl-music-row {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.kl-mute {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffb380;
-  font-size: 0.9rem;
-  line-height: 1;
-  cursor: pointer;
-  pointer-events: auto;
-}
-.kl-mute:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
-.kl-mute-off {
-  color: rgba(255, 255, 255, 0.72);
-  text-decoration: line-through;
-}
-.kl-music-muted .kl-music-range {
-  opacity: 0.7;
-}
-.kl-music-range {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 14px;
-  margin: 0;
-  cursor: pointer;
-  accent-color: #ff6600;
-}
-.kl-music-val {
-  flex: 0 0 auto;
-  width: 2.3rem;
-  text-align: right;
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.82);
-  font-variant-numeric: tabular-nums;
-}
-.kl-music-hint {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 0;
-  border: none;
-  background: none;
-  color: #ffb380;
-  font: inherit;
-  font-size: 0.72rem;
-  line-height: 1.2;
-  letter-spacing: 0.02em;
-  text-align: left;
-  cursor: pointer;
-}
-.kl-music-hint:hover {
-  text-decoration: underline;
-}
-
-/* Settled no-playlist state: one compact line, no controls, no pointer trap. */
-.kl-music-empty {
-  pointer-events: none;
-  font-size: 0.72rem;
-  letter-spacing: 0.02em;
-  color: rgba(255, 255, 255, 0.75);
-}
-
 /* ===== Race intro: centred car name + Forza-style class card ===== */
 .ki-overlay {
   position: fixed;
@@ -1954,12 +1869,19 @@
 }
 
 /* Work screen: local driver radio controls (no server sync). */
-.km-radio { display: flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem 0.35rem; }
+.km-radio { display: flex; flex-direction: column; align-items: stretch; gap: 0.25rem; padding: 0.15rem 0.2rem 0.35rem; }
+.km-radio-row { display: flex; align-items: center; gap: 0.3rem; }
 .km-radio-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 0.35rem; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: #f0f0f0; font: inherit; font-size: 0.78rem; font-weight: 700; line-height: 1; cursor: pointer; pointer-events: auto; }
 .km-radio-btn:active { transform: scale(0.97); }
 .km-radio-btn:focus-visible { outline: 2px solid #ffa64d; outline-offset: 2px; }
 .km-radio-label { margin-left: auto; font-size: 0.7rem; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
-@media (hover: hover) and (pointer: fine) { .km-radio-btn:hover { background: rgba(255, 255, 255, 0.16); color: #ffb380; } }
+.km-radio-volume { display: flex; align-items: center; gap: 0.4rem; min-width: 0; pointer-events: auto; }
+.km-radio-mute { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: #ffb380; font-size: 0.9rem; line-height: 1; cursor: pointer; pointer-events: auto; }
+.km-radio-mute-off { color: rgba(255, 255, 255, 0.72); }
+.km-radio-range { flex: 1 1 auto; min-width: 0; height: 14px; margin: 0; cursor: pointer; accent-color: #ff6600; }
+.km-radio-muted .km-radio-range { opacity: 0.7; }
+.km-radio-val { flex: 0 0 auto; width: 2.3rem; text-align: right; font-size: 0.72rem; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { .km-radio-btn:hover { background: rgba(255, 255, 255, 0.16); color: #ffb380; } .km-radio-mute:hover { background: rgba(255, 255, 255, 0.14); } }
 @media (prefers-reduced-motion: reduce) { .km-radio-btn:active { transform: none; } }
 
 /* ===== Header controls ===== */
@@ -2649,6 +2571,46 @@
   letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.86);
 }
+.kst-music-mute {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffb380;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.kst-music-mute:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.kst-music-mute-off {
+  color: rgba(255, 255, 255, 0.72);
+  text-decoration: line-through;
+}
+.kst-music-hint {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #ffb380;
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+.kst-music-hint:hover {
+  text-decoration: underline;
+}
 .kst-seg-btn {
   flex: 1 1 0;
   min-height: 32px;
@@ -2740,9 +2702,8 @@
 .kl-reopen:focus-visible,
 .kl-recover:focus-visible,
 .kl-propose:focus-visible,
-.kl-mute:focus-visible,
-.kl-music-range:focus-visible,
-.kl-music-hint:focus-visible,
+.km-radio-mute:focus-visible,
+.km-radio-range:focus-visible,
 .kr-close:focus-visible,
 .kb-btn:focus-visible,
 .kl-ability:focus-visible,
@@ -2757,6 +2718,8 @@
 .kst-toggle:focus-visible,
 .kst-seg-btn:focus-visible,
 .kst-range:focus-visible,
+.kst-music-mute:focus-visible,
+.kst-music-hint:focus-visible,
 .kst-reset:focus-visible {
   outline: 2px solid #ffa64d;
   outline-offset: 2px;
@@ -2803,11 +2766,11 @@
   .kl-work-tile,
   .kl-reopen,
   .kl-recover,
-  .kl-mute,
-  .kl-music-hint,
   .kst-close,
   .kst-toggle,
   .kst-seg-btn,
+  .kst-music-mute,
+  .kst-music-hint,
   .kst-reset,
   .km-offer-card,
   .km-cancel,
@@ -2886,3 +2849,36 @@
 .km-history-reason { min-width: 0; overflow-wrap: anywhere; color: rgba(255, 255, 255, 0.78); }
 .km-history-stars { color: #ffa64d; white-space: nowrap; }
 .km-history-score { font-family: "Overpass Mono", var(--fnt-mono), monospace; font-weight: 800; color: #fff; white-space: nowrap; }
+
+/* Touch devices: keep compact visuals but give controls a 44px tap target. */
+@media (pointer: coarse) {
+  .km-radio-mute,
+  .kst-music-mute,
+  .kst-close,
+  .kst-toggle,
+  .kst-seg-btn,
+  .kst-reset {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .km-radio-mute,
+  .kst-music-mute {
+    width: 44px;
+    height: 44px;
+  }
+  .km-radio-mute .kl-icon,
+  .kst-music-mute .kl-icon {
+    width: 1rem;
+    height: 1rem;
+  }
+  .km-radio-range,
+  .kst-range {
+    height: 44px;
+  }
+  .kst-music-hint {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-block: 0.5rem;
+  }
+}
