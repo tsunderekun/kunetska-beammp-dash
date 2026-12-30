@@ -1614,5 +1614,8 @@
   "Не удалось сохранить настройки работы.": "Não foi possível salvar as configurações de trabalho.",
   "Выберите хотя бы один класс для такси.": "Selecione pelo menos uma classe para táxi.",
   "Выберите хотя бы один класс для доставки.": "Selecione pelo menos uma classe para entrega.",
-  "Клиент не дождался": "O cliente desistiu de esperar"
+  "Клиент не дождался": "O cliente desistiu de esperar",
+  "Только просмотр: роли viewer недоступно изменение настроек работы.": "Somente leitura: a função viewer não pode alterar as configurações de trabalho.",
+  "Проверьте таймауты: целое число в допустимых пределах.": "Verifique os tempos limite: números inteiros dentro do intervalo permitido.",
+  "Не удалось прочитать список модов — ручные классы сохранены.": "Não foi possível ler a lista de mods — as classes manuais foram preservadas."
 }

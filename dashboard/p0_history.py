@@ -353,8 +353,8 @@ def register_history_routes(app, runtime):
                     params = [season_id]
                 row = conn.execute(
                     "SELECT COUNT(*) AS total, "
-                    "SUM(CASE WHEN reason='completed' AND score>0 THEN 1 ELSE 0 END) AS completed, "
-                    "SUM(CASE WHEN reason='completed' AND score>0 THEN 0 ELSE 1 END) AS failed, "
+                    "SUM(CASE WHEN COALESCE(reason,'')='completed' THEN 1 ELSE 0 END) AS completed, "
+                    "SUM(CASE WHEN COALESCE(reason,'')='completed' THEN 0 ELSE 1 END) AS failed, "
                     "COALESCE(SUM(score), 0) AS earned, "
                     # Average across all recorded missions (including failed),
                     # matching the driver profile in /api/p0/leaderboard.
@@ -407,7 +407,8 @@ def register_history_routes(app, runtime):
     @runtime.p0_endpoint(mutate=True)
     def p0_missions_config_save():
         data = core._json_body()
-        cfg = events_api.save_mission_config(data)
+        with events_api._EVENTS_POOL_LOCK:
+            cfg = events_api.save_mission_config(data)
         if hasattr(runtime, 'audited'):
             runtime.audited('missions.config.save', {
                 'taxi_classes': cfg['taxi_classes'],

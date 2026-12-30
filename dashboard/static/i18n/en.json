@@ -1614,5 +1614,8 @@
   "Не удалось сохранить настройки работы.": "Could not save Work settings.",
   "Выберите хотя бы один класс для такси.": "Select at least one class for taxi.",
   "Выберите хотя бы один класс для доставки.": "Select at least one class for delivery.",
-  "Клиент не дождался": "Client gave up waiting"
+  "Клиент не дождался": "Client gave up waiting",
+  "Только просмотр: роли viewer недоступно изменение настроек работы.": "Read-only: the viewer role cannot change Work settings.",
+  "Проверьте таймауты: целое число в допустимых пределах.": "Check the timeouts: whole numbers within the allowed range.",
+  "Не удалось прочитать список модов — ручные классы сохранены.": "Could not read the mod list — manual classes are preserved."
 }

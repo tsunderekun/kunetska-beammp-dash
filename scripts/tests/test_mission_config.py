@@ -128,6 +128,67 @@ class MissionConfigApiTests(unittest.TestCase):
                 self.assertIs(False, response.get_json()['success'])
         self.assertFalse(os.path.exists(self.config_path))
 
+    def test_strict_timeouts_reject_non_numbers(self):
+        for payload in (
+            {'offer_timeout': 'abc'},
+            {'offer_timeout': ''},
+            {'offer_timeout': None},
+            {'offer_timeout': True},
+            {'offer_timeout': []},
+            {'offer_timeout': {}},
+            {'offer_timeout': 'NaN'},
+            {'offer_timeout': 'inf'},
+            {'offer_timeout': 45.5},
+            {'offer_timeout': '45.9'},
+            {'active_timeout': 300.25},
+            {'active_timeout': 'abc'},
+            {'active_timeout': ''},
+            {'active_timeout': None},
+            {'active_timeout': False},
+            {'active_timeout': 'Infinity'},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post('/api/p0/missions/config', json=payload)
+                self.assertEqual(400, response.status_code, response.get_json())
+                self.assertIs(False, response.get_json()['success'])
+        self.assertFalse(os.path.exists(self.config_path))
+        for payload, expected in (
+            ({'offer_timeout': '45'}, 45),
+            ({'active_timeout': 300.0}, 300),
+        ):
+            with self.subTest(clamped=payload):
+                response = self.client.post('/api/p0/missions/config', json=payload)
+                self.assertEqual(200, response.status_code, response.get_json())
+                self.assertEqual(expected, response.get_json()['config'][next(iter(payload))])
+
+    def test_scan_error_is_reported_and_overrides_survive(self):
+        self.client.post('/api/p0/missions/config', json={
+            'class_overrides': {'ModVan': 'pickup_van'},
+        })
+        with mock.patch.object(events_api, 'scan_modded_vehicles',
+                               side_effect=RuntimeError('broken mods')) as scan:
+            response = self.client.get('/api/p0/missions/config')
+            self.assertEqual(1, scan.call_count)
+        self.assertEqual(200, response.status_code, response.get_json())
+        data = response.get_json()
+        self.assertIs(True, data['mod_scan_error'])
+        self.assertEqual([], data['mod_vehicles'])
+        self.assertEqual({'modvan': 'pickup_van'}, data['config']['class_overrides'])
+
+    def test_operator_role_can_save(self):
+        with p0_core._connect(self.db) as conn:
+            conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
+                         ('role:mission_cfg_op', 'operator'))
+        client = dashboard.app.test_client()
+        with client.session_transaction() as session:
+            session['user'] = 'mission_cfg_op'
+            session['auth_type'] = 'local'
+        response = client.post('/api/p0/missions/config', json={'offer_timeout': 60})
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(60, response.get_json()['config']['offer_timeout'])
+        with p0_core._connect(self.db) as conn:
+            conn.execute("DELETE FROM settings WHERE key=?", ('role:mission_cfg_op',))
+
     def test_partial_save_keeps_other_values(self):
         first = self.client.post('/api/p0/missions/config', json={
             'taxi_classes': ['passenger', 'offroad'], 'offer_timeout': 45,

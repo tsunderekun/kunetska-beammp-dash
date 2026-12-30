@@ -1222,9 +1222,30 @@ def _clean_mission_timeout(value, default, limits):
     if isinstance(value, bool):
         return default
     try:
-        number = int(float(value))
+        number = float(value)
     except (TypeError, ValueError, OverflowError):
         return default
+    if number != number or number in (float('inf'), float('-inf')):
+        return default
+    number = int(number)
+    return max(limits[0], min(limits[1], number))
+
+
+def _parse_mission_timeout(value, limits):
+    """Strict POST parser: invalid/empty values are rejected, valid ones clamp."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError('Timeout must be a number')
+    if isinstance(value, str) and not value.strip():
+        raise ValueError('Timeout must be a number')
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('Timeout must be a number')
+    if number != number or number in (float('inf'), float('-inf')):
+        raise ValueError('Timeout must be a finite number')
+    if number != int(number):
+        raise ValueError('Timeout must be a whole number')
+    number = int(number)
     return max(limits[0], min(limits[1], number))
 
 
@@ -1301,13 +1322,11 @@ def save_mission_config(data):
             raise ValueError('Select at least one class for delivery')
         cfg['delivery_classes'] = clean
     if 'offer_timeout' in data:
-        cfg['offer_timeout'] = _clean_mission_timeout(
-            data.get('offer_timeout'), cfg['offer_timeout'],
-            MISSION_OFFER_TIMEOUT_RANGE)
+        cfg['offer_timeout'] = _parse_mission_timeout(
+            data.get('offer_timeout'), MISSION_OFFER_TIMEOUT_RANGE)
     if 'active_timeout' in data:
-        cfg['active_timeout'] = _clean_mission_timeout(
-            data.get('active_timeout'), cfg['active_timeout'],
-            MISSION_ACTIVE_TIMEOUT_RANGE)
+        cfg['active_timeout'] = _parse_mission_timeout(
+            data.get('active_timeout'), MISSION_ACTIVE_TIMEOUT_RANGE)
     if 'class_overrides' in data:
         raw = data.get('class_overrides')
         if not isinstance(raw, dict):
@@ -1337,10 +1356,16 @@ def save_mission_config(data):
 def mission_config_payload(cfg=None):
     """Configuration plus class options and mod vehicles for the panel UI."""
     cfg = cfg or load_mission_config()
+    mod_scan_error = False
     try:
         scanned = scan_modded_vehicles() or []
     except Exception:
         scanned = []
+        mod_scan_error = True
+        try:
+            _dep.app.logger.warning('mission config: mod vehicle scan failed', exc_info=True)
+        except Exception:
+            pass
     mods = []
     for mv in scanned:
         if not isinstance(mv, dict):
@@ -1369,6 +1394,7 @@ def mission_config_payload(cfg=None):
         'classes': [{'id': key, 'label': label}
                     for key, label in EVENTS_VEHICLE_CLASSES],
         'mod_vehicles': mods,
+        'mod_scan_error': mod_scan_error,
         'limits': {
             'offer_timeout': {'min': MISSION_OFFER_TIMEOUT_RANGE[0],
                               'max': MISSION_OFFER_TIMEOUT_RANGE[1]},

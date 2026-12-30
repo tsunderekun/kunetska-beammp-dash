@@ -2963,6 +2963,17 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   background: var(--accent-soft);
   color: var(--accent-text-soft);
 }
+@media (hover: hover) and (pointer: fine) {
+  .p0-missions-chip:hover { border-color: var(--card-border-light); color: var(--text); }
+  .p0-missions-chip.is-on:hover { border-color: var(--accent-border); color: var(--accent-text-soft); }
+}
+.p0-missions-chip:focus-within {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+.p0-missions-chips[aria-invalid="true"] .p0-missions-chip {
+  border-color: var(--rc-danger);
+}
 .p0-missions-chip input {
   width: 12px;
   height: 12px;
@@ -2971,7 +2982,7 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   flex-shrink: 0;
 }
 .p0-missions-chip:has(input:disabled) { opacity: 0.65; cursor: default; }
-.p0-missions-mod-list { display: grid; gap: 8px; }
+.p0-missions-mod-list { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 2px; }
 .p0-missions-mod-row {
   display: flex;
   flex-wrap: wrap;
@@ -2997,7 +3008,9 @@ html[data-theme="liquid-glass"] .p0-metric-line { filter: drop-shadow(0 0 4px cu
   .p0-missions-fieldset-wide,
   .p0-missions-config-actions { grid-column: 1 / -1; }
 }
-@media (max-width: 600px) {
+@media (max-width: 600px), (pointer: coarse) {
   .p0-missions-label { width: 100%; min-width: 0; }
   .p0-missions-mod-select { width: 100%; min-width: 0; }
+  .p0-missions-chip { min-height: 44px; padding: 8px 12px; }
+  .p0-missions-chip input { width: 16px; height: 16px; }
 }

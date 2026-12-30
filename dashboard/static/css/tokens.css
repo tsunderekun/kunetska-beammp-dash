@@ -1245,6 +1245,7 @@ html[data-theme="liquid-glass"] .sidebar.collapsed .nav-item { width: calc(100% 
    well or a raised tint so they read as separate layers, not as one slab. */
 html[data-theme="liquid-glass"] :is(.card, .modal-card, .sidebar, .status-rail, .chat-widget-panel, .login-card) :is(
   .ev-fieldset,
+  .p0-missions-fieldset,
   .ev-rule,
   .ev-pool-filters,
   .p0-notify-group,
@@ -1273,6 +1274,7 @@ html[data-theme="liquid-glass"] :is(.card, .modal-card, .sidebar, .status-rail, 
   .p0-calendar-card,
   .p0-kpi,
   .p0-card-fact,
+  .p0-missions-mod-row,
   .p0-user-row
 ) {
   background-color: var(--glass-fill-raise);
@@ -1483,6 +1485,8 @@ html[data-theme="liquid-glass"] :where(button, a, input, select, textarea, summa
     .ev-phase,
     .ev-info-card,
     .ev-fieldset,
+    .p0-missions-fieldset,
+    .p0-missions-mod-row,
     .ev-preset-card,
     .ev-rule,
     .ev-pool-filters,
@@ -2381,6 +2385,8 @@ html[data-theme="material"] .mobile-quicknav-btn.active {
   html[data-theme="material"] #pane-events .btn,
   html[data-theme="material"] #pane-events .ev-pool-card,
   html[data-theme="material"] #pane-events .ev-class-chip,
+  html[data-theme="material"] #pane-missions .p0-missions-chip,
+  html[data-theme="material"] #pane-missions .p0-missions-mod-select,
   html[data-theme="material"] #pane-events .ev-power-select,
   html[data-theme="material"] #pane-race-settings .ev-check,
   html[data-theme="material"] #pane-logs .btn,
@@ -2966,6 +2972,7 @@ html[data-theme="beamng-modern"] .p0-calendar-auto-badge,
 html[data-theme="beamng-modern"] .race-preset-chip,
 html[data-theme="beamng-modern"] .p0-history-flag,
 html[data-theme="beamng-modern"] .ev-class-chip,
+html[data-theme="beamng-modern"] .p0-missions-chip,
 html[data-theme="beamng-modern"] .time-phase-badge,
 html[data-theme="beamng-modern"] .log-live-badge,
 html[data-theme="beamng-modern"] .badge-status {
@@ -3366,7 +3373,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .badge-status, .badge-mod-act, .badge-mod-dis, .nav-badge, .status-badge,
   .p0-kind, .p0-auto-badge, .p0-role-badge, .p0-diag-status,
   .p0-calendar-kind-badge, .p0-calendar-status, .p0-calendar-auto-badge,
-  .race-preset-chip, .p0-history-flag, .ev-class-chip, .time-phase-badge,
+  .race-preset-chip, .p0-history-flag, .ev-class-chip, .p0-missions-chip, .time-phase-badge,
   .ev-track-badge, .log-live-badge, .chat-badge, .ev-power-class, .toast-close
 ) {
   border-radius: var(--radius-chip);
@@ -3386,7 +3393,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .p0-calendar-empty, .race-preset-empty, .p0-empty-banner) {
   border-radius: var(--radius-panel);
 }
-:where(.time-preset-card, .time-control-block, .ev-info-card, .ev-fieldset, .ev-rule, .ev-secondary,
+:where(.time-preset-card, .time-control-block, .ev-info-card, .ev-fieldset, .p0-missions-fieldset, .p0-missions-mod-row, .ev-rule, .ev-secondary,
   .ev-preset-card, .p0-kpi, .p0-card-fact, .p0-card-note,
   .p0-participant-row, .p0-user-row, .p0-warn, .race-preset-card, .p0-calendar-card,
   .p0-calendar-date, .p0-calendar-error, .filter-tabs, .chat-item, .sidebar-toggle-btn,
@@ -3394,7 +3401,7 @@ html[data-theme="beamng-legacy"] .nav-item:active { transform: translateY(1px); 
   .ev-track-row, .ev-track-group) {
   border-radius: var(--radius-card);
 }
-:where(.sidebar-toggle-btn, .mobile-menu-btn, .ev-class-chip, .chat-item, .toast-close,
+:where(.sidebar-toggle-btn, .mobile-menu-btn, .ev-class-chip, .p0-missions-chip, .chat-item, .toast-close,
   .p0-notify-switch input, .custom-check, .brand-icon, .ev-track-fav, .ev-pool-card) {
   border-radius: var(--radius-small);
 }

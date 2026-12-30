@@ -69,6 +69,9 @@ NEW_KEYS = (
     'Пассажир ушёл',
     'Груз уничтожен',
     'м',
+    'Только просмотр: роли viewer недоступно изменение настроек работы.',
+    'Проверьте таймауты: целое число в допустимых пределах.',
+    'Не удалось прочитать список модов — ручные классы сохранены.',
 )
 
 
@@ -232,6 +235,19 @@ class MissionsApiTests(unittest.TestCase):
             self.assertEqual([(0, 0, 0.0, 0.0), (5000, 5, 50000.0, 3600.0)],
                              [(row['score'], row['stars'], row['distance'], row['time'])
                               for row in rows])
+
+    def test_completed_zero_score_counts_as_completed(self):
+        self._write_runtime(True)
+        with p0_core._connect(self.db) as conn:
+            conn.execute(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (9, 'zerodmg', 'delivery', 'cargo', 0, 4, 800.0, 200, 'completed', 6000, 1))
+        payload = self._missions()
+        self.assertEqual({
+            'total': 1, 'completed': 1, 'failed': 0, 'earned': 0,
+            'avg_stars': 4.0, 'avg_distance': 800.0, 'drivers': 1,
+        }, payload['summary'])
 
     def test_summary_top_drivers_and_latest_missions(self):
         self._write_runtime(True)
@@ -409,6 +425,9 @@ class MissionsMarkupTests(unittest.TestCase):
         self.assertIn('role="tabpanel"', self.pane)
         self.assertIn('class="page-title"', self.pane)
         for element_id in ('p0-missions-refresh', 'p0-missions-module-off',
+                           'p0-missions-settings', 'p0-missions-config-readonly',
+                           'p0-missions-config-save', 'p0-missions-config-retry',
+                           'p0-missions-offer-timeout', 'p0-missions-active-timeout',
                            'p0-missions-module-off-text', 'p0-missions-module-off-pending',
                            'p0-missions-module-off-saved', 'p0-missions-open-modules',
                            'p0-missions-kpis', 'p0-missions-body',
@@ -566,6 +585,28 @@ assert.strictEqual(saved.hidden, true)
                 ['node', str(root / 'run.js'), str(root / 'p0.js')],
                 capture_output=True, encoding='utf-8', timeout=15)
             self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_missions_config_ui_validates_and_preserves_hidden_overrides(self):
+        start = self.p0.index('function p0SaveMissionsConfig(')
+        end = self.p0.index('function p0InitMissionsTab', start)
+        block = self.p0[start:end]
+        for line in (
+            "var existing = (state.missionsConfig && state.missionsConfig.class_overrides) || {};",
+            "overrides[String(key).toLowerCase()] = existing[key];",
+            "var key = String(model).toLowerCase();",
+            'delete overrides[key]',
+            'el.checkValidity()',
+            'Math.floor(value) === value',
+            'if (taxiBoxEl) taxiBoxEl.removeAttribute(\'aria-invalid\');',
+            "setAttribute('aria-invalid', 'true')",
+            "'Не удалось прочитать список модов — ручные классы сохранены.'",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, self.p0 if line.startswith("'Не удалось") else block)
+        self.assertIn("state.missionsModScanError = !!(data && data.mod_scan_error);", self.p0)
+        self.assertIn("else if (action === 'missions-config-retry')", self.p0)
+        self.assertIn('id="p0-missions-config-readonly"', self.pane)
+        self.assertIn('Только просмотр: роли viewer недоступно изменение настроек работы.', self.pane)
 
     def test_i18n_keys_present_in_all_locales(self):
         dictionaries = {
