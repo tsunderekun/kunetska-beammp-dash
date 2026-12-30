@@ -366,7 +366,8 @@ for _, ev in ipairs(events) do
 end
 local endEv = last_mission_event()
 report("large_damage_abandons_taxi",
-  found_abandoned and endEv ~= nil and tostring(endEv.data):find("^end|0|") ~= nil,
+  found_abandoned and endEv ~= nil and tostring(endEv.data):find("^end|0|") ~= nil
+    and tostring(endEv.data):find("|passenger_left$") ~= nil,
   tostring(endEv and endEv.data))
 
 -- =====================================================================
@@ -748,34 +749,38 @@ report("mission_damage_taxi_clamp_and_50_51_threshold",
 
 events = {}
 advance(2)
-set_vehicle(1, 300, 400, 5)
-ke_onMissionStart(1, "delivery|400")
-ke_onMissionPoint(1, "300|400|5")
-ke_onMissionPoint(1, "310|400|5")
-ke_onMissionPoint(1, "320|400|5")
-ke_onMissionAccept(1, "1")
-ke_onMissionDamage(1, "30")
-advance(1)
-ke_onMissionDamage(1, "30")
-advance(1)
-ke_onMissionDamage(1, "20") -- 80 exactly
-local at80Destroyed = false
-for _, m in ipairs(mission_events()) do
-  if m:find("^abandoned|cargo_destroyed") or m:find("^end|") then at80Destroyed = true end
-end
-advance(1)
-ke_onMissionDamage(1, "1") -- 81 > 80
-local cargoEnd = last_mission_event()
-local sawCargoDestroyed = false
-for _, m in ipairs(mission_events()) do
-  if m:find("^abandoned|cargo_destroyed") then sawCargoDestroyed = true end
-end
-local cep = split_payload(cargoEnd)
-report("mission_damage_delivery_80_81_threshold",
-  not at80Destroyed and sawCargoDestroyed and cep[1] == "end"
-    and cep[2] == "0" and cep[6] == "cargo_destroyed",
-  "at80=" .. tostring(at80Destroyed) .. " at81=" .. tostring(sawCargoDestroyed)
-    .. " end=" .. tostring(cargoEnd and cargoEnd.data))
+local deliveryPremature = false
+local deliveryParts = drive_to_end(1, "delivery", 400, nil, { 300, 400, 5 }, { 700, 400, 5 }, function()
+  ke_onMissionDamage(1, "30")
+  advance(1)
+  ke_onMissionDamage(1, "30")
+  advance(1)
+  ke_onMissionDamage(1, "30")
+  advance(1)
+  ke_onMissionDamage(1, "15") -- 100% damage, clamped
+  advance(1)
+  for _, m in ipairs(mission_events()) do
+    if m:find("^abandoned|") or m:find("^end|") then deliveryPremature = true end
+  end
+end)
+report("mission_damage_delivery_never_abandons",
+  not deliveryPremature and deliveryParts[1] == "end"
+    and deliveryParts[2] == "0" and deliveryParts[6] == "completed",
+  "premature=" .. tostring(deliveryPremature)
+    .. " end=" .. tostring(table.concat(deliveryParts, "|")))
+
+events = {}
+advance(2)
+local partialDelivery = drive_to_end(1, "delivery", 400, nil, { 300, 400, 5 }, { 700, 400, 5 }, function()
+  ke_onMissionDamage(1, "30")
+  advance(1)
+  ke_onMissionDamage(1, "20") -- 50% damage: half pay, still completed
+end)
+local partialScore = tonumber(partialDelivery[2]) or -1
+report("mission_damage_delivery_reduces_pay_only",
+  partialDelivery[1] == "end" and partialScore > 0 and partialScore < 96
+    and partialDelivery[6] == "completed",
+  "score=" .. tostring(partialDelivery[2]) .. " reason=" .. tostring(partialDelivery[6]))
 
 events = {}
 advance(2)

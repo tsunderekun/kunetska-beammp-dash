@@ -13,6 +13,7 @@ export function createMissions(core) {
   const missionStars = ref(5)
   const missionScore = ref(0)
   const missionPrompt = ref('')
+  const missionResult = ref('')
   const missionDistance = ref(0)
   const missionFare = ref(null)
   const offersOpen = ref(false)
@@ -148,9 +149,32 @@ export function createMissions(core) {
     return ''
   })
 
+  const MISSION_RESULT_LABELS = {
+    passenger_left: ['Пассажир ушёл: машина слишком повреждена', 'Passenger left: the car is too damaged'],
+    cargo_destroyed: ['Груз повреждён', 'Cargo was damaged'],
+    timeout: ['Время вышло — заказ отменён', 'Time is up — order cancelled'],
+    abandoned: ['Заказ отменён', 'Order cancelled'],
+    failed: ['Заказ завершён неудачно', 'Order failed'],
+  }
+
+  const missionResultLabel = computed(() => {
+    const code = missionResult.value
+    if (!code) return ''
+    const e = MISSION_RESULT_LABELS[code] || MISSION_RESULT_LABELS.failed
+    return t(e[0], e[1])
+  })
+
   function applyMission(payload) {
     if (!payload || typeof payload !== 'object') return
     missionActive.value = payload.active === true && !payload.abandoned && !payload.ended
+    if (missionActive.value) {
+      missionResult.value = ''
+    } else if (payload.ended || payload.abandoned) {
+      const reason = String(payload.reason || '')
+      missionResult.value = reason === 'completed'
+        ? ''
+        : (MISSION_RESULT_LABELS[reason] ? reason : 'failed')
+    }
     missionFormat.value = String(payload.format || '')
     missionTariff.value = String(payload.tariff || '')
     missionStage.value = String(payload.stage || '')
@@ -192,6 +216,7 @@ export function createMissions(core) {
     if (offersOpen.value) {
       missionActive.value = false
       profileOpen.value = false
+      missionResult.value = ''
     }
   }
 
@@ -227,6 +252,7 @@ export function createMissions(core) {
   function startMission(format) {
     if (moduleDisabled() || missionBusy.value) return
     profileOpen.value = false
+    missionResult.value = ''
     pendingFormat.value = String(format || '')
     armBusy('start')
     engineLua(`ke_mission_start('${format}')`)
@@ -259,6 +285,7 @@ export function createMissions(core) {
     offersList.value = []
     profileOpen.value = false
     profileError.value = false
+    missionResult.value = ''
   }
 
   return {
@@ -267,6 +294,7 @@ export function createMissions(core) {
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
     missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
+    missionResultLabel,
     estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
     applyMission, applyMissionOffers, applyMissionProfile,
     startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission,

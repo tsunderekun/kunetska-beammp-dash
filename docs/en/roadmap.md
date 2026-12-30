@@ -89,7 +89,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 
 ## Work HUD
 
-Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel.
+Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel; an abnormal-completion reason is shown; delivery damage no longer aborts the order (payment drops proportionally to damage).
 
 Planned:
 - Modded vans/pickups are not recognised as `pickup_van` in `vehicle_classes.txt` (class `other`), so delivery rejects them; map modded vehicles by `info.json`/category or provide a manual class override.
@@ -103,9 +103,7 @@ Planned:
 - A route database for Work/missions, like the one for races: routes are stored and reused instead of being generated every time; the same principles as race tracks apply.
 - Driver radio: same music as races, but local controls (switch, pause, etc.) with no synchronisation with other players.
 - Settings for Work/missions in the panel (tariffs, timers, penalties, etc.), including the choice of vehicle classes allowed for taxi and delivery.
-- Show why an order ended abnormally (passenger left, timeout, cancel, etc.).
 - A client satisfaction indicator.
-- Do not auto-fail a delivery order on damage — only reduce payment for poorly delivered cargo (currently >80% damage triggers `cargo_destroyed`).
 - Work out the penalty system for careless driving and vehicle damage.
 - Analyse the algorithms of real taxi apps (order matching, rating, tariffs, waiting, distribution) and pick what fits the game experience.
 

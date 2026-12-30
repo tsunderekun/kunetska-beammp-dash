@@ -103,6 +103,27 @@ assert.equal(m.missionPrompt.value, 'wait_loading')
 m.applyMission({ active: false, ended: true })
 assert.equal(m.missionPrompt.value, '')
 
+// Abnormal completion reasons are shown; normal completion clears the notice.
+m.applyMission({ active: false, ended: true, reason: 'passenger_left' })
+assert.equal(m.missionResultLabel.value, 'Passenger left: the car is too damaged')
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Пассажир ушёл: машина слишком повреждена')
+lang = 'en'
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+assert.equal(m.missionResultLabel.value, '')
+m.applyMission({ active: false, ended: true, reason: 'timeout' })
+assert.equal(m.missionResultLabel.value, 'Time is up — order cancelled')
+m.applyMission({ active: false, abandoned: true, reason: 'cargo_destroyed' })
+assert.equal(m.missionResultLabel.value, 'Cargo was damaged')
+m.applyMission({ active: false, ended: true, reason: 'completed' })
+assert.equal(m.missionResultLabel.value, '')
+m.applyMission({ active: false, abandoned: true, reason: 'weird' })
+assert.equal(m.missionResultLabel.value, 'Order failed')
+m.applyMission({ active: false, abandoned: true })
+assert.equal(m.missionResultLabel.value, 'Order failed')
+m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 10 }] })
+assert.equal(m.missionResultLabel.value, '')
+
 // Unknown format is not labelled as delivery.
 m.applyMission({ active: true, format: '', tariff: '', stage: 'to_pickup' })
 assert.equal(m.missionHeading.value, '')
@@ -245,6 +266,7 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
             '{{ passengerLabel }}',
             ':title="offer.passenger"',
             'v-if="fareAvailable"',
+            '<p v-if="missionResultLabel" class="km-result" role="status">{{ missionResultLabel }}</p>',
             "{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★",
             "t('Выберите заказ', 'Choose an order')",
             "t('Выберите тип заказа', 'Choose an order type')",

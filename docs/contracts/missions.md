@@ -15,7 +15,7 @@ start|<taxi|delivery>|<tariff>|<passenger_or_cargo>|<px>|<py>|<pz>
 loaded|<dx>|<dy>|<dz>|<destination>
 prompt|<wait_loading>
 end|<score>|<stars>|<distance_m>|<time_sec>|<reason>
-abandoned|<passenger_left|cargo_destroyed|abandoned|timeout>
+abandoned|<passenger_left|abandoned|timeout>
 profile|<total>|<score>|<avg_stars>|<best_streak>|<failures>|<tariff>
 ```
 
@@ -70,9 +70,9 @@ ke_mission_profile_request  (без payload)
 
 Такси: старт с 5★. Событие урона >3% за раз снижает рейтинг на 1★; резкое движение (`ke_mission_damage` с флагом `harsh`, ускорение >18 м/с²) снижает на 1★ не чаще раза в 2 с (минимум 1★) и добавляет 0.5% урона. Урон такси >50% → пассажир уходит (`passenger_left`), счёт 0. Иначе счёт = `floor((база + км × за_км) × множитель звёзд)`.
 
-Доставка: счёт = `floor((база + км × за_км) × (100 − урон) / 100)`. Урон >80% → груз уничтожен (`cargo_destroyed`), счёт 0.
+Доставка: счёт = `floor((база + км × за_км) × (100 − урон) / 100)`. Повреждения не завершают заказ автоматически: даже при 100% урона его можно довезти, счёт будет 0 (`completed`). Причина `cargo_destroyed` больше не выдаётся (остаётся только в старых записях).
 
-Причины завершения: `completed`, `passenger_left`, `cargo_destroyed`, `abandoned`, `timeout`. Отмена после принятия (`ke_mission_abandon` в активной миссии) завершает её с `reason=abandoned`, счётом 0 и записывается как провалом.
+Причины завершения: `completed`, `passenger_left`, `abandoned`, `timeout`. Отмена после принятия (`ke_mission_abandon` в активной миссии) завершает её с `reason=abandoned`, счётом 0 и записывается как провалом. После ненормального завершения HUD на экране «Работа» показывает причину (`passenger_left`, `timeout`, `abandoned` и т.п.), а при обычном `completed` уведомление не показывается.
 
 ## Двери, пассажир и маркер
 

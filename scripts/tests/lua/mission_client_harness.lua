@@ -395,8 +395,9 @@ do
     M._mission.active == false and M._mission.stage == nil
       and M._mission.passengerDummy == nil and #seatLogs.clearCalls == 1
       and endHud and endHud.active == false and endHud.ended == true
-      and approx(endHud.score, 150) and approx(endHud.stars, 5),
-    endHud and tostring(endHud.score))
+      and approx(endHud.score, 150) and approx(endHud.stars, 5)
+      and endHud.reason == "completed",
+    endHud and tostring(endHud.score) .. "/" .. tostring(endHud.reason))
 
   resetState()
   vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
@@ -406,8 +407,9 @@ do
   local abHud = lastGui("KunetskaMission")
   report("abandoned_resets_dummy",
     M._mission.active == false and M._mission.passengerDummy == nil
-      and #seatLogs.clearCalls == 1 and abHud and abHud.abandoned == true,
-    abHud and tostring(abHud.abandoned))
+      and #seatLogs.clearCalls == 1 and abHud and abHud.abandoned == true
+      and abHud.reason == "passenger_left",
+    abHud and tostring(abHud.abandoned) .. "/" .. tostring(abHud.reason))
 
   resetState()
   M.onMission("profile|10|250|4.5|3|1|econom")

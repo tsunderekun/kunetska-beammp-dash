@@ -12632,11 +12632,6 @@ function ke_onMissionDamage(playerID, data)
         KE.mission.finish(playerID, "passenger_left", true)
         return
     end
-    if m.format == "delivery" and m.damage_pct > 80 then
-        KE.mission.send(playerID, "abandoned|cargo_destroyed")
-        KE.mission.finish(playerID, "cargo_destroyed", true)
-        return
-    end
 end
 
 function ke_onMissionAbandon(playerID, data)

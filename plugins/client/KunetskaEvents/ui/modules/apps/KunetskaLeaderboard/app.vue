@@ -194,6 +194,7 @@
             </template>
           </section>
           <div v-if="!(modulesMissions && profileOpen)" class="kl-work-idle">
+            <p v-if="missionResultLabel" class="km-result" role="status">{{ missionResultLabel }}</p>
             <p class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
             <div v-if="modulesMissions" class="kl-work-actions">
               <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
@@ -1080,7 +1081,7 @@ const { missionActive, missionFormat, missionTariff, missionStage,
   missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
   missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
   missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
-  estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
+  estimatedFare, fareAvailable, distanceLabel, formatOfferDistance, missionResultLabel,
   applyMission, applyMissionOffers, applyMissionProfile,
   startMission, acceptOffer, declineOffers, requestProfile, closeProfile, cancelMission, clearMissionUi } = missions
 
