@@ -23,3 +23,7 @@ graphify-out/
 marketing/
 KunetskaWinter*.zip
 KunetskaEvents.zip
+
+# GSD Path pipeline runtime/scratch
+.project/loop/
+.worktrees/
