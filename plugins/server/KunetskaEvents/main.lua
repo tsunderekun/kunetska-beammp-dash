@@ -11386,6 +11386,11 @@ local function processCommandLine(line)
     line = tostring(line or ""):gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if line == "" then return end
 
+    if line == "MISSION_STATS_RELOAD" then
+        if KE.mission and KE.mission.loadStats then KE.mission.loadStats() end
+        return
+    end
+
     if line == "BUS_ROUTES_RELOAD" then
         if KE.bus and KE.bus.ensureState and KE.bus.loadRoutes then
             KE.bus.ensureState()
@@ -12785,7 +12790,7 @@ end
 
 function KE.mission.clampRouteDistance(dist, straight)
     if not straight or straight < 0 then straight = 0 end
-    local maxDist = math.min(15000, math.max(straight, straight * 2.5))
+    local maxDist = math.min(15000, math.max(straight * 12, straight + 1500))
     if dist < straight then dist = straight end
     if dist > maxDist then dist = maxDist end
     if dist < 50 then dist = 50 end
@@ -14128,13 +14133,18 @@ function KE.mission.tick()
     local now = os.time()
     if next(state.mission_routes or {}) then KE.mission.ensureMarket() end
     local offerTimeouts, activeTimeouts, waitTimeouts, loadTimeouts, browsing = {}, {}, {}, {}, {}
+    local pendingRouteTimeouts = {}
     for pid, m in pairs(state.missions or {}) do
         if type(m) == "table" then
             local startedAt = tonumber(m.started_at) or now
             local elapsed = now - startedAt
             local offerTimeout = tonumber(m.offer_timeout) or defaultOfferTimeout
             local activeTimeout = tonumber(m.active_timeout) or defaultActiveTimeout
-            if m.stage == "browsing" then
+            if m.stage == "loading" and m.pending_route_event then
+                if now > (tonumber(m.pending_route_event.expires_at) or 0) then
+                    pendingRouteTimeouts[#pendingRouteTimeouts + 1] = pid
+                end
+            elseif m.stage == "browsing" then
                 if elapsed > offerTimeout then
                     offerTimeouts[#offerTimeouts + 1] = pid
                 else
@@ -14156,6 +14166,13 @@ function KE.mission.tick()
             KE.mission.releaseReservation(pid, state.missions[pid])
             state.missions[pid] = nil
             KE.mission.send(pid, "abandoned|browse_timeout")
+        end
+    end
+    for _, pid in ipairs(pendingRouteTimeouts) do
+        local m = state.missions[pid]
+        if m and m.stage == "loading" and m.pending_route_event then
+            m.pending_route_event = nil
+            KE.mission.completeLoading(pid, m, now)
         end
     end
     for _, pid in ipairs(waitTimeouts) do
@@ -14288,6 +14305,8 @@ function ke_onMissionStart(playerID, data)
         active_timeout = nil,
         routes_accepted = 0,
         penalties = {},
+        pending_route_event = nil,
+        route_query_seq = 0,
     }
     KE.mission.send(playerID, string.format("request_route|200|3000|%.1f|%.1f|%.1f",
         origin.x, origin.y, origin.z))
@@ -14372,6 +14391,8 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
     m.wait_bonus = nil
     m.legs = nil
     m.leg_index = nil
+    m.pending_route_event = nil
+    m.route_query_seq = 0
     m.chained_order_id = nil
     m.last_harsh_at = nil
     local activeTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
@@ -14547,8 +14568,8 @@ function ke_onMissionArrive(playerID, data)
     KE.mission.send(playerID, "prompt|wait_loading")
 end
 
-function KE.mission.tryAddressChange(pid, m, mapKey)
-    if type(m) ~= "table" or not m.pickup then return false end
+function KE.mission.pickAddressChange(m, mapKey)
+    if type(m) ~= "table" or not m.pickup then return nil end
     local candidates = {}
     for _, route in pairs(state.mission_routes or {}) do
         if (route.map_key or "") == mapKey and route.id ~= m.route_id and route.dropoff then
@@ -14558,15 +14579,24 @@ function KE.mission.tryAddressChange(pid, m, mapKey)
             end
         end
     end
-    if #candidates == 0 then return false end
+    if #candidates == 0 then return nil end
     local pick = candidates[math.random(1, #candidates)]
     local route = pick.route
-    local straight = pick.straight
+    return {
+        dropoff = { x = route.dropoff.x, y = route.dropoff.y, z = route.dropoff.z },
+        destination = route.destination ~= "" and route.destination or T("Точка на карте", "Map point"),
+        straight = pick.straight,
+        route = route,
+    }
+end
+
+function KE.mission.applyAddressChange(pid, m, cand, dist, now)
+    if type(m) ~= "table" or type(cand) ~= "table" or not cand.dropoff then return false end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
-    m.dropoff = { x = route.dropoff.x, y = route.dropoff.y, z = route.dropoff.z }
-    m.destination = route.destination ~= "" and route.destination or T("Точка на карте", "Map point")
-    local newDist = KE.mission.clampRouteDistance(straight * 1.3, straight)
-    local newEta = math.max(10, math.min(1800, math.floor(newDist / 12 + 0.5)))
+    m.dropoff = { x = cand.dropoff.x, y = cand.dropoff.y, z = cand.dropoff.z }
+    m.destination = cand.destination or T("Точка на карте", "Map point")
+    local newDist = tonumber(dist) or cand.straight or 0
+    local newEta = KE.mission.clampRouteEta(math.floor(newDist / 12 + 0.5), newDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
     local newTripLimit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
@@ -14574,20 +14604,16 @@ function KE.mission.tryAddressChange(pid, m, mapKey)
     m.eta = newEta
     m.trip_limit = newTripLimit
     m.fare_base = math.floor((tonumber(m.fare_base) or 0) * 1.1 + 0.5)
-    -- Address change has priority over multi-stop and cancels its queue.
     m.legs = nil
     m.leg_index = nil
-    -- Usually retarget happens before loading, so there is no trip deadline yet;
-    -- if one is already set, keep it aligned with the new limit.
-    if m.trip_deadline then m.trip_deadline = os.time() + newTripLimit end
     KE.mission.send(pid, string.format("retarget|%.1f|%.1f|%.1f|%s|%d|%d",
         m.dropoff.x or 0, m.dropoff.y or 0, m.dropoff.z or 0,
         tostring(m.destination or ""), math.floor(m.fare_base), math.floor(newTripLimit)))
     return true
 end
 
-function KE.mission.tryMultiStop(m, mapKey)
-    if type(m) ~= "table" or not m.pickup or not m.dropoff then return false end
+function KE.mission.pickMultiStop(m, mapKey)
+    if type(m) ~= "table" or not m.pickup or not m.dropoff then return nil end
     local straight = KE.mission.distance(m.pickup, m.dropoff)
     local maxPath = math.min(15000, math.max(straight * 2.2, straight + 1500))
     local best = nil
@@ -14619,11 +14645,14 @@ function KE.mission.tryMultiStop(m, mapKey)
             end
         end
     end
-    if not best then return false end
-    local via = best
+    return best
+end
+
+function KE.mission.applyMultiStop(m, via, dist, now)
+    if type(m) ~= "table" or type(via) ~= "table" then return false end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
-    local totalDist = KE.mission.clampRouteDistance(via.path * 1.3, via.path)
-    local newEta = math.max(10, math.min(1800, math.floor(totalDist / 12 + 0.5)))
+    local totalDist = tonumber(dist) or via.path or 0
+    local newEta = KE.mission.clampRouteEta(math.floor(totalDist / 12 + 0.5), totalDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
     m.distance = totalDist
@@ -14637,12 +14666,119 @@ function KE.mission.tryMultiStop(m, mapKey)
     return true
 end
 
+function KE.mission.tryAddressChange(pid, m, mapKey)
+    local cand = KE.mission.pickAddressChange(m, mapKey)
+    if not cand then return false end
+    local straight = cand.straight or 0
+    return KE.mission.applyAddressChange(pid, m, cand,
+        KE.mission.clampRouteDistance(straight * 1.3, straight), os.time())
+end
+
+function KE.mission.tryMultiStop(m, mapKey)
+    local via = KE.mission.pickMultiStop(m, mapKey)
+    if not via then return false end
+    local total = KE.mission.clampRouteDistance(via.path * 1.3, via.path)
+    return KE.mission.applyMultiStop(m, via, total, os.time())
+end
+
+function KE.mission.completeLoading(pid, m, now)
+    if type(m) ~= "table" then return end
+    now = tonumber(now) or os.time()
+    m.stage = "to_dropoff"
+    m.load_deadline = nil
+    m.trip_deadline = now + (tonumber(m.trip_limit) or 0)
+    m.arrived_at = nil
+    m.door_open_at = nil
+    m.pending_route_event = nil
+    if (tonumber(m.wait_bonus) or 0) > 0 then KE.mission.sendState(pid, m, now) end
+    local tripSec = math.floor(tonumber(m.trip_limit) or 0)
+    if type(m.legs) == "table" and m.legs[1] then
+        local leg = m.legs[1]
+        local label = tostring(leg.label or "")
+        if (tonumber(m.leg_index) or 1) < #m.legs then
+            if label == "" then
+                label = T("Промежуточная остановка", "Intermediate stop")
+            else
+                label = T("Промежуточная остановка: ", "Intermediate stop: ") .. label
+            end
+        end
+        KE.mission.send(pid, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
+            leg.x or 0, leg.y or 0, leg.z or 0, label, tripSec))
+    else
+        local targetDrop = m.dropoff or { x = 0, y = 0, z = 0 }
+        KE.mission.send(pid, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
+            targetDrop.x or 0, targetDrop.y or 0, targetDrop.z or 0, tostring(m.destination or ""), tripSec))
+    end
+end
+
+function ke_onMissionRouteQuery(playerID, data)
+    if not moduleFlags.missions then return end
+    local m = state.missions and state.missions[playerID]
+    if type(m) ~= "table" or m.stage ~= "loading" then return end
+    local pending = m.pending_route_event
+    if type(pending) ~= "table" then return end
+    local parts = KE.mission.split(data)
+    local qid = tostring(parts[1] or "")
+    if qid == "" or qid ~= tostring(pending.qid or "") then return end
+    local now = os.time()
+    if pending.expires_at and now > (tonumber(pending.expires_at) or 0) then return end
+    local d1 = finiteNum(parts[2], 0, 1e9)
+    local d2 = finiteNum(parts[3], 0, 1e9)
+    local planned = tostring(parts[4] or "")
+    local kind = tostring(pending.kind or "")
+    local valid = d1 ~= nil and d2 ~= nil and (planned == "0" or planned == "1")
+    local dist = nil
+    if valid then
+        if kind == "retarget" then
+            local drop = pending.candidate and pending.candidate.dropoff
+            if not drop then
+                valid = false
+            else
+                local straight = KE.mission.distance(m.pickup, drop)
+                if d1 <= 0 or d1 < straight * 0.85 or d1 > 15000 then
+                    valid = false
+                else
+                    dist = KE.mission.clampRouteDistance(d1, straight)
+                end
+            end
+        elseif kind == "multi" then
+            local via = pending.via
+            if not via or d1 <= 0 or d2 <= 0 then
+                valid = false
+            else
+                local straight1 = KE.mission.distance(m.pickup, via)
+                local straight2 = KE.mission.distance(via, m.dropoff)
+                local total = d1 + d2
+                if d1 < straight1 * 0.85 or d2 < straight2 * 0.85 or total > 15000 then
+                    valid = false
+                else
+                    dist = KE.mission.clampRouteDistance(total, straight1 + straight2)
+                end
+            end
+        else
+            valid = false
+        end
+    end
+    m.pending_route_event = nil
+    if not valid then
+        KE.mission.completeLoading(playerID, m, now)
+        return
+    end
+    if kind == "retarget" then
+        KE.mission.applyAddressChange(playerID, m, pending.candidate, dist, now)
+    else
+        KE.mission.applyMultiStop(m, pending.via, dist, now)
+    end
+    KE.mission.completeLoading(playerID, m, now)
+end
+
 function ke_onMissionDoor(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m then return end
-    if KE.mission.checkExpired(playerID, m) then return end
     local action = tostring(data or ""):lower()
+    if action == "close" and m.pending_route_event then return end
+    if KE.mission.checkExpired(playerID, m) then return end
     local inStage = m.stage == "loading" or m.stage == "unloading"
     if action == "open" then
         if inStage then
@@ -14701,35 +14837,43 @@ function ke_onMissionDoor(playerID, data)
         end
         -- Address change is evaluated first and cancels any multi-stop queue;
         -- multi-stop only applies when no address change fires.
-        if tonumber(cfg.events_enabled) == 1
-            and math.random() * 100 < (tonumber(cfg.address_change_chance) or 15) then
-            KE.mission.tryAddressChange(playerID, m, mapKey)
+        local addressFired = tonumber(cfg.events_enabled) == 1
+            and math.random() * 100 < (tonumber(cfg.address_change_chance) or 15)
+        if addressFired then
+            local cand = KE.mission.pickAddressChange(m, mapKey)
+            if cand then
+                local qidNum = (tonumber(m.route_query_seq) or 0) + 1
+                m.route_query_seq = qidNum
+                local qid = tostring(qidNum)
+                m.pending_route_event = {
+                    kind = "retarget", qid = qid, candidate = cand,
+                    expires_at = now + 2,
+                }
+                KE.mission.send(playerID, string.format(
+                    "route_query|%s|retarget|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|0.0|0.0|0.0",
+                    qid, m.pickup.x, m.pickup.y, m.pickup.z,
+                    cand.dropoff.x, cand.dropoff.y, cand.dropoff.z))
+                return
+            end
         elseif tonumber(cfg.multi_stop_enabled) == 1
             and math.random() * 100 < (tonumber(cfg.multi_stop_chance) or 25) then
-            KE.mission.tryMultiStop(m, mapKey)
-        end
-        m.stage = "to_dropoff"
-        m.load_deadline = nil
-        m.trip_deadline = now + (tonumber(m.trip_limit) or 0)
-        if (tonumber(m.wait_bonus) or 0) > 0 then KE.mission.sendState(playerID, m, now) end
-        local tripSec = math.floor(tonumber(m.trip_limit) or 0)
-        if type(m.legs) == "table" and m.legs[1] then
-            local leg = m.legs[1]
-            local label = tostring(leg.label or "")
-            if (tonumber(m.leg_index) or 1) < #m.legs then
-                if label == "" then
-                    label = T("Промежуточная остановка", "Intermediate stop")
-                else
-                    label = T("Промежуточная остановка: ", "Intermediate stop: ") .. label
-                end
+            local via = KE.mission.pickMultiStop(m, mapKey)
+            if via then
+                local qidNum = (tonumber(m.route_query_seq) or 0) + 1
+                m.route_query_seq = qidNum
+                local qid = tostring(qidNum)
+                m.pending_route_event = {
+                    kind = "multi", qid = qid, via = via,
+                    expires_at = now + 2,
+                }
+                KE.mission.send(playerID, string.format(
+                    "route_query|%s|multi|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f",
+                    qid, m.pickup.x, m.pickup.y, m.pickup.z,
+                    via.x, via.y, via.z, m.dropoff.x, m.dropoff.y, m.dropoff.z))
+                return
             end
-            KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
-                leg.x or 0, leg.y or 0, leg.z or 0, label, tripSec))
-        else
-            local targetDrop = m.dropoff or { x = 0, y = 0, z = 0 }
-            KE.mission.send(playerID, string.format("loaded|%.1f|%.1f|%.1f|%s|%d",
-                targetDrop.x or 0, targetDrop.y or 0, targetDrop.z or 0, tostring(m.destination or ""), tripSec))
         end
+        KE.mission.completeLoading(playerID, m, now)
     elseif m.stage == "unloading" then
         if (tonumber(m.wait_bonus) or 0) > 0 then KE.mission.sendState(playerID, m, now) end
         if type(m.legs) == "table" and (tonumber(m.leg_index) or 1) < #m.legs then
@@ -16852,6 +16996,7 @@ function ke_onInit()
     MP.RegisterEvent("ke_tick", "ke_onTick")
     MP.RegisterEvent("ke_mission_start", "ke_onMissionStart")
     MP.RegisterEvent("ke_mission_route", "ke_onMissionRoute")
+    MP.RegisterEvent("ke_mission_route_query", "ke_onMissionRouteQuery")
     MP.RegisterEvent("ke_mission_point", "ke_onMissionPoint")
     MP.RegisterEvent("ke_mission_accept", "ke_onMissionAccept")
     MP.RegisterEvent("ke_mission_arrive", "ke_onMissionArrive")

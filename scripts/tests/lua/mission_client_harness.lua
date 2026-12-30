@@ -216,6 +216,14 @@ local function makeMissionPlanner()
         { pos = vec(mx, my, a.z) },
         { pos = vec(b.x, b.y, b.z) },
       }
+    elseif missionPlannerMode == "long_detour" then
+      local mx = (a.x + b.x) / 2 - dy / len * straight * 2.7
+      local my = (a.y + b.y) / 2 + dx / len * straight * 2.7
+      self.path = {
+        { pos = vec(a.x, a.y, a.z) },
+        { pos = vec(mx, my, a.z) },
+        { pos = vec(b.x, b.y, b.z) },
+      }
     elseif missionPlannerMode == "line" then
       self.path = {
         { pos = vec(a.x, a.y, a.z) },
@@ -2403,6 +2411,106 @@ do
     string.format("dist=%.0f accept=%s/%s params=%d setup=%d intact=%s",
       gpsDist, tostring(gpsAcceptParts[1]), tostring(gpsAcceptParts[2]),
       gpsParamsCalls, gpsSetupCalls, tostring(pathIntact)))
+end
+
+-- ===========================================================================
+-- 8b. Long legal detours and route_query (server -> client distance query)
+-- ===========================================================================
+do
+  resetState()
+  setMissionPlanner("long_detour")
+  local a = { x = 0, y = 0, z = 0 }
+  local b = { x = 1000, y = 0, z = 0 }
+  local detourRatio = math.sqrt(30.16)
+  local d, planned = M._missionRouteBetween(a, b)
+  local expectedLong = 1000 * detourRatio
+  local longOk = planned == true and math.abs(d - expectedLong) < 1
+  setMissionPlanner("bogus")
+  local dBogus, plannedBogus = M._missionRouteBetween(a, b)
+  local bogusOk = plannedBogus == false and math.abs(dBogus - 1300) < 0.01
+  setMissionPlanner("long_detour")
+  local dCap, plannedCap = M._missionRouteBetween(a, { x = 3000, y = 0, z = 0 })
+  local capOk = plannedCap == false and math.abs(dCap - 3900) < 0.01
+  setMissionPlanner("line")
+  local dShort, plannedShort = M._missionRouteBetween(a, { x = 100, y = 0, z = 0 })
+  local shortOk = plannedShort == true and math.abs(dShort - 100) < 0.01
+  report("mission_route_long_detour_ratio",
+    longOk and bogusOk and capOk and shortOk,
+    string.format("long=%.1f p=%s bogus=%.0f/%s cap=%.0f/%s short=%.0f/%s",
+      d, tostring(planned), dBogus, tostring(plannedBogus), dCap,
+      tostring(plannedCap), dShort, tostring(plannedShort)))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("long_detour")
+  local approach = M._missionApproachDistance({ x = 1000, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|1000|0|0|2000|0|0|Dest|1200|100|500|0|0|60|30")
+  M._missionTick(0.1)
+  local dist = M._mission.distance_to_target or 0
+  local hud = lastGui("KunetskaMission")
+  local hudDist = hud and hud.distance_to_target or 0
+  local expect = 1000 * detourRatio
+  report("mission_hud_and_approach_use_long_detour",
+    approach and math.abs(approach - expect) < 2
+      and dist > 5000 and dist < 6000 and math.abs(dist - expect) < 1
+      and math.abs(hudDist - dist) < 0.01,
+    string.format("approach=%s dist=%.1f hud=%.1f expect=%.1f",
+      tostring(approach), dist, hudDist, expect))
+
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("long_detour")
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local keepStage = M._mission.stage
+  local keepTarget = M._mission.target
+  local keepDist = M._mission.distance_to_target
+  local guiBefore = #guiEvents
+  local pathsBefore = #setPathCalls
+  sent = {}
+  M.onMission("route_query|Q1|retarget|0|0|0|1000|0|0|0|0|0")
+  M.onMission("route_query|Q2|multi|0|0|0|500|0|0|500|800|0")
+  setMissionPlanner("bogus")
+  M.onMission("route_query|Q3|multi|0|0|0|100|0|0|100|100|0")
+  M.onMission("route_query|Q4|retarget|0|0|0|100|0|0|0|0|0")
+  M.onMission("route_query|Q5|multi|0|0|0|bad|0|0|100|0|0")
+  M.onMission("route_query|Q6|retarget|1|2")
+  local replies = {}
+  local replyList = sentData("ke_mission_route_query")
+  for _, raw in ipairs(replyList) do
+    local parts = split(raw)
+    replies[parts[1]] = parts
+  end
+  local function rounded(straight) return math.floor(straight * detourRatio + 0.5) end
+  local q1 = replies["Q1"]
+  local q2 = replies["Q2"]
+  local q3 = replies["Q3"]
+  local q4 = replies["Q4"]
+  local q5 = replies["Q5"]
+  local q6 = replies["Q6"]
+  local retargetLongOk = q1 and #q1 == 4 and q1[4] == "1" and q1[3] == "0"
+    and math.abs((tonumber(q1[2]) or 0) - rounded(1000)) <= 1
+  local multiLongOk = q2 and #q2 == 4 and q2[4] == "1"
+    and math.abs((tonumber(q2[2]) or 0) - rounded(500)) <= 1
+    and math.abs((tonumber(q2[3]) or 0) - rounded(800)) <= 1
+  local bogusMultiOk = q3 and q3[2] == "130" and q3[3] == "130" and q3[4] == "0"
+  local bogusRetargetOk = q4 and q4[2] == "130" and q4[3] == "0" and q4[4] == "0"
+  local invalidOk = q5 and q5[2] == "0" and q5[3] == "0" and q5[4] == "0"
+    and q6 and q6[2] == "0" and q6[3] == "0" and q6[4] == "0"
+  local countOk = #replyList == 6
+  local stateUnchanged = M._mission.active == true and M._mission.stage == keepStage
+    and M._mission.target == keepTarget
+    and M._mission.distance_to_target == keepDist
+    and #guiEvents == guiBefore and #setPathCalls == pathsBefore
+  report("route_query_retarget_multi_fallback_invalid",
+    retargetLongOk and multiLongOk and bogusMultiOk and bogusRetargetOk
+      and invalidOk and countOk and stateUnchanged,
+    string.format("q1=%s q2=%s q3=%s q4=%s q5=%s q6=%s state=%s",
+      table.concat(q1 or {}, ","), table.concat(q2 or {}, ","),
+      table.concat(q3 or {}, ","), table.concat(q4 or {}, ","),
+      table.concat(q5 or {}, ","), table.concat(q6 or {}, ","),
+      tostring(stateUnchanged)))
 end
 
 -- ===========================================================================

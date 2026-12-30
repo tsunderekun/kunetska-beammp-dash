@@ -120,6 +120,11 @@ local function read_file(path)
   return content
 end
 
+local function write_file(path, content)
+  local f = io.open(path, "w")
+  if f then f:write(content); f:close() end
+end
+
 local function split_payload(ev)
   local parts = {}
   if not ev then return parts end
@@ -1975,8 +1980,9 @@ do
   local routeA = nil
   for _, r in pairs(state_ref().mission_routes or {}) do routeA = r end
   local straightA = 500
+  local maxA = math.min(15000, math.max(straightA * 12, straightA + 1500))
   local clampOk = routeA ~= nil
-    and routeA.distance >= straightA and routeA.distance <= straightA * 2.5 + 1
+    and routeA.distance >= straightA and routeA.distance <= maxA + 1
     and routeA.eta <= 1800 and routeA.eta >= math.ceil(routeA.distance / 40)
     and tostring(routeA.map_key or ""):find("maps/a", 1, true) ~= nil
   local offersA = parse_offer_list(last_event_for(0, "offers|"))
@@ -2658,7 +2664,16 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
+  local queryEv = last_event_for(0, "route_query|")
+  local qp = split_payload(queryEv)
+  local beforeReply = last_event_for(0, "retarget|") == nil
+    and last_event_for(0, "loaded|") == nil
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].pending_route_event ~= nil
   math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|3000|0|1")
+  end
   local retarget = last_event_for(0, "retarget|")
   local rp = split_payload(retarget)
   local loaded = last_event_for(0, "loaded|")
@@ -2667,11 +2682,16 @@ do
   local oldFare = sp and sp.fare or 0
   local newFare = math.floor(oldFare * 1.1 + 0.5)
   local straight = math.sqrt((900 - 100) * (900 - 100) + (300 - 200) * (300 - 200))
-  local expDist = KE.mission.clampRouteDistance(straight * 1.3, straight)
-  local expEta = math.max(10, math.min(1800, math.floor(expDist / 12 + 0.5)))
+  local expDist = KE.mission.clampRouteDistance(3000, straight)
+  local expEta = KE.mission.clampRouteEta(math.floor(expDist / 12 + 0.5), expDist)
   local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.7 or 1)))
   report("address_change_retargets_destination_and_fare",
-    sp ~= nil and retarget ~= nil and rp[1] == "retarget"
+    sp ~= nil and beforeReply and queryEv ~= nil
+      and qp[1] == "route_query" and qp[2] ~= nil and qp[3] == "retarget"
+      and qp[4] == "100.0" and qp[5] == "200.0" and qp[6] == "5.0"
+      and qp[7] == "900.0" and qp[8] == "300.0" and qp[9] == "5.0"
+      and qp[10] == "0.0" and qp[11] == "0.0" and qp[12] == "0.0"
+      and retarget ~= nil and rp[1] == "retarget"
       and rp[2] == "900.0" and rp[3] == "300.0" and rp[4] == "5.0"
       and rp[5] == "D2" and tonumber(rp[6]) == newFare
       and tonumber(rp[7]) == expTrip
@@ -2680,8 +2700,10 @@ do
       and m ~= nil and m.stage == "to_dropoff" and m.dropoff.x == 900
       and m.dropoff.y == 300 and m.destination == "D2" and m.fare_base == newFare
       and m.eta == expEta and m.trip_limit == expTrip
+      and m.pending_route_event == nil
       and math.abs((tonumber(m.distance) or 0) - expDist) < 0.01,
-    "retarget=" .. tostring(retarget and retarget.data)
+    "query=" .. tostring(queryEv and queryEv.data)
+      .. " retarget=" .. tostring(retarget and retarget.data)
       .. " loaded=" .. tostring(loaded and loaded.data)
       .. " fare=" .. tostring(m and m.fare_base) .. " exp=" .. tostring(newFare)
       .. " trip=" .. tostring(m and m.trip_limit) .. " expTrip=" .. tostring(expTrip))
@@ -2719,20 +2741,34 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
+  local queryEv = last_event_for(0, "route_query|")
+  local qp = split_payload(queryEv)
+  local beforeReply = last_event_for(0, "loaded|") == nil
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].pending_route_event ~= nil
   math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|3000|1800|1")
+  end
   local loaded = last_event_for(0, "loaded|")
   local lp = split_payload(loaded)
   local m = state_ref().missions[0]
-  local msTotalDist = KE.mission.clampRouteDistance(600 * 1.3, 600)
-  local msEta = math.max(10, math.min(1800, math.floor(msTotalDist / 12 + 0.5)))
+  local msTotalDist = KE.mission.clampRouteDistance(3000 + 1800, 600)
+  local msEta = KE.mission.clampRouteEta(math.floor(msTotalDist / 12 + 0.5), msTotalDist)
   local msTrip = math.max(20, math.ceil(msEta * (m and m.urgent and 0.7 or 1)))
-  local viaOk = loaded ~= nil and lp[2] == "500.0" and lp[3] == "200.0"
+  local viaOk = beforeReply and queryEv ~= nil
+    and qp[1] == "route_query" and qp[3] == "multi"
+    and qp[4] == "100.0" and qp[5] == "200.0" and qp[6] == "5.0"
+    and qp[7] == "500.0" and qp[8] == "200.0" and qp[9] == "5.0"
+    and qp[10] == "700.0" and qp[11] == "200.0" and qp[12] == "5.0"
+    and loaded ~= nil and lp[2] == "500.0" and lp[3] == "200.0"
     and lp[4] == "5.0" and lp[5] == "Intermediate stop: ViaP" and tonumber(lp[6]) == msTrip
     and m ~= nil and m.stage == "to_dropoff" and type(m.legs) == "table"
     and #m.legs == 2 and m.leg_index == 1
     and m.legs[1].label == "ViaP" and m.legs[2].label == "D1"
     and m.eta == msEta and m.trip_limit == msTrip
     and math.abs((tonumber(m.distance) or 0) - msTotalDist) < 0.01
+    and msTotalDist == 4800 and m.pending_route_event == nil
     and m.trip_deadline == os.time() + msTrip
   local tripDeadlineBefore = m and m.trip_deadline
   local tripLimitBefore = m and m.trip_limit
@@ -3090,27 +3126,41 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
+  local queryEv = last_event_for(0, "route_query|")
+  local qp = split_payload(queryEv)
+  local beforeReply = last_event_for(0, "retarget|") == nil
+    and last_event_for(0, "loaded|") == nil
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].pending_route_event ~= nil
   math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|6000|0|1")
+  end
   local retarget = last_event_for(0, "retarget|")
   local rp = split_payload(retarget)
   local loaded = last_event_for(0, "loaded|")
   local lp = split_payload(loaded)
   local m = state_ref().missions[0]
   local straight = math.sqrt((2500 - 100) * (2500 - 100))
-  local expDist = KE.mission.clampRouteDistance(straight * 1.3, straight)
-  local expEta = math.max(10, math.min(1800, math.floor(expDist / 12 + 0.5)))
-  local expTrip = math.max(20, math.ceil(expEta))
+  local expDist = KE.mission.clampRouteDistance(6000, straight)
+  local expEta = KE.mission.clampRouteEta(math.floor(expDist / 12 + 0.5), expDist)
+  local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.7 or 1)))
   local noLegEv = last_event_for(0, "leg|") == nil
   report("address_change_long_retarget_updates_eta_trip_and_cancels_multistop",
-    sp ~= nil and retarget ~= nil and rp[1] == "retarget"
+    sp ~= nil and beforeReply and queryEv ~= nil
+      and qp[1] == "route_query" and qp[3] == "retarget"
+      and qp[7] == "2500.0" and qp[8] == "200.0"
+      and retarget ~= nil and rp[1] == "retarget"
       and rp[5] == "FarD" and tonumber(rp[7]) == expTrip
       and loaded ~= nil and lp[2] == "2500.0" and lp[5] == "FarD"
       and m ~= nil and m.stage == "to_dropoff" and m.legs == nil
       and noLegEv and m.trip_limit == expTrip
       and m.trip_limit > (sp.trip_limit or 0)
       and m.eta == expEta and math.abs((tonumber(m.distance) or 0) - expDist) < 0.01
+      and expDist == 6000 and m.pending_route_event == nil
       and m.trip_deadline == os.time() + expTrip,
-    "retarget=" .. tostring(retarget and retarget.data)
+    "query=" .. tostring(queryEv and queryEv.data)
+      .. " retarget=" .. tostring(retarget and retarget.data)
       .. " loaded=" .. tostring(loaded and loaded.data)
       .. " trip=" .. tostring(m and m.trip_limit) .. " exp=" .. tostring(expTrip)
       .. " old=" .. tostring(sp and sp.trip_limit) .. " eta=" .. tostring(m and m.eta))
@@ -3416,25 +3466,38 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
+  local queryEv = last_event_for(0, "route_query|")
+  local qp = split_payload(queryEv)
+  local beforeReply = last_event_for(0, "loaded|") == nil
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].pending_route_event ~= nil
   math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|2500|1800|1")
+  end
   local loaded = last_event_for(0, "loaded|")
   local lp = split_payload(loaded)
   local m = state_ref().missions[0]
   local viaPt = { x = 700, y = 300, z = 5 }
   local viaSum = m and (KE.mission.distance(m.pickup, viaPt) + KE.mission.distance(viaPt, m.dropoff)) or 0
-  local expectedDist = KE.mission.clampRouteDistance(viaSum * 1.3, viaSum)
-  local expectedEta = math.max(10, math.min(1800, math.floor(expectedDist / 12 + 0.5)))
+  local expectedDist = KE.mission.clampRouteDistance(2500 + 1800, viaSum)
+  local expectedEta = KE.mission.clampRouteEta(math.floor(expectedDist / 12 + 0.5), expectedDist)
   local expectedTrip = math.max(20, math.ceil(expectedEta * ((m and m.urgent) and 0.7 or 1)))
   report("multi_stop_minimal_detour_and_trip_limit",
-    sp ~= nil and loaded ~= nil and lp[2] == "700.0" and lp[3] == "300.0"
+    sp ~= nil and beforeReply and queryEv ~= nil
+      and qp[1] == "route_query" and qp[3] == "multi"
+      and qp[7] == "700.0" and qp[8] == "300.0" and qp[10] == "1300.0"
+      and loaded ~= nil and lp[2] == "700.0" and lp[3] == "300.0"
       and lp[5] == "Intermediate stop: BestVia" and tonumber(lp[6]) == expectedTrip
       and m ~= nil and type(m.legs) == "table" and #m.legs == 2
       and m.legs[1].label == "BestVia" and m.legs[2].label == "D1"
       and m.eta == expectedEta and m.trip_limit == expectedTrip
       and expectedTrip > sp.trip_limit
+      and expectedDist == 4300 and m.pending_route_event == nil
       and math.abs((tonumber(m.distance) or 0) - expectedDist) < 0.01
       and m.trip_deadline == os.time() + expectedTrip,
-    "loaded=" .. tostring(loaded and loaded.data) .. " exp=" .. tostring(expectedDist)
+    "query=" .. tostring(queryEv and queryEv.data)
+      .. " loaded=" .. tostring(loaded and loaded.data) .. " exp=" .. tostring(expectedDist)
       .. "/" .. tostring(expectedEta) .. "/" .. tostring(expectedTrip)
       .. " got=" .. tostring(m and m.eta) .. "/" .. tostring(m and m.trip_limit)
       .. " oldTrip=" .. tostring(sp and sp.trip_limit))
@@ -3483,6 +3546,154 @@ do
       and m.eta == sp.eta,
     "loaded=" .. tostring(loaded and loaded.data) .. " oldTrip=" .. tostring(sp and sp.trip_limit)
       .. " eta=" .. tostring(m and m.eta) .. "/" .. tostring(sp and sp.eta))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  local straight = 2000
+  local six = KE.mission.clampRouteDistance(12000, straight)
+  local capped = KE.mission.clampRouteDistance(20000, straight)
+  local small = KE.mission.clampRouteDistance(10, 50)
+  local etaSix = KE.mission.clampRouteEta(math.floor(six / 12 + 0.5), six)
+  local etaCap = KE.mission.clampRouteEta(math.floor(capped / 12 + 0.5), capped)
+  report("clamp_route_distance_allows_long_detours",
+    six == 12000 and capped == 15000 and small == 50
+      and etaSix >= math.ceil(six / 40) and etaSix <= 1800
+      and etaCap >= math.ceil(capped / 40) and etaCap <= 1800,
+    "six=" .. tostring(six) .. " cap=" .. tostring(capped)
+      .. " small=" .. tostring(small) .. " etaSix=" .. tostring(etaSix)
+      .. " etaCap=" .. tostring(etaCap))
+end
+
+do
+  local function pending_scene(kind)
+    setup_world()
+    reset_market()
+    local KE = ke_module()
+    state_ref().mission_stats = {}
+    state_ref().mission_stats_legacy = {}
+    events = {}
+    if kind == "multi" then
+      write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\n")
+    else
+      write_mission_config("events_enabled=1\nno_show_chance=0\naddress_change_chance=15\n"
+        .. "multi_stop_enabled=0\n")
+    end
+    KE.mission.loadConfig()
+    local mapKey = KE.mission.currentMapKey()
+    local r1 = KE.mission.addRoute({
+      pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+      dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+      distance = 1200, eta = 100, map_key = mapKey,
+    })
+    KE.mission.addRoute({
+      pickup = { x = 100, y = 250, z = 5 }, pickup_label = "P2",
+      dropoff = { x = 900, y = 300, z = 5 }, destination = "D2",
+      distance = 1500, eta = 120, map_key = mapKey,
+    })
+    local realR = math.random
+    math.random = function(a, b) if a then return a end return 0 end
+    local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+    ke_onMissionStart(0, "taxi|150|covet")
+    KE.mission.refreshOffers(0, state_ref().missions[0])
+    ke_onMissionAccept(0, tostring(o1.id))
+    local sp = parse_start(last_event_for(0, "start|"))
+    set_vehicle(0, sp.px, sp.py, sp.pz)
+    ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+    ke_onMissionDoor(0, "open")
+    advance(1)
+    ke_onMissionDoor(0, "close")
+    math.random = realR
+    local queryEv = last_event_for(0, "route_query|")
+    return KE, sp, queryEv, split_payload(queryEv)
+  end
+
+  local KE, sp, queryEv, qp = pending_scene("retarget")
+  local m = state_ref().missions[0]
+  local pendingBefore = m ~= nil and m.pending_route_event ~= nil
+    and m.pending_route_event.kind == "retarget"
+    and m.pending_route_event.qid == qp[2]
+    and m.pending_route_event.expires_at == os.time() + 2
+  local noLoadedYet = last_event_for(0, "loaded|") == nil
+    and last_event_for(0, "retarget|") == nil
+  advance(3)
+  ke_onTick()
+  local loaded = last_event_for(0, "loaded|")
+  local lp = split_payload(loaded)
+  m = state_ref().missions[0]
+  local timeoutOk = queryEv ~= nil and qp[1] == "route_query"
+    and qp[3] == "retarget" and pendingBefore and noLoadedYet
+    and loaded ~= nil and lp[1] == "loaded"
+    and tonumber(lp[2]) == sp.dx and lp[5] == "D1"
+    and tonumber(lp[6]) == sp.trip_limit
+    and m ~= nil and m.stage == "to_dropoff"
+    and m.pending_route_event == nil and m.legs == nil
+    and m.destination == "D1" and m.trip_limit == sp.trip_limit
+    and last_event_for(0, "retarget|") == nil
+    and m.trip_deadline == os.time() + m.trip_limit
+  events = {}
+  ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|3000|0|1")
+  local lateIgnored = #events == 0 and state_ref().missions[0].destination == "D1"
+  report("route_query_pending_timeout_completes_loading",
+    timeoutOk and lateIgnored,
+    "timeout=" .. tostring(timeoutOk) .. " late=" .. tostring(lateIgnored)
+      .. " loaded=" .. tostring(loaded and loaded.data))
+
+  KE, sp, queryEv, qp = pending_scene("retarget")
+  events = {}
+  ke_onMissionRouteQuery(0, "9999|3000|0|1")
+  m = state_ref().missions[0]
+  local wrongIgnored = #events == 0 and m ~= nil and m.stage == "loading"
+    and m.pending_route_event ~= nil
+  local qid = tostring(qp[2] or "")
+  ke_onMissionRouteQuery(0, qid .. "|3000|0|1")
+  local applied = last_event_for(0, "retarget|") ~= nil
+    and last_event_for(0, "loaded|") ~= nil
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "to_dropoff"
+    and state_ref().missions[0].pending_route_event == nil
+  events = {}
+  ke_onMissionRouteQuery(0, qid .. "|3000|0|1")
+  local duplicateIgnored = #events == 0
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "to_dropoff"
+  report("route_query_wrong_qid_and_duplicate_ignored",
+    queryEv ~= nil and qp[1] == "route_query"
+      and wrongIgnored and applied and duplicateIgnored,
+    "wrong=" .. tostring(wrongIgnored) .. " applied=" .. tostring(applied)
+      .. " dup=" .. tostring(duplicateIgnored))
+
+  local function check_invalid(kind, d1s, d2s, planned)
+    local K, startSp, qEv, qParts = pending_scene(kind)
+    local before = state_ref().missions[0]
+    events = {}
+    ke_onMissionRouteQuery(0,
+      tostring(qParts[2] or "") .. "|" .. d1s .. "|" .. d2s .. "|" .. tostring(planned))
+    local loadEv = last_event_for(0, "loaded|")
+    local loadParts = split_payload(loadEv)
+    local after = state_ref().missions[0]
+    return qEv ~= nil and qParts[2] ~= nil and loadEv ~= nil
+      and last_event_for(0, "retarget|") == nil
+      and before ~= nil and after ~= nil and after.stage == "to_dropoff"
+      and after.pending_route_event == nil and after.legs == nil
+      and after.destination == "D1" and after.distance == startSp.distance
+      and after.trip_limit == startSp.trip_limit
+      and loadParts[5] == "D1"
+      and tonumber(loadParts[6]) == startSp.trip_limit
+  end
+  local badSmall = check_invalid("retarget", "100", "0", "1")
+  local badZero = check_invalid("retarget", "0", "0", "1")
+  local badLarge = check_invalid("retarget", "20000", "0", "1")
+  local badNan = check_invalid("retarget", "nan", "0", "1")
+  local badMultiSmall = check_invalid("multi", "100", "500", "1")
+  local badMultiLarge = check_invalid("multi", "10000", "10000", "1")
+  report("route_query_invalid_distance_falls_back",
+    badSmall and badZero and badLarge and badNan and badMultiSmall and badMultiLarge,
+    "small=" .. tostring(badSmall) .. " zero=" .. tostring(badZero)
+      .. " large=" .. tostring(badLarge) .. " nan=" .. tostring(badNan)
+      .. " msmall=" .. tostring(badMultiSmall) .. " mlarge=" .. tostring(badMultiLarge))
   os.remove(configPath)
   KE.mission.loadConfig()
 end
@@ -4898,6 +5109,35 @@ do
   state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
   os.remove(configPath)
   KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  renameFailNext = false
+  local uid0 = uid_of(0)
+  state_ref().mission_stats = {}
+  state_ref().mission_stats_legacy = {}
+  write_file(statsFile, '{"records":[\n'
+    .. '{"uid":"' .. uid0 .. '","name":"Driver0","total":9,"score":900,"stars_sum":36,'
+    .. '"best_streak":3,"streak":2,"failures":1,"tariff":"comfort","recent":"",'
+    .. '"offers_shown":5,"offers_accepted":2,"cancel_driver":0,"cancel_client":0}\n'
+    .. ']}\n')
+  local cmdPath = runtime .. "cmd.txt"
+  write_file(cmdPath, "MISSION_STATS_RELOAD\n")
+  ke_onTick()
+  local loaded = state_ref().mission_stats[uid0]
+  local reloadOk = loaded ~= nil and loaded.total == 9 and loaded.score == 900
+    and loaded.tariff == "comfort"
+  os.remove(statsFile)
+  write_file(cmdPath, "MISSION_STATS_RELOAD\n")
+  ke_onTick()
+  local missingOk = next(state_ref().mission_stats or {}) == nil
+    and next(state_ref().mission_stats_legacy or {}) == nil
+  report("mission_stats_reload_command",
+    reloadOk and missingOk,
+    "reload=" .. tostring(reloadOk) .. " missing=" .. tostring(missingOk)
+      .. " total=" .. tostring(loaded and loaded.total))
 end
 
 -- Restore clean defaults for the module-flag section below.

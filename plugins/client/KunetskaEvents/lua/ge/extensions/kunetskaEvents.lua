@@ -10213,6 +10213,11 @@ M._missionRoutePlanner = function()
     return rp
 end
 
+-- Mission road distances may legally go around a river/lake far beyond the
+-- direct line, but still must reject bogus and absurd paths.
+M._missionRouteMaxRatio = 20.0
+M._missionRouteMaxDist = 15000
+
 -- Road distance between two points through a private route planner instance.
 -- Returns dist, planned; falls back to 1.3x straight when the planner is
 -- unavailable or returns a bogus path. No 50..15000 clamp here; callers decide.
@@ -10225,7 +10230,8 @@ M._missionRouteBetween = function(a, b, maxRatio)
     if straight <= 0 then return 0, false end
     local dist = straight * 1.3
     local planned = false
-    local ratio = tonumber(maxRatio) or 3.5
+    local ratio = tonumber(maxRatio) or M._missionRouteMaxRatio or 20.0
+    local maxDist = M._missionRouteMaxDist or 15000
     pcall(function()
         local rp = M._missionRoutePlanner()
         if not (rp and rp.setupPathMulti) then return end
@@ -10255,7 +10261,7 @@ M._missionRouteBetween = function(a, b, maxRatio)
         end
         local total = 0
         for k = 2, #pts do total = total + pts[k]:distance(pts[k - 1]) end
-        if total >= straight * 0.9 and total <= straight * ratio then
+        if total >= straight * 0.9 and total <= straight * ratio and total <= maxDist then
             dist = total
             planned = true
         end
@@ -10276,9 +10282,63 @@ M._missionApproachDistance = function(offer)
         end
     end)
     if not pos then return nil end
-    local dist = M._missionRouteBetween(pos, { x = tx, y = ty, z = tz }, 4.0)
+    local dist = M._missionRouteBetween(pos, { x = tx, y = ty, z = tz }, M._missionRouteMaxRatio)
     if type(dist) ~= "number" or dist ~= dist or dist < 0 then return nil end
     return math.min(15000, math.floor(dist + 0.5))
+end
+
+M._missionRouteQuery = function(p)
+    local qid = tostring((p and p[2]) or ""):gsub("[|%c]", "")
+    local kind = tostring((p and p[3]) or ""):lower()
+    local function reply(d1, d2, planned)
+        local n1, n2 = tonumber(d1) or 0, tonumber(d2) or 0
+        if n1 ~= n1 or n1 < 0 or n1 == math.huge then n1 = 0 end
+        if n2 ~= n2 or n2 < 0 or n2 == math.huge then n2 = 0 end
+        local payload = string.format("%s|%d|%d|%d", qid,
+            math.floor(n1 + 0.5), math.floor(n2 + 0.5), planned and 1 or 0)
+        if TriggerServerEvent then
+            pcall(TriggerServerEvent, "ke_mission_route_query", payload)
+        end
+    end
+    local function num(value)
+        local n = tonumber(value)
+        if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+        return n
+    end
+    local function point(base)
+        local x = num(p and p[base])
+        local y = num(p and p[base + 1])
+        local z = num(p and p[base + 2])
+        if not (x and y and z) then return nil end
+        return { x = x, y = y, z = z }
+    end
+    local A, B = point(4), point(7)
+    if not (A and B) or (kind ~= "retarget" and kind ~= "multi") then
+        reply(0, 0, false)
+        return
+    end
+    local function segment(from, to)
+        local d, planned = M._missionRouteBetween(from, to, M._missionRouteMaxRatio)
+        if not planned then
+            local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
+            d = math.sqrt(dx * dx + dy * dy + dz * dz) * 1.3
+        end
+        if type(d) ~= "number" or d ~= d or d < 0 or d == math.huge then d = 0 end
+        return d, planned == true
+    end
+    if kind == "retarget" then
+        local d1, plan1 = segment(A, B)
+        reply(d1, 0, plan1)
+        return
+    end
+    local C = point(10)
+    if not C then
+        reply(0, 0, false)
+        return
+    end
+    local d1, plan1 = segment(A, B)
+    local d2, plan2 = segment(B, C)
+    reply(d1, d2, plan1 and plan2)
 end
 
 M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
@@ -10321,7 +10381,7 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
         return out
     end
     local function estimateRoute(a, b)
-        local dist = M._missionRouteBetween(a, b, 3.5)
+        local dist = M._missionRouteBetween(a, b, M._missionRouteMaxRatio)
         dist = math.max(50, math.min(15000, dist))
         local eta = math.max(10, math.min(1800, math.floor(dist / 12 + 0.5)))
         return dist, eta
@@ -10797,6 +10857,8 @@ function M.onMission(raw)
             tonumber(p[4]) or 0, tonumber(p[5]) or 0, tonumber(p[6]) or 0)
     elseif kind == "request_point" then
         M._missionPickRoadPoint(p[2] or "pickup", p[3], p[4], p[5], p[6], p[7])
+    elseif kind == "route_query" then
+        if M._missionRouteQuery then M._missionRouteQuery(p) end
     end
 end
 M._missionDoorLua = function(mode, action)
@@ -10926,7 +10988,7 @@ M._missionTick = function(dt)
             if M._missionRouteBetween then
                 dist, planned = M._missionRouteBetween(
                     { x = pos.x, y = pos.y, z = pos.z or 0 },
-                    { x = tx, y = ty, z = tz }, 4.0)
+                    { x = tx, y = ty, z = tz }, M._missionRouteMaxRatio)
             end
             if type(dist) ~= "number" or dist ~= dist then dist = 0 end
             if not planned then dist = straight2d * 1.3 end
