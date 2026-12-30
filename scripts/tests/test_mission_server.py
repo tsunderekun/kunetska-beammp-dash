@@ -61,6 +61,8 @@ REQUIRED_PASSES = (
     'market_caps_two_orders_per_route',
     'strict_class_list_rejects_unknown_and_empty_model',
     'missions_enabled_setting_does_not_block_start',
+    'race_without_ready_check_skips_busy_mission_player',
+    'race_with_ready_check_cancels_participant_missions',
     'missions_module_flag_blocks_all_handlers',
     'missions_module_flag_blocks_tick',
 )

@@ -5918,11 +5918,30 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         state.countdown_selection = lockedSelection
         if state.rally_retry then state.rally_retry.selection = lockedSelection end
     end
+    local skipReady = opts.skipReady
+    if state.race_format == "rally" and state.rally_retry and state.rally_retry.skip_ready then
+        skipReady = true
+        state.rally_retry.skip_ready = nil
+    end
+    -- Without an optional ready-check a player on an active solo mission is
+    -- not pulled into the race: the mission keeps running untouched.
+    local excludeBusy = (skipReady == true) or (state.ready_check_enabled ~= true)
+    local eligiblePlayers = {}
+    local excludedBusy = {}
     for pid, pname in pairs(players) do
         if not anySelected or selected[pid] then
-            state.participants[pid] = newRaceParticipant(pname)
-            KE.throttleAt[tostring(pid) .. "|ke_use_ability"] = nil
+            if excludeBusy and state.missions and state.missions[pid] then
+                excludedBusy[pid] = pname
+            else
+                eligiblePlayers[pid] = pname
+                state.participants[pid] = newRaceParticipant(pname)
+                KE.throttleAt[tostring(pid) .. "|ke_use_ability"] = nil
+            end
         end
+    end
+    for pid in pairs(excludedBusy) do
+        MP.SendChatMessage(pid, T("Заезд не взят: вы на активном заказе — завершите или отмените его.",
+            "Race skipped: you are on an active order — finish or cancel it first."))
     end
     if playerMode and keepHeatCars then
         -- Final / route retry: finalists keep the cars from the qualifying heat
@@ -5944,7 +5963,7 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         end
     end
     if state.rally_retry then
-        local order = pickOrder(players, anySelected and selected or nil)
+        local order = pickOrder(eligiblePlayers, anySelected and selected or nil)
         if order[1] ~= nil then state.rally_retry.reporter_pid = order[1] end
     end
     -- heat_final bookkeeping is per event: a normal race must not inherit a
@@ -5960,11 +5979,6 @@ local function launchRaceWithStart(allowRepair, radiusOverride, startInfo, derby
         state.heat_final = nil
     end
     sendRaceTrack(-1, true)
-    local skipReady = opts.skipReady
-    if state.race_format == "rally" and state.rally_retry and state.rally_retry.skip_ready then
-        skipReady = true
-        state.rally_retry.skip_ready = nil
-    end
     local voteMode = launchPickMode == "vote"
     local carPickEnabled = (playerMode or voteMode) and not keepHeatCars
     local started = beginReadyCheck(startInfo, cdSec, skipReady, opts.startByPid, carPickEnabled)
@@ -12899,13 +12913,16 @@ function KE.mission.tick()
     if not moduleFlags.missions then return end
     local phase = tostring(state.phase or "")
     if phase == "ready" or phase == "countdown" or phase == "racing" then
-        -- A global race takes over the car/markers/timers: cancel solo missions
-        -- without adding failures, so nobody gets a timeout for racing.
+        -- A race takes over the car/markers/timers of its participants: cancel
+        -- their solo missions without adding failures. Players excluded from a
+        -- race without ready-check keep working on their order.
         for pid in pairs(state.missions or {}) do
-            state.missions[pid] = nil
-            KE.mission.send(pid, "abandoned|abandoned")
+            if state.participants and state.participants[pid] then
+                state.missions[pid] = nil
+                KE.mission.send(pid, "abandoned|abandoned")
+            end
         end
-        return
+        if not next(state.missions or {}) then return end
     end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local defaultOfferTimeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90
@@ -12961,7 +12978,8 @@ function ke_onMissionStart(playerID, data)
     if not moduleFlags.missions then return end
     KE.mission.loadConfig()
     local phase = tostring(state.phase or "")
-    if phase == "ready" or phase == "countdown" or phase == "racing" then
+    if (phase == "ready" or phase == "countdown" or phase == "racing")
+        and state.participants and state.participants[playerID] then
         MP.SendChatMessage(playerID, T("Соло-миссии недоступны во время заезда.", "Solo missions are unavailable during a race."))
         return
     end

@@ -919,7 +919,11 @@ do
   local profBeforeRace = make_profile_snapshot(0)
   local stRace = state_ref()
   local oldPhase = stRace.phase
+  local oldRaceStartTime = stRace.race_start_time
+  local oldParticipants = stRace.participants
   stRace.phase = "racing"
+  stRace.race_start_time = os.time()
+  stRace.participants = { [0] = { name = "Driver0" }, [1] = { name = "Driver1" } }
   events = {}
   ke_onTick()
   local raceAbandoned = last_event_for(0, "abandoned|abandoned") ~= nil
@@ -932,6 +936,8 @@ do
   local blockedStart = last_event_for(0, "request_route|") == nil
     and last_event_for(1, "request_route|") == nil
   stRace.phase = oldPhase
+  stRace.race_start_time = oldRaceStartTime
+  stRace.participants = oldParticipants or {}
   local profAfterRace = make_profile_snapshot(0)
   report("race_phase_cancels_missions_without_failure",
     raceStart ~= nil and raceAbandoned and raceNoEnd and raceCleared and blockedStart
@@ -1011,6 +1017,115 @@ do
   report("market_caps_two_orders_per_route",
     capped and taxiOrders >= 1 and deliveryOrders >= 1 and taxiOrders <= 2 and deliveryOrders <= 2,
     "taxi=" .. tostring(taxiOrders) .. " delivery=" .. tostring(deliveryOrders))
+  ke_onMissionAbandon(0, "")
+end
+
+-- Race without ready-check must not pull a player who is on an active mission
+-- into the race; the mission keeps running while the race starts for others.
+do
+  setup_world()
+  reset_market()
+  local settingsPath2 = pluginDir .. "settings.txt"
+  local sf2 = io.open(settingsPath2, "w")
+  if sf2 then
+    sf2:write("language=en\nrace_format=derby\nrandom_start=0\npowerup_mode=off\nready_check_enabled=0\ncountdown_sec=3\nfinish_radius=15\n")
+    sf2:close()
+  end
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local busyStart = accept_first(0)
+  local st = state_ref()
+  local oldFinish = st.finish
+  local oldPhase = st.phase
+  st.finish = { x = 0, y = 0, z = 0, radius = 15, label = "Test" }
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
+  local launched = st.phase == "countdown" or st.phase == "racing" or st.phase == "ready"
+  local busyExcluded = launched and st.participants
+    and st.participants[0] == nil and st.participants[1] ~= nil
+  events = {}
+  ke_onTick()
+  local missionSurvived = state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "to_pickup"
+    and last_event_for(0, "abandoned|abandoned") == nil
+  ke_onMissionStart(1, "taxi|150|covet")
+  local participantBlocked = last_event_for(1, "request_route|") == nil
+  report("race_without_ready_check_skips_busy_mission_player",
+    busyStart ~= nil and launched and busyExcluded and missionSurvived and participantBlocked,
+    "started=" .. tostring(busyStart ~= nil) .. " launched=" .. tostring(launched)
+      .. " excluded=" .. tostring(busyExcluded) .. " survived=" .. tostring(missionSurvived)
+      .. " blocked=" .. tostring(participantBlocked) .. " phase=" .. tostring(st.phase))
+  ke_onChatMessage(0, players[0] or "Player0", "/stoprace")
+  st.finish = oldFinish
+  st.phase = oldPhase or "idle"
+  st.participants = {}
+  st.prepare_payloads = {}
+  st.pending_ready_start = nil
+  st.heat_final = nil
+  st.rally_retry = nil
+  st.route_retry = nil
+  st.car_by_pid = {}
+  st.countdown_selection = nil
+  ke_onMissionAbandon(0, "")
+end
+
+-- Race with ready-check pulls every online player into participants; a player
+-- on an active mission loses it on the next tick without a failure, and race
+-- participants cannot start a mission.
+do
+  setup_world()
+  reset_market()
+  local settingsPath3 = pluginDir .. "settings.txt"
+  local sf3 = io.open(settingsPath3, "w")
+  if sf3 then
+    sf3:write("language=en\nrace_format=derby\nrandom_start=0\npowerup_mode=off\nready_check_enabled=1\ncountdown_sec=3\nfinish_radius=15\n")
+    sf3:close()
+  end
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 150, 200, 5, 750, 200, 5, 1200, 100, "P", "D")
+  local readyMissionStart = accept_first(0)
+  local profBeforeReadyRace = make_profile_snapshot(0)
+  local stReady = state_ref()
+  local oldFinishReady = stReady.finish
+  local oldPhaseReady = stReady.phase
+  stReady.finish = { x = 0, y = 0, z = 0, radius = 15, label = "Test" }
+  ke_onChatMessage(0, players[0] or "Player0", "/race")
+  local readyLaunched = stReady.phase == "ready" or stReady.phase == "countdown"
+    or stReady.phase == "racing"
+  local readyBothParticipants = stReady.participants ~= nil
+    and stReady.participants[0] ~= nil and stReady.participants[1] ~= nil
+  events = {}
+  ke_onTick()
+  local readyMissionAbandoned = last_event_for(0, "abandoned|abandoned") ~= nil
+  local readyNoEnd = last_event_for(0, "end|") == nil
+  local readyMissionCleared = state_ref().missions[0] == nil
+  ke_onMissionStart(1, "taxi|150|covet")
+  local readyParticipantBlocked = last_event_for(1, "request_route|") == nil
+  local profAfterReadyRace = make_profile_snapshot(0)
+  report("race_with_ready_check_cancels_participant_missions",
+    readyMissionStart ~= nil and readyLaunched and readyBothParticipants
+      and readyMissionAbandoned and readyNoEnd and readyMissionCleared
+      and readyParticipantBlocked
+      and profAfterReadyRace.total == profBeforeReadyRace.total
+      and profAfterReadyRace.failures == profBeforeReadyRace.failures,
+    "started=" .. tostring(readyMissionStart ~= nil) .. " launched=" .. tostring(readyLaunched)
+      .. " both=" .. tostring(readyBothParticipants) .. " abandoned=" .. tostring(readyMissionAbandoned)
+      .. " noEnd=" .. tostring(readyNoEnd) .. " cleared=" .. tostring(readyMissionCleared)
+      .. " blocked=" .. tostring(readyParticipantBlocked)
+      .. " total=" .. tostring(profBeforeReadyRace.total) .. "->" .. tostring(profAfterReadyRace.total)
+      .. " phase=" .. tostring(stReady.phase))
+  ke_onChatMessage(0, players[0] or "Player0", "/stoprace")
+  stReady.finish = oldFinishReady
+  stReady.phase = oldPhaseReady or "idle"
+  stReady.participants = {}
+  stReady.prepare_payloads = {}
+  stReady.pending_ready_start = nil
+  stReady.heat_final = nil
+  stReady.rally_retry = nil
+  stReady.route_retry = nil
+  stReady.car_by_pid = {}
+  stReady.countdown_selection = nil
   ke_onMissionAbandon(0, "")
 end
 
