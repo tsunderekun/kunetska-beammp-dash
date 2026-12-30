@@ -96,6 +96,9 @@ class MapVoteVueTests(unittest.TestCase):
             'class="kl-propose kl-propose-map"',
             'v-if="proposeVisible"',
             ':disabled="proposalOpen || mapVoteOpen || mapPickerOpen || proposalPickerOpen || duelPickerOpen"',
+            ':aria-label="t(\'Карта\', \'Map\')"',
+            'class="kl-icon"',
+            '</svg></button>',
             '@click="openMapPicker"',
             'v-if="mapPickerOpen"',
             'СМЕНА КАРТЫ',
@@ -115,6 +118,35 @@ class MapVoteVueTests(unittest.TestCase):
             'Propose map change',
         ):
             self.assertIn(marker, self.vue)
+
+    def test_map_button_is_icon_only_with_aria_label(self):
+        start = self.vue.index('class="kl-propose kl-propose-map"')
+        btn_start = self.vue.rindex('<button', 0, start)
+        btn_end = self.vue.index('</button>', start)
+        button = self.vue[btn_start:btn_end + len('</button>')]
+        self.assertIn(':aria-label="t(\'Карта\', \'Map\')"', button)
+        self.assertIn('<svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true">', button)
+        self.assertIn('</svg></button>', button)
+        body_after_svg = button[button.index('</svg>') + len('</svg>'):button.index('</button>')]
+        self.assertEqual('', body_after_svg.strip())
+        self.assertNotIn('t(\'Карта\', \'Map\') }}</', button)
+
+    def test_map_button_css_is_square(self):
+        for marker in (
+            '.kl-lobby-actions .kl-propose-map {',
+            'width: 34px;',
+            'min-width: 34px;',
+            '.kl-compact .kl-lobby-actions .kl-propose-map {',
+            'width: 30px;',
+            'min-width: 30px;',
+        ):
+            self.assertIn(marker, self.vue)
+        for selector in ('.kl-lobby-actions .kl-propose-map {',
+                         '.kl-compact .kl-lobby-actions .kl-propose-map {'):
+            start = self.vue.index(selector)
+            block = self.vue[start:self.vue.index('}', start) + 1]
+            for marker in ('padding: 0;', 'flex: 0 0 auto;'):
+                self.assertIn(marker, block)
 
     def test_map_vote_overlay_markup(self):
         for marker in (

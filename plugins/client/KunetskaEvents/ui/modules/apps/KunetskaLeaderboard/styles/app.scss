@@ -432,6 +432,13 @@
 .kl-lobby-actions .kl-propose-duel {
   flex: 1 1 0;
 }
+.kl-lobby-actions .kl-propose-map {
+  flex: 0 0 auto;
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+  gap: 0;
+}
 .kl-propose {
   flex: 0 0 auto;
   min-height: 34px;
@@ -2224,6 +2231,13 @@
 }
 .kl-compact .kl-lobby-actions .kl-propose {
   margin: 0;
+}
+.kl-compact .kl-lobby-actions .kl-propose-map {
+  flex: 0 0 auto;
+  width: 30px;
+  min-width: 30px;
+  padding: 0;
+  gap: 0;
 }
 .kl-compact .kl-empty {
   flex: 0 0 auto;
