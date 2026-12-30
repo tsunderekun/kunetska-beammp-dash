@@ -83,12 +83,43 @@ Limitations: one client checks the overlay, one vote, early finish and the winne
 
 ## Solo missions
 
-There is no separate automated script for missions; run this scenario manually on a disposable test server. First check the disabled module: with `modules.runtime missions=0` (or the `missions` module off in the Modules & plugins tab), after a server restart and client reconnect the Work screen shows "Solo missions are disabled", the Taxi and Delivery buttons do not start missions and send no `ke_mission_*`, and the server ignores mission events. Then enable the `missions` module (`modules.runtime missions=1`), restart the server and reconnect the client — missions work again.
+For an automated solo mission check there is `scripts/game_smoke_missions.py` (see "Solo mission smoke" below); the manual scenario below covers what the smoke does not. First check the disabled module: with `modules.runtime missions=0` (or the `missions` module off in the Modules & plugins tab), after a server restart and client reconnect the Work screen shows "Solo missions are disabled", the Taxi and Delivery buttons do not start missions and send no `ke_mission_*`, and the server ignores mission events. Then enable the `missions` module (`modules.runtime missions=1`), restart the server and reconnect the client — missions work again.
 
-1. On the Work screen start Taxi in a passenger car and Delivery in a pickup/van: offers arrive gradually (the first right away, the next every ~6 s, up to three); each card shows passenger/cargo, pickup → dropoff route, distance, ETA, fare and an "⚡ Urgent" label for urgent orders; the active card shows distance, fixed fare, a timer, satisfaction and Cancel order. Check cancelling before acceptance: `abandoned` with no `mission_results` row and no failure in the profile, and that `runtime/mission_routes.txt` gains routes and survives a restart. In the panel's Work tab → Work settings check the class lists, timeouts and the manual mod van class override (`mission_config.txt`); after saving, new classes/timeouts apply on the next mission start.
-2. Accept an offer, drive to the pickup point and stop within 10 m before the client wait timer expires (otherwise `wait_timeout` and a failure). The doors/trunk open automatically for about 1.8 s; in taxi a dummy passenger appears (BeamNG 0.40+, no animation/no dummy fallback when the API is unavailable). Check the GPS route and ring marker (debug beam fallback); after the loading doors close the trip timer starts immediately and `loaded` carries the already known dropoff point (no dropoff point selection after loading).
+1. On the Work screen start Taxi in a passenger car and Delivery in a pickup/van: offers arrive gradually (the first right away, the next every ~6 s, up to three); each card shows passenger/cargo, pickup → dropoff route, distance, ETA, fare, cargo weight for delivery and an "⚡ Urgent" label for urgent orders; the active card shows distance, fixed fare, a timer ("Grace period" after the soft deadline), cargo weight for delivery, a "Waiting: +N ₽" line when a waiting bonus has accrued, satisfaction and Cancel order. Check cancelling before acceptance: `abandoned` with no `mission_results` row and no failure in the profile, and that `runtime/mission_routes.txt` gains routes and survives a restart. In the panel's Work tab → Work settings check the class lists, timeouts and the manual mod van class override (`mission_config.txt`); after saving, new classes/timeouts apply on the next mission start.
+2. Accept an offer, drive to the pickup point and stop within 10 m before the client wait timer expires (otherwise `wait_timeout` and a failure). The doors/trunk open automatically for about 1.8 s; in taxi a dummy passenger appears (BeamNG 0.40+, no animation/no dummy fallback when the API is unavailable). Check the GPS route and ring marker (debug beam fallback); after the loading doors close the trip timer starts immediately and `loaded` carries the already known dropoff point and the current 6th field `trip_sec` (no dropoff point selection after loading).
 3. Drive to the dropoff point (POI name up to 150 m or "Map point") and stop; after unloading check `end|score|stars|…|completed`, the early bonus / late penalty, the `{"ts","type":"mission_complete","data":{…}}` envelope in `runtime/events.ndjson`, the `mission_results` row (`kunetska.db`) and the score in `/api/p0/leaderboard` (overall and active season).
 4. Check failure and timeout: taxi damage >50% gives `score=0` with reason `passenger_left`; delivery damage does not abort the order — at 80–100% damage the cargo can still be delivered (`completed`) with reduced pay down to 0; cancelling an active mission gives `abandoned`, the client wait timer gives `wait_timeout`, the 1200 s safety timeout gives `timeout`. After an abnormal completion the HUD on the Work screen shows the reason. Verify `runtime/mission_stats.json` keeps driver stats after a restart and the active mission tariff takes priority over the stored one.
+
+## Solo mission smoke
+
+`scripts/game_smoke_missions.py` is an automated solo-mission game smoke in real BeamNG.drive. It reuses the transport and helpers of `scripts/game_smoke.py`, but works with a separate disposable BeamMP server directory (default `~/ke_smoke_missions_server`) and a free port (default `30816`), enables the `missions` module (`modules.runtime missions=1`) and writes a safe `mission_config.txt` (rare events, multi-stops and chaining off, `taxi_classes=passenger`, `covet|passenger` override). The live server is never used.
+
+First-time directory setup and run:
+
+```powershell
+$env:KUNETSKA_SMOKE_AUTH_KEY = "<disposable test server key>"
+python scripts/game_smoke_missions.py --ssh <user>@<host> --setup-server
+```
+
+Repeated run without overwriting the server code and client mod:
+
+```powershell
+python scripts/game_smoke_missions.py --ssh <user>@<host>
+```
+
+Flags: `--ssh` (required), `--remote-dir` (default `~/ke_smoke_missions_server`), `--port` (`30816`), `--map` (`/levels/west_coast_usa/info.json`), `--game-host` (default: host part of `--ssh`), `--setup-server`, `--auth-key-env` (default `KUNETSKA_SMOKE_AUTH_KEY`), `--user-path`, `--game-exe`, `--launcher-exe`, `--timeout` (mission phase timeout, 60 s by default), `--connect-timeout` (90 s), `--no-desktop-cleanup`.
+
+What it checks:
+
+- the client joins the test server and the `kunetskaEvents` extension loads with the `missions` module; the fixture has no car in free roam, so the script starts a short `sprint` until the car spawns, stops the race and falls back to a direct `covet|race` spawn if needed;
+- `ke_mission_start('taxi')` starts the search and the client receives offers and routes; the script takes the first offer, validates its format and `order_id` and accepts it via `ke_mission_accept(order_id)`;
+- the active mission reaches `to_pickup` with a non-empty tariff and passenger, a positive fare and valid pickup/dropoff points;
+- teleports to the pickup point (stage `loading`) and to the dropoff point (stage `to_dropoff` after `loaded`, then `unloading`) until the mission completes;
+- a new `mission_complete` event in `runtime/events.ndjson` with `reason=completed`, matching `format`/`tariff`, `score > 0`, `stars >= 1`, `distance > 0` and string `penalties`; after completion the client resets the active mission.
+
+Success prints `GAME MISSION SMOKE PASS` and a summary (offer, format, passenger, tariff, fare, pickup/dropoff points, distance, score, stars, reason, penalties). Failure prints `MISSION SMOKE FAILED: <reason>`, server state, client mission/offers/vehicle state and `beamng.log`/`Server.log` tails, exit code `1`.
+
+Limitations: one client, one taxi mission and the `west_coast_usa` map; delivery, failures and timeouts, penalties, rare events, multi-stops, chaining, the profile and visual HUD are not checked by this run (covered by the server/client harness and `scripts/tests/test_mission_*.py`). Windows, BeamNG, BeamMP Launcher, `agent-desktop` and SSH requirements match the main smoke.
 
 ## Scenarios and checks
 
