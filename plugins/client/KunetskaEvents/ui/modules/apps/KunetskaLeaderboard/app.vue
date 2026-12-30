@@ -6,6 +6,8 @@
           <span class="kl-mode">{{ headerTitle }}</span>
           <span class="kl-phase">{{ phaseLabel }}</span>
         </div>
+        <button v-if="hudScreen === 'work' && modulesMissions" type="button" class="kl-profile-btn" :class="{ 'kl-profile-btn-on': profileOpen }" :aria-expanded="profileOpen" aria-controls="km-profile-panel" :aria-label="t('Профиль водителя', 'Driver profile')" :title="profileOpen ? t('Скрыть профиль', 'Hide profile') : t('Профиль водителя', 'Driver profile')" :aria-busy="profileBusy && !profileData" :disabled="missionActive || (offersOpen && offersList.length > 0)" @click="profileOpen ? closeProfile() : requestProfile()"
+        ><svg viewBox="0 0 24 24" class="kl-icon" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 8a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span class="kl-profile-label">{{ t('Профиль', 'Profile') }}</span></button>
         <div class="kl-head-right">
           <ElapsedClock v-if="hudScreen === 'races'" :source="elapsedSource" />
           <template v-if="hudScreen === 'races'"><button v-if="resultReopenVisible" type="button" class="kl-reopen" :title="t('Показать итоги заезда', 'Show race results')" @click="reopenResult">{{ t('Итоги', 'Results') }}</button></template>
@@ -170,12 +172,38 @@
           </section>
         </template>
         <template v-else>
-          <div class="kl-work-idle">
-            <p class="kl-work-hint">{{ modulesMissions ? t('Нет активной миссии', 'No active mission') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
+          <section v-show="modulesMissions && profileOpen" id="km-profile-panel" class="km-active km-profile" role="region" aria-labelledby="km-profile-title" :aria-busy="profileBusy && !profileData">
+            <header class="km-head">
+              <span class="km-dot"></span>
+              <span id="km-profile-title" class="km-title">{{ t('Профиль водителя', 'Driver profile') }}</span>
+            </header>
+            <div v-if="!profileData && profileError" class="km-profile-msg km-profile-err" role="alert">
+              <span>{{ t('Не удалось загрузить профиль', 'Could not load profile') }}</span>
+              <button type="button" class="krm-retry" @click="requestProfile()">{{ t('Повторить', 'Retry') }}</button>
+            </div>
+            <div v-else-if="!profileData" class="km-profile-msg" role="status">{{ t('Загрузка профиля…', 'Loading profile…') }}</div>
+            <template v-else>
+              <dl class="km-profile-list">
+                <div class="km-profile-row"><dt>{{ t('Рейтинг', 'Rating') }}</dt><dd class="km-profile-value">{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★</dd></div>
+                <div class="km-profile-row"><dt>{{ t('Миссий', 'Missions') }}</dt><dd class="km-profile-value">{{ profileData.total }}</dd></div>
+                <div class="km-profile-row"><dt>{{ t('Заработано', 'Earned') }}</dt><dd class="km-profile-value">{{ profileData.score }}</dd></div>
+                <div class="km-profile-row"><dt>{{ t('Лучшая серия', 'Best streak') }}</dt><dd class="km-profile-value">{{ profileData.bestStreak }}</dd></div>
+                <div class="km-profile-row"><dt>{{ t('Провалов', 'Failures') }}</dt><dd class="km-profile-value">{{ profileData.failures }}</dd></div>
+              </dl>
+              <p v-if="profileError" class="km-profile-msg km-profile-err" role="status">{{ t('Не удалось обновить профиль', 'Could not refresh profile') }}</p>
+            </template>
+          </section>
+          <div v-if="!(modulesMissions && profileOpen)" class="kl-work-idle">
+            <p class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
             <div v-if="modulesMissions" class="kl-work-actions">
-              <button type="button" class="kl-action-btn" :disabled="missionBusy" :aria-busy="missionBusy" @click="startMission('taxi')">{{ t('Такси', 'Taxi') }}</button>
-              <button type="button" class="kl-action-btn" :disabled="missionBusy" :aria-busy="missionBusy" @click="startMission('delivery')">{{ t('Доставка', 'Delivery') }}</button>
-              <button type="button" class="kl-action-btn" :disabled="profileBusy" :aria-busy="profileBusy" @click="requestProfile()">{{ t('Профиль', 'Profile') }}</button>
+              <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
+                <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M5 16v-3l1.8-4.2A2 2 0 0 1 8.6 7.5h6.8a2 2 0 0 1 1.8 1.3L19 13v3M5 16h14v2h-2v-1.2H7V18H5v-2zM7.5 13h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M9.5 4.8h5M10 4.8v1.6M14 4.8v1.6M8.6 10.2h1.2v1.2H8.6zM10.8 10.2H12v1.2h-1.2zM13 10.2h1.2v1.2H13zM15.2 10.2h1.2v1.2h-1.2z" fill="currentColor" stroke="none"/></svg></span>
+                <span class="kl-work-tile-label">{{ t('Такси', 'Taxi') }}</span>
+              </button>
+              <button type="button" class="kl-work-tile kl-work-tile--delivery" :disabled="missionBusy" :aria-busy="pendingFormat === 'delivery'" @click="startMission('delivery')">
+                <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7zM3 16h14M7 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0zM15 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M6 9.5h4M6 12h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+                <span class="kl-work-tile-label">{{ t('Доставка', 'Delivery') }}</span>
+              </button>
             </div>
           </div>
         </template>
@@ -805,27 +833,6 @@
     </Transition>
   </Teleport>
 
-  <Teleport to="body">
-    <Transition name="krc-fade">
-      <div v-if="profileOpen && profileData" class="km-overlay">
-        <div class="krp-panel km-profile" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" aria-modal="true" :aria-label="t('Профиль водителя', 'Driver profile')">
-          <header class="krp-head">
-            <span class="krp-dot"></span>
-            <span class="krp-title">{{ t('Профиль водителя', 'Driver profile') }}</span>
-            <button type="button" class="kr-close" @click="closeProfile" :aria-label="t('Закрыть', 'Close')">×</button>
-          </header>
-          <div class="km-profile-grid">
-            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.avgStars.toFixed(1) }} / 5 ★</span><span class="km-profile-label">{{ t('Рейтинг', 'Rating') }}</span></div>
-            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.total }}</span><span class="km-profile-label">{{ t('Миссий', 'Missions') }}</span></div>
-            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.score }}</span><span class="km-profile-label">{{ t('Заработано', 'Earned') }}</span></div>
-            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.bestStreak }}</span><span class="km-profile-label">{{ t('Лучшая серия', 'Best streak') }}</span></div>
-            <div class="km-profile-item"><span class="km-profile-value">{{ profileData.failures }}</span><span class="km-profile-label">{{ t('Провалов', 'Failures') }}</span></div>
-          </div>
-        </div>
-      </div>
-    </Transition>
-  </Teleport>
-
   <!-- Ready-check before the start: countdown, "Готовы N/M" and the local vote.
        The overlay is pointer-transparent; only the panel takes clicks, so the
        prompt never blocks driving input. The server owns the actual result. -->
@@ -1071,7 +1078,7 @@ const { applyStandings, applyIntro, applyCountdown, clearCountdownTimer } = race
 const { missionActive, missionFormat, missionTariff, missionStage,
   missionPassenger, missionDestination, missionStars, missionScore,
   missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-  missionBusy, acceptBusy, cancelBusy, profileBusy,
+  missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
   missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
   estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
   applyMission, applyMissionOffers, applyMissionProfile,
@@ -1090,6 +1097,9 @@ watch(missionActive, (val) => {
 })
 watch(offersOpen, (val) => {
   if (val) setScreen('work')
+})
+watch(hudScreen, (val) => {
+  if (val !== 'work' && profileOpen.value) closeProfile()
 })
 
 // hud=0 hides the leaderboard and every extra panel but keeps ready-check,
@@ -1208,7 +1218,6 @@ const DIALOG_SELECTORS = {
   map: '.krm-panel:not(.krmf-panel)',
   duel: '.kduel-panel:not(.kduel-invite)',
   duelWait: '.kduel-panel:not(.kduel-invite)',
-  profile: '.km-profile',
   result: '.kr-panel',
 }
 const localDialogKey = computed(() => {
@@ -1217,7 +1226,6 @@ const localDialogKey = computed(() => {
   if (mapPickerOpen.value) return 'map'
   if (duelPickerOpen.value) return 'duel'
   if (duelWaitingOpen.value) return 'duelWait'
-  if (profileOpen.value) return 'profile'
   if (resultVisible.value && (phase.value === 'finished' || phase.value === 'idle')) return 'result'
   return ''
 })
@@ -1263,6 +1271,17 @@ watch(localDialogKey, (next, prev) => {
   if (prev) leaveFocusDialog()
   if (next) enterFocusDialog(next)
 })
+
+// The profile is an inline disclosure, not a dialog: closing it from the
+// keyboard returns focus to its header trigger only when focus was inside it.
+function closeProfileFromUi() {
+  const active = document.activeElement
+  const restore = !!(active && active.closest && (active.closest('.km-profile') || active.closest('.kl-profile-btn')))
+  closeProfile()
+  if (!restore) return
+  const btn = document.querySelector('.kl-profile-btn')
+  if (btn) { try { btn.focus() } catch (err) {} }
+}
 
 let tickTimer = null
 let hudKeydownHandler = null
@@ -1386,7 +1405,7 @@ onMounted(() => {
     else if (mapPickerOpen.value) closeMapPicker()
     else if (duelPickerOpen.value) closeDuelPicker()
     else if (duelWaitingOpen.value) cancelDuelWait()
-    else if (profileOpen.value) closeProfile()
+    else if (profileOpen.value) closeProfileFromUi()
     else if (resultVisible.value) dismissResult()
   }
   document.addEventListener('keydown', hudKeydownHandler, true)

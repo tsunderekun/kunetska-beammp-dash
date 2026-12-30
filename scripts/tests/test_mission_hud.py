@@ -60,6 +60,7 @@ assert.equal(m.estimatedFare.value, 56)
 assert.equal(m.fareAvailable.value, false)
 
 // Offers carry format/tariff, format distances and hide the active card.
+m.profileOpen.value = true
 m.applyMissionOffers({
   format: 'delivery', tariff: 'cargo',
   offers: [
@@ -70,6 +71,7 @@ m.applyMissionOffers({
 assert.equal(m.missionFormat.value, 'delivery')
 assert.equal(m.missionTariff.value, 'cargo')
 assert.equal(m.offersOpen.value, true)
+assert.equal(m.profileOpen.value, false)
 assert.equal(m.offersList.value.length, 2)
 assert.equal(m.offersList.value[0].index, 1)
 assert.equal(m.offersList.value[0].distance, 1000)
@@ -127,12 +129,13 @@ m.applyMission({
 assert.equal(m.fareAvailable.value, true)
 assert.equal(m.estimatedFare.value, 777)
 
-// Profile supports snake_case and camelCase, clamps stars and defaults to 0.
+// Profile data supports snake_case/camelCase and is cached without opening
+// the panel on its own; only the user's click expands it.
 m.applyMissionProfile({
   total: '4', score: '120.4', avg_stars: 4.86, best_streak: '3',
   failures: 1, tariff: 'econom',
 })
-assert.equal(m.profileOpen.value, true)
+assert.equal(m.profileOpen.value, false)
 assert.equal(m.profileData.value.total, 4)
 assert.equal(m.profileData.value.score, 120)
 assert.equal(m.profileData.value.avgStars, 4.9)
@@ -150,13 +153,17 @@ assert.equal(m.profileData.value.bestStreak, 0)
 assert.equal(m.profileData.value.total, 0)
 
 // Busy guards stop double clicks and release on the next server event.
+m.profileOpen.value = true
 m.startMission('taxi')
 assert.deepEqual(commands, ["ke_mission_start('taxi')"])
 assert.equal(m.missionBusy.value, true)
+assert.equal(m.pendingFormat.value, 'taxi')
+assert.equal(m.profileOpen.value, false)
 m.startMission('delivery')
 assert.equal(commands.length, 1)
 m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 100 }] })
 assert.equal(m.missionBusy.value, false)
+assert.equal(m.pendingFormat.value, '')
 m.acceptOffer(2)
 assert.equal(commands.at(-1), "ke_mission_accept('2')")
 assert.equal(m.acceptBusy.value, true)
@@ -178,10 +185,17 @@ assert.equal(m.cancelBusy.value, false)
 m.requestProfile()
 assert.equal(commands.at(-1), 'ke_mission_profile()')
 assert.equal(m.profileBusy.value, true)
+assert.equal(m.profileOpen.value, true)
 m.requestProfile()
 assert.equal(commands.filter(c => c === 'ke_mission_profile()').length, 1)
+m.closeProfile()
 m.applyMissionProfile({ total: 1 })
 assert.equal(m.profileBusy.value, false)
+assert.equal(m.profileOpen.value, false)
+assert.equal(m.profileData.value.total, 1)
+m.profileOpen.value = true
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+assert.equal(m.profileOpen.value, false)
 
 // clearMissionUi wipes every mission surface and pending flag.
 m.applyMission({
@@ -198,6 +212,7 @@ assert.equal(m.offersOpen.value, false)
 assert.deepEqual(m.offersList.value, [])
 assert.equal(m.missionPrompt.value, '')
 assert.equal(m.profileOpen.value, false)
+assert.equal(m.pendingFormat.value, '')
 for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
   assert.equal(m[flag].value, false, flag)
 }
@@ -206,15 +221,18 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
                                     encoding='utf-8', timeout=15)
             self.assertEqual(0, result.returncode, result.stderr + result.stdout)
 
-    def test_profile_dialog_is_keyboard_accessible(self):
-        self.assertIn("profile: '.km-profile'", self.script)
-        self.assertIn("if (profileOpen.value) return 'profile'", self.script)
+    def test_profile_panel_is_inline_and_keyboard_accessible(self):
+        self.assertNotIn("profile: '.km-profile'", self.script)
+        self.assertNotIn("if (profileOpen.value) return 'profile'", self.script)
         start = self.script.index('hudKeydownHandler = (event) => {')
         end = self.script.index("document.addEventListener('keydown', hudKeydownHandler, true)", start)
-        self.assertIn('else if (profileOpen.value) closeProfile()', self.script[start:end])
-        self.assertIn('aria-modal="true"', self.template)
-        self.assertNotIn('@click.self="closeProfile"', self.template)
-        self.assertIn('class="krp-panel km-profile" :class="`kl-zoom-${hudPrefs.scale}`" role="dialog" aria-modal="true"', self.template)
+        self.assertIn('else if (profileOpen.value) closeProfileFromUi()', self.script[start:end])
+        self.assertIn('function closeProfileFromUi()', self.script)
+        self.assertNotIn('aria-modal="true"', self.template)
+        self.assertNotIn('class="km-overlay"', self.template)
+        self.assertIn('<section v-show="modulesMissions && profileOpen" id="km-profile-panel" class="km-active km-profile" role="region" aria-labelledby="km-profile-title" :aria-busy="profileBusy && !profileData">', self.template)
+        self.assertIn(':aria-expanded="profileOpen" aria-controls="km-profile-panel"', self.template)
+        self.assertIn('watch(hudScreen', self.script)
 
     def test_mission_semantics_labels_and_controls(self):
         for marker in (
@@ -227,12 +245,15 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
             '{{ passengerLabel }}',
             ':title="offer.passenger"',
             'v-if="fareAvailable"',
-            '{{ profileData.avgStars.toFixed(1) }} / 5 ★',
-            "{{ t('Выберите заказ', 'Choose an order') }}",
+            "{{ profileData.total > 0 ? profileData.avgStars.toFixed(1) : '—' }} / 5 ★",
+            "t('Выберите заказ', 'Choose an order')",
+            "t('Выберите тип заказа', 'Choose an order type')",
             "{{ t('Профиль водителя', 'Driver profile') }}",
-            ':disabled="missionBusy" :aria-busy="missionBusy" @click="startMission(\'taxi\')"',
-            ':disabled="missionBusy" :aria-busy="missionBusy" @click="startMission(\'delivery\')"',
-            ':disabled="profileBusy" :aria-busy="profileBusy" @click="requestProfile()"',
+            ':disabled="missionBusy" :aria-busy="pendingFormat === \'taxi\'" @click="startMission(\'taxi\')"',
+            ':disabled="missionBusy" :aria-busy="pendingFormat === \'delivery\'" @click="startMission(\'delivery\')"',
+            '@click="profileOpen ? closeProfile() : requestProfile()"',
+            'class="kl-work-tile kl-work-tile--taxi"',
+            'class="kl-work-tile kl-work-tile--delivery"',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.template)
@@ -268,13 +289,13 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
         self.assertIn('color: #ff9a9a;', cancel)
         self.assertIn('min-height: 36px;', cancel)
         self.assertIn('outline-offset: -2px;', style)
-        profile = self._block(style, '.km-profile')
-        self.assertIn('max-height: calc(100dvh - 2rem);', profile)
-        self.assertIn('overflow-y: auto;', profile)
-        zoom_start = style.index('.km-profile.kl-zoom-120')
-        zoom = style[zoom_start:style.index('}', zoom_start) + 1]
-        self.assertIn('width: min(22rem, 73.33vw);', zoom)
-        self.assertIn('max-height: 73.33vh;', zoom)
+        profile = self._block(style[style.index('/* ===== Solo missions'):], '.km-profile')
+        self.assertIn('animation: km-profile-in 160ms', profile)
+        self.assertIn('km-profile-in', style)
+        self.assertNotIn('.km-profile.kl-zoom-120', style)
+        self.assertNotIn('100dvh', style)
+        profile_row = self._block(style, '.km-profile-row')
+        self.assertIn('grid-template-columns: minmax(0, 1fr) auto;', profile_row)
         offer = self._block(style, '.km-offer-card')
         self.assertIn('background: rgba(255, 255, 255, 0.06);', offer)
         self.assertNotIn('border: 1px', offer)
@@ -290,10 +311,12 @@ for (const flag of ['missionBusy', 'acceptBusy', 'cancelBusy', 'profileBusy']) {
         hover = style[hover_start:]
         self.assertIn('.km-offer-card:hover:not(:disabled)', hover)
         self.assertIn('.km-cancel:hover:not(:disabled)', hover)
-        self.assertIn('.kl-action-btn:hover:not(:disabled)', hover)
+        self.assertIn('.kl-work-tile:hover:not(:disabled)', hover)
+        self.assertIn('.kl-profile-btn:hover:not(:disabled)', hover)
         motion = style[style.index('@media (prefers-reduced-motion: reduce)'):]
         motion = motion[:motion.index('/* ===== Solo missions')]
-        for selector in ('.km-offer-card', '.km-offer-card::after', '.km-cancel', '.kl-action-btn'):
+        for selector in ('.km-offer-card', '.km-offer-card::after', '.km-cancel',
+                         '.kl-work-tile', '.kl-profile-btn', '.km-profile'):
             with self.subTest(motion=selector):
                 self.assertIn(selector, motion)
         self.assertIn('font-family: "Overpass", system-ui', style)

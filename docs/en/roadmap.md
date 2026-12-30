@@ -87,11 +87,11 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - **Speed Trap / Speed Zone.** Later, Phase 1 only: a speed reading on a marked point or an average-speed zone, with the result stored in history and ratings. It is not a separate camera subsystem; revisit after the race formats and track library settle.
 - **Car vote follow-ups.** The third `vote` mode shipped in v1.8.4. 1.1 (config re-roll on a run-off) — Later, off by default; 3 (blind counters) — Later flag (the protocol already has `blind`); 4 (anti-vote) — DROP. The tie policy is a server constant; no separate dashboard setting is planned.
 
-## Work HUD — planned
+## Work HUD
 
-- Move the Profile button to the top header row of the HUD.
-- Make Taxi and Delivery square buttons with icons/logos.
-- Open the driver profile inside the HUD itself (inline panel) instead of a teleported overlay at the bottom right.
+Done: the Profile button in the HUD top row, square Taxi/Delivery tiles with icons, the driver profile opens inside the HUD panel.
+
+Planned:
 - Modded vans/pickups are not recognised as `pickup_van` in `vehicle_classes.txt` (class `other`), so delivery rejects them; map modded vehicles by `info.json`/category or provide a manual class override.
 - Doors: `latchesOpen`/`latchesClose` open all doors, the hood and the trunk (also on delivery); only the required door/trunk should open via per-part animation.
 - Driver wait timer for taxi/delivery: the passenger/cargo waits for the driver to reach the pickup point; expiry cancels/fails the order.
@@ -100,6 +100,7 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Urgent orders: purple label and lightning icon, coefficient ×1.1–2.0 of the normal tariff; they pay more but have shorter wait and trip time than a regular order.
 - Orders should appear gradually, simulating a real app (not all three offers at once).
 - The server should generate orders from a shared customer base so all players see a common order market instead of per-player offers on request.
+- A route database for Work/missions, like the one for races: routes are stored and reused instead of being generated every time; the same principles as race tracks apply.
 - Driver radio: same music as races, but local controls (switch, pause, etc.) with no synchronisation with other players.
 - Settings for Work/missions in the panel (tariffs, timers, penalties, etc.), including the choice of vehicle classes allowed for taxi and delivery.
 - Show why an order ended abnormally (passenger left, timeout, cancel, etc.).
@@ -107,7 +108,6 @@ Postponed until a confirmed prototype: blue flags and auto-DQ for contact. Tempo
 - Do not auto-fail a delivery order on damage — only reduce payment for poorly delivered cargo (currently >80% damage triggers `cargo_destroyed`).
 - Work out the penalty system for careless driving and vehicle damage.
 - Analyse the algorithms of real taxi apps (order matching, rating, tariffs, waiting, distribution) and pick what fits the game experience.
-- Consult designers and a GPT model before implementing (2026-12-30, recommendations received).
 
 ## What we do not do
 

@@ -18,7 +18,7 @@ class HudModuleFlagTests(unittest.TestCase):
         self.assertIn('v-if="settingsOpen"', settings)
         self.assertIn('v-if="readyOpen"', prompts)
         self.assertIn('v-if="(carPickOpen || carVoteOpen) && !rouletteVisible"', prompts)
-        self.assertIn('v-if="profileOpen && profileData"', template)
+        self.assertIn('v-show="modulesMissions && profileOpen"', template)
 
     def test_disable_clears_work_and_profile_surfaces(self):
         (_, setup), *_ = hud_assets().script_sources

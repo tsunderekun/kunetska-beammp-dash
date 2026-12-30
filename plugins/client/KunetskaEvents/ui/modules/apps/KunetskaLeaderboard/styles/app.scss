@@ -1959,7 +1959,25 @@
   align-items: center;
   gap: 0.45rem;
   flex: 0 0 auto;
+  margin-left: auto;
 }
+/* Profile disclosure button lives in the Work header only. */
+.kl-profile-btn {
+  display: inline-flex; align-items: center; gap: 0.3rem; height: 28px; padding: 0 0.45rem;
+  border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85); font: inherit; font-size: 0.72rem; font-weight: 700; line-height: 1; white-space: nowrap;
+  cursor: pointer; pointer-events: auto;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.kl-profile-btn .kl-icon { color: #ffa64d; }
+.kl-profile-btn-on {
+  border-color: rgba(255, 102, 0, 0.65);
+  background: rgba(255, 102, 0, 0.2);
+  color: #ffb380;
+}
+.kl-profile-btn:active:not(:disabled) { transform: scale(0.97); }
+.kl-profile-btn:disabled { opacity: 0.45; cursor: default; }
+.kl-profile-label { overflow: hidden; text-overflow: ellipsis; }
 
 /* Screen switcher: manual races / work tabs in the header. */
 .kl-screen-switch {
@@ -2011,26 +2029,73 @@
 }
 .kl-work-content {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 0.35rem;
   padding: 0.35rem 0.2rem;
   min-height: 0;
 }
 .kl-work-idle {
-  text-align: center;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
   padding: 1rem 0.5rem;
+  text-align: center;
 }
 .kl-work-hint {
+  margin: 0;
   color: rgba(255, 255, 255, 0.78);
   font-size: 0.78rem;
-  margin-bottom: 0.6rem;
 }
 .kl-work-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  width: 100%;
+  max-width: 15rem;
+  margin: 0 auto;
+}
+.kl-work-tile {
   display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  aspect-ratio: 1 / 1;
+  padding: 0.5rem;
+  border: 1px solid rgba(255, 102, 0, 0.5);
+  border-radius: 8px;
+  background: rgba(255, 102, 0, 0.14);
+  color: #ffa64d;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
+.kl-work-tile--delivery {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.88);
+}
+.kl-work-tile-icon {
+  display: block;
+  width: 2rem;
+  height: 2rem;
+  pointer-events: none;
+}
+.kl-work-tile-label {
+  color: #f5f5f5;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.kl-work-tile:active:not(:disabled) { transform: scale(0.97); }
+.kl-work-tile:disabled { opacity: 0.55; cursor: default; }
+.kl-work-tile[aria-busy="true"] { opacity: 1; border-color: #ff8533; }
 
 /* Second header row: format/fairness chips + recovery button. Wraps on
    narrow panels so recover drops below the chips instead of overlapping. */
@@ -2656,6 +2721,8 @@
 /* Keyboard focus ring for every interactive HUD control, including the
    teleported panels which do not inherit the root styles. */
 .kl-gear:focus-visible,
+.kl-profile-btn:focus-visible,
+.kl-work-tile:focus-visible,
 .kl-reopen:focus-visible,
 .kl-recover:focus-visible,
 .kl-propose:focus-visible,
@@ -2684,7 +2751,8 @@
   /* Progress bars keep running: they carry state and must not be frozen at
      100%. Only decorative animations are disabled. */
   .kc-number,
-  .kmz-value {
+  .kmz-value,
+  .km-profile {
     animation: none !important;
   }
   .klf-fade-enter-active,
@@ -2717,6 +2785,8 @@
   .kduel-option,
   .kl-propose,
   .kl-gear,
+  .kl-profile-btn,
+  .kl-work-tile,
   .kl-reopen,
   .kl-recover,
   .kl-mute,
@@ -2728,52 +2798,12 @@
   .km-offer-card,
   .km-offer-card::after,
   .km-cancel,
-  .kl-action-btn,
   .kr-count {
     transition: none !important;
   }
 }
 
 /* ===== Solo missions: Beam.Taxi / Beam.Delivery ===== */
-.kl-lobby-actions .kl-action-btn,
-.kl-work-actions .kl-action-btn {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 34px;
-  padding: 0.4rem 0.5rem;
-  border: 0;
-  border-radius: 6px;
-  background: rgba(255, 102, 0, 0.16);
-  color: #ffa64d;
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.kl-work-actions .kl-action-btn {
-  flex: 0 1 auto;
-  min-width: 5rem;
-}
-.kl-lobby-actions .kl-action-btn:active,
-.kl-work-actions .kl-action-btn:active {
-  transform: scale(0.985);
-}
-/* Mission panels in the Work screen; profile overlay reuses krp-panel. */
-.km-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 8690;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: 1rem;
-  pointer-events: none;
-}
 .km-active {
   box-sizing: border-box;
   display: flex;
@@ -2906,7 +2936,7 @@
   transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .km-offer-card:active:not(:disabled) { transform: scale(0.985); background: rgba(255, 255, 255, 0.12); }
-.kl-action-btn:disabled, .km-cancel:disabled, .km-offer-card:disabled {
+.km-cancel:disabled, .km-offer-card:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -2931,10 +2961,9 @@
   transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 @media (hover: hover) and (pointer: fine) {
-  .kl-lobby-actions .kl-action-btn:hover:not(:disabled),
-  .kl-work-actions .kl-action-btn:hover:not(:disabled) {
-    background: rgba(255, 102, 0, 0.28);
-  }
+  .kl-profile-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); color: #ffb380; }
+  .kl-work-tile:hover:not(:disabled) { background: rgba(255, 102, 0, 0.24); border-color: rgba(255, 102, 0, 0.8); }
+  .kl-work-tile--delivery:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.4); }
   .km-offer-card:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.11);
   }
@@ -2952,45 +2981,12 @@
   outline: 2px solid #ffa64d;
   outline-offset: -2px;
 }
-.km-profile {
-  width: min(22rem, 88vw);
-  max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
-  font-family: "Overpass", system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-.km-profile.kl-zoom-120 {
-  width: min(22rem, 73.33vw);
-  max-height: 73.33vh;
-}
-.km-profile .kr-close { margin-left: auto; }
-.km-profile-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.4rem;
-}
-.km-profile-item {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.5rem 0.55rem;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-}
-.km-profile-value {
-  font-family: "Overpass Mono", var(--fnt-mono), monospace;
-  font-size: 1.05rem;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  color: #fff;
-}
-.km-profile-label { font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); }
-.kl-lobby-actions .kl-action-btn:focus-visible,
-.kl-work-actions .kl-action-btn:focus-visible {
-  outline: 2px solid #ffa64d;
-  outline-offset: 2px;
-}
-@media (max-width: 520px) {
-  .km-profile-grid {
-    grid-template-columns: 1fr;
-  }
-}
+.km-profile { border: 1px solid rgba(255, 255, 255, 0.09); animation: km-profile-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes km-profile-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.km-profile-msg { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0; padding: 0.65rem 0.85rem; font-size: 0.76rem; color: rgba(255, 255, 255, 0.78); }
+.km-profile-err { color: #ffb3b3; }
+.km-profile-list { display: flex; flex-direction: column; margin: 0; padding: 0.45rem 0.65rem 0.55rem; }
+.km-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.75rem; min-height: 27px; padding: 0.18rem 0.2rem; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.km-profile-row:last-child { border-bottom: 0; }
+.km-profile-row dt { font-size: 0.72rem; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
+.km-profile-value { margin: 0; font-family: "Overpass Mono", var(--fnt-mono), monospace; font-size: 0.86rem; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff; text-align: right; overflow-wrap: anywhere; }

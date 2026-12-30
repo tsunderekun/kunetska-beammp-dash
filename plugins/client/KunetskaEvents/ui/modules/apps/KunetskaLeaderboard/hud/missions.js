@@ -23,6 +23,8 @@ export function createMissions(core) {
   const acceptBusy = ref(false)
   const cancelBusy = ref(false)
   const profileBusy = ref(false)
+  const profileError = ref(false)
+  const pendingFormat = ref('')
 
   const busyFlags = { start: missionBusy, accept: acceptBusy, cancel: cancelBusy, profile: profileBusy }
   const busyTimers = {}
@@ -33,6 +35,8 @@ export function createMissions(core) {
     busyTimers[key] = setTimeout(() => {
       busyTimers[key] = null
       busyFlags[key].value = false
+      if (key === 'profile') profileError.value = true
+      if (key === 'start') pendingFormat.value = ''
     }, 4000)
   }
 
@@ -43,6 +47,7 @@ export function createMissions(core) {
       busyTimers[key] = null
       if (busyFlags[key]) busyFlags[key].value = false
     }
+    if (!keys.length || list.includes('start')) pendingFormat.value = ''
   }
 
   const TARIFF_LABELS = {
@@ -164,6 +169,7 @@ export function createMissions(core) {
     // cards must not stay clickable.
     offersOpen.value = false
     offersList.value = []
+    if (missionActive.value) profileOpen.value = false
     if (!missionActive.value) {
       missionPrompt.value = ''
       missionFare.value = null
@@ -183,7 +189,10 @@ export function createMissions(core) {
       x: Number(o.x) || 0, y: Number(o.y) || 0, z: Number(o.z) || 0,
     }))
     offersOpen.value = offersList.value.length > 0
-    if (offersOpen.value) missionActive.value = false
+    if (offersOpen.value) {
+      missionActive.value = false
+      profileOpen.value = false
+    }
   }
 
   function acceptOffer(index) {
@@ -211,18 +220,22 @@ export function createMissions(core) {
       failures: Math.max(0, Math.round(toNumber(payload.failures, 0))),
       tariff: String(payload.tariff || ''),
     }
+    profileError.value = false
     releaseBusy('profile')
-    profileOpen.value = true
   }
 
   function startMission(format) {
     if (moduleDisabled() || missionBusy.value) return
+    profileOpen.value = false
+    pendingFormat.value = String(format || '')
     armBusy('start')
     engineLua(`ke_mission_start('${format}')`)
   }
 
   function requestProfile() {
     if (moduleDisabled() || profileBusy.value) return
+    profileOpen.value = true
+    profileError.value = false
     armBusy('profile')
     engineLua('ke_mission_profile()')
   }
@@ -245,13 +258,14 @@ export function createMissions(core) {
     offersOpen.value = false
     offersList.value = []
     profileOpen.value = false
+    profileError.value = false
   }
 
   return {
     missionActive, missionFormat, missionTariff, missionStage,
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
-    missionBusy, acceptBusy, cancelBusy, profileBusy,
+    missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
     estimatedFare, fareAvailable, distanceLabel, formatOfferDistance,
     applyMission, applyMissionOffers, applyMissionProfile,

@@ -100,6 +100,8 @@ class HudAccessibilityTests(unittest.TestCase):
         self.assertIn('outline: 2px solid', self.style)
         for selector in (
             '.kl-gear:focus-visible',
+            '.kl-profile-btn:focus-visible',
+            '.kl-work-tile:focus-visible',
             '.kl-recover:focus-visible',
             '.kl-propose:focus-visible',
             '.kl-mute:focus-visible',
