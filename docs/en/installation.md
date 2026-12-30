@@ -74,7 +74,8 @@ The installer copies code over the old directory and does not delete accumulated
 | `DASHBOARD_DIR/.dashboard_secret` | session secret |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/modules.runtime` | module runtime flags, written by the dashboard |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/time_state.json` | time base, freeze and day length |
-| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | solo mission driver stats (taxi and delivery), survives a restart |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_stats.json` | solo mission driver stats (taxi and delivery) keyed by durable UID (`b:`/`n:`; legacy name-keyed records are read as a fallback and claimed for a confirmed `b:`), survives a restart |
+| `BEAMMP_DIR/Resources/Server/KunetskaEvents/mission_uid.salt` | stable player UID hash salt (32 hex from `/dev/urandom`, fallback only when unavailable): created on first server start atomically (temp+rename, `write`/`close` checks), not committed to git, never logged or exposed in the API/events; a corrupt/unreadable existing salt is not overwritten or rotated — an error is logged and durable `b:`/`n:` UIDs are disabled (`p:` is used); back it up with the DB and stats — losing it changes future `b:` UIDs |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/mission_config.txt` | Work settings: classes, timeouts, mod vehicle overrides (written by the panel) |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/vehicle_classes.txt` | model classes for taxi/delivery checks (`model|class`) |
 | `BEAMMP_DIR/Resources/Server/KunetskaEvents/runtime/mission_routes.txt` | shared solo mission route library (map binding, `uses`), survives a restart |
