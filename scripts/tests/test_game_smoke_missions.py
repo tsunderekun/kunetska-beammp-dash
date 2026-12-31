@@ -18,6 +18,7 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("multi_stop_enabled=0\n", config)
         self.assertIn("chaining_enabled=0\n", config)
         self.assertIn("taxi_classes=passenger\n", config)
+        self.assertIn("taxi_damage_limit=90\n", config)
         self.assertIn("class_override=covet|passenger\n", config)
 
     def test_modules_runtime_enables_missions(self):
