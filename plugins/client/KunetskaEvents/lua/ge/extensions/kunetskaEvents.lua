@@ -11672,11 +11672,11 @@ end
 
 M._busReportDamage = function(b, amount, harsh)
     if type(b) ~= "table" then return false end
+    if harsh then return false end
     local tripId = tostring(b.tripId or "")
     if tripId == "" then return false end
     b.damageSeq = (tonumber(b.damageSeq) or 0) + 1
     local payload = tripId .. "|" .. tostring(b.damageSeq) .. "|" .. tostring(amount or 0)
-    if harsh then payload = payload .. "|harsh" end
     pcall(function()
         if TriggerServerEvent then TriggerServerEvent("ke_bus_damage", payload) end
     end)
@@ -13583,38 +13583,6 @@ M._busTick = function(dt)
                     tripId .. "|" .. string.format("%d|%.2f|%.2f|%.2f",
                         stopIndex, pos.x, pos.y, pos.z))
             end
-            if not b.approx and tripId ~= "" and stopIndex > 1 and stopIndex < #stops
-                and b.skipSent ~= stopIndex and speed > 3 then
-                local prevStop = stops[stopIndex - 1]
-                local nextStop = stops[stopIndex + 1]
-                if prevStop and nextStop then
-                    local dx, dy = (stop.x or 0) - (prevStop.x or 0),
-                        (stop.y or 0) - (prevStop.y or 0)
-                    local len = math.sqrt(dx * dx + dy * dy)
-                    if len > 0.1 then
-                        local px = pos.x - (prevStop.x or 0)
-                        local py = pos.y - (prevStop.y or 0)
-                        local proj = (px * dx + py * dy) / len
-                        local distCur = M._busStraight2D(pos, stop)
-                        local distNext = M._busStraight2D(pos, nextStop)
-                        local nextCloser = distNext < distCur
-                        local towardNext = false
-                        if not nextCloser and vel then
-                            local vx = tonumber(vel.x) or 0
-                            local vy = tonumber(vel.y) or 0
-                            local nx = (nextStop.x or 0) - pos.x
-                            local ny = (nextStop.y or 0) - pos.y
-                            towardNext = (vx * vx + vy * vy) > 9 and (vx * nx + vy * ny) > 0
-                        end
-                        if proj > len + 60 and distCur > 100
-                            and (nextCloser or towardNext) then
-                            b.skipSent = stopIndex
-                            pcall(TriggerServerEvent, "ke_bus_skip",
-                                tripId .. "|" .. tostring(stopIndex))
-                        end
-                    end
-                end
-            end
         end
     end
 
@@ -13670,45 +13638,8 @@ M._busTick = function(dt)
             b.sharpCalmAt = nil
             b.lastSharpReportAt = nil
         else
-            local moved = 0
-            if pos and b.lastPos then
-                local tx = pos.x - b.lastPos.x
-                local ty = pos.y - b.lastPos.y
-                local tz = pos.z - b.lastPos.z
-                moved = math.sqrt(tx * tx + ty * ty + tz * tz)
-            end
-            local skipSharp = step > 0.2 or moved > 30
             if pos then b.lastPos = { x = pos.x, y = pos.y, z = pos.z } end
-            if vel then
-                if b.lastVel and not skipSharp then
-                    local useStep = step
-                    if useStep <= 0 then useStep = 1 / 60 end
-                    local dvx = vel.x - b.lastVel.x
-                    local dvy = vel.y - b.lastVel.y
-                    local dv = math.sqrt(dvx * dvx + dvy * dvy)
-                    local ax, ay = dvx / useStep, dvy / useStep
-                    local accel = math.sqrt(ax * ax + ay * ay)
-                    if dv > 6.0 then
-                        b.sharpCalmAt = nil
-                    elseif accel > 18.0 then
-                        b.sharp = (b.sharp or 0) + 1
-                        b.sharpCalmAt = nil
-                        if now - (b.lastSharpReportAt or 0) >= 1 then
-                            b.lastSharpReportAt = now
-                            M._busReportDamage(b, 0.5, true)
-                        end
-                    elseif accel < 5.0 then
-                        if not b.sharpCalmAt then b.sharpCalmAt = now end
-                        if now - b.sharpCalmAt >= 3 then
-                            b.sharp = 0
-                            b.sharpCalmAt = nil
-                        end
-                    else
-                        b.sharpCalmAt = nil
-                    end
-                end
-                b.lastVel = { x = vel.x, y = vel.y, z = vel.z }
-            end
+            if vel then b.lastVel = { x = vel.x, y = vel.y, z = vel.z } end
             if now - (b.lastDmgCheckAt or 0) >= 2 then
                 b.lastDmgCheckAt = now
                 local dmg = M._missionCurrentDamage(veh) or 0

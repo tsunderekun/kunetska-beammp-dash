@@ -3,8 +3,8 @@
 Loads the real main.lua through lupa with a mock BeamMP API and verifies the
 bus pipeline: class/capacity validation, route library (signatures, line
 numbers, persistence), offers, accept/service/completion, ring + reverse
-continuation and shift limits, skip penalties, deadlines, damage/harsh,
-conflicts with taxi/race/duel and hello resync.
+continuation and shift limits, disabled skip, deadlines, damage (harsh
+ignored), conflicts with taxi/race/duel and hello resync.
 """
 import os
 import shutil
@@ -46,13 +46,16 @@ REQUIRED_PASSES = (
     'ring_continue_flips_direction_and_resets_trip',
     'ring_reverse_paid_and_shift_limit_stops_continuation',
     'bus_shift_two_trips_totalled_in_stats',
-    'bus_skip_marks_missed_keeps_trip',
-    'bus_skip_result_penalty_and_partial_pay',
+    'bus_skip_is_inert_noop',
+    'bus_skip_full_trip_no_missed_penalty_full_bonus',
     'bus_skip_ignored_for_approx_route',
+    'bus_trip_limit_includes_plan_service_time',
+    'bus_service_time_total_matches_actual_short_small',
+    'bus_retarget_and_multistop_keep_service_time',
     'bus_wait_timeout_zero_result',
     'bus_trip_timeout_zero_result',
     'bus_arrive_after_wait_deadline_times_out',
-    'bus_damage_harsh_cooldown_and_disabled',
+    'bus_damage_ignores_harsh_and_disables',
     'bus_approach_cap_and_deadline_cap',
     'bus_late_pickup_fee',
     'bus_taxi_conflicts_both_ways',

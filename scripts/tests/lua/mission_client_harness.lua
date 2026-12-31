@@ -3063,7 +3063,13 @@ do
       fakeClock = 110 + (i - 1) * 0.6
       M._busTick(0.1)
     end
-    return sentData("ke_bus_skip")
+    return {
+      skip = sentData("ke_bus_skip"),
+      arrive = sentData("ke_bus_arrive"),
+      skipSent = M._bus.skipSent,
+      stopIndex = M._bus.stopIndex,
+      phase = M._bus.phase,
+    }
   end
   local skipApproach = runBusSkip(300, 0, false, 2)
   local skipDetour = runBusSkip(400, 100, false, 2)
@@ -3072,16 +3078,24 @@ do
   local skipApprox = runBusSkip(620, 0, true, 2)
   local skipTowardNext = runBusSkip(620, 0, false, 2, 1, 10, skipStopsFar)
   local skipAwayNext = runBusSkip(620, 0, false, 2, 1, -10, skipStopsFar)
-  local skipOk = #skipProgress == 1 and skipProgress[1] == "T|2"
-    and #skipTowardNext == 1 and skipTowardNext[1] == "T|2"
-    and #skipApproach == 0 and #skipDetour == 0 and #skipStopOne == 0
-    and #skipApprox == 0 and #skipAwayNext == 0
-  report("bus_tick_skip_intermediate_only_once",
+  local skipArrival = runBusSkip(500, 0, false, 2, 1, 0, skipStops)
+  local function noAutoSkip(r, stopIdx)
+    return #r.skip == 0 and r.skipSent == nil and r.stopIndex == stopIdx
+      and r.phase == "to_stop"
+  end
+  local skipOk = noAutoSkip(skipProgress, 2) and noAutoSkip(skipTowardNext, 2)
+    and noAutoSkip(skipAwayNext, 2) and noAutoSkip(skipApproach, 2)
+    and noAutoSkip(skipDetour, 2) and noAutoSkip(skipStopOne, 1)
+    and noAutoSkip(skipApprox, 2)
+    and #skipArrival.skip == 0
+    and #skipArrival.arrive == 1
+    and skipArrival.arrive[1] == "T|2|500.00|0.00|0.00"
+  report("bus_tick_no_auto_skip_arrival_only",
     skipOk,
-    "progress=" .. table.concat(skipProgress, ",")
-      .. " toward=" .. #skipTowardNext .. " away=" .. #skipAwayNext
-      .. " approach=" .. #skipApproach .. " detour=" .. #skipDetour
-      .. " first=" .. #skipStopOne .. " approx=" .. #skipApprox)
+    "progress=" .. #skipProgress.skip .. " toward=" .. #skipTowardNext.skip
+      .. " away=" .. #skipAwayNext.skip .. " approach=" .. #skipApproach.skip
+      .. " detour=" .. #skipDetour.skip .. " first=" .. #skipStopOne.skip
+      .. " approx=" .. #skipApprox.skip .. " arrive=" .. #skipArrival.arrive[1])
 
   -- 9.7 service doors (bus right passenger doors only) and dummy seats
   resetState()
@@ -3141,7 +3155,7 @@ do
       .. " shrunk=" .. tostring(shrunkOk) .. " closed=" .. tostring(closedOk)
       .. " cleared=" .. tostring(clearedOnResult))
 
-  -- 9.8 damage / harsh only after service; baseline ignores pre-service damage
+  -- 9.8 damage only after service; harsh driving ignored for buses
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, sectionDamage = 0, deformation = 0, vx = 10 })
   fakeClock = 100
@@ -3161,32 +3175,37 @@ do
   vehicle.vx = 35
   fakeClock = 100.15
   M._busTick(0.05)
-  local afterHarsh = sentData("ke_bus_damage")
-  local harsh1Ok = #afterHarsh == 1 and afterHarsh[1] == "T|1|0.5|harsh"
   vehicle.vx = 40
   fakeClock = 101.2
   M._busTick(0.05)
-  local harsh2Ok = #sentData("ke_bus_damage") == 2
-    and sentData("ke_bus_damage")[2] == "T|2|0.5|harsh"
+  local noHarsh = countSent("ke_bus_damage") == 0
+  local harshRejected = M._busReportDamage(M._bus, 0.5, true) == false
+    and countSent("ke_bus_damage") == 0 and (M._bus.damageSeq or 0) == 0
   fakeClock = 102.3
   M._busTick(0.05)
   local afterDamage = sentData("ke_bus_damage")
-  local damageOk = #afterDamage == 3 and afterDamage[3] == "T|3|1.5"
-    and M._bus.damageSeq == 3
+  local damageOk = #afterDamage == 1 and afterDamage[1] == "T|1|1.5"
+    and M._bus.damageSeq == 1
   vehicle.sectionDamage = 7.1
   fakeClock = 104.4
   M._busTick(0.05)
-  local subOneOk = #sentData("ke_bus_damage") == 3 and approx(M._bus.dmgPrev, 7.1)
+  local subOneOk = #sentData("ke_bus_damage") == 1 and approx(M._bus.dmgPrev, 7.1)
+  vehicle.sectionDamage = 8.5
+  fakeClock = 106.5
+  M._busTick(0.05)
+  local afterMore = sentData("ke_bus_damage")
+  local secondOk = #afterMore == 2 and afterMore[2] == "T|2|1.4"
+    and M._bus.damageSeq == 2
   M.onMission("bus_result|T|L|1|linear|0|A → D|D|completed|100|5|4|4|0|0||0|0")
   local resetAfterResult = M._bus.serviceStarted == false and M._bus.damageSeq == 0
     and M._bus.dmgPrev == nil
-  report("bus_damage_harsh_after_service_only",
-    preServiceSilent and baselineSilent and harsh1Ok and harsh2Ok and damageOk
-      and subOneOk and resetAfterResult,
+  report("bus_damage_only_no_harsh_after_service",
+    preServiceSilent and baselineSilent and noHarsh and harshRejected and damageOk
+      and subOneOk and secondOk and resetAfterResult,
     "pre=" .. tostring(preServiceSilent) .. " baseline=" .. tostring(baselineSilent)
-      .. " h1=" .. tostring(harsh1Ok) .. " h2=" .. tostring(harsh2Ok)
+      .. " harsh=" .. tostring(noHarsh) .. " rejected=" .. tostring(harshRejected)
       .. " dmg=" .. tostring(damageOk) .. " sub=" .. tostring(subOneOk)
-      .. " reset=" .. tostring(resetAfterResult)
+      .. " second=" .. tostring(secondOk) .. " reset=" .. tostring(resetAfterResult)
       .. " all=" .. table.concat(sentData("ke_bus_damage"), ","))
 
   -- 9.9 accept approach distance, continue/decline/cancel/end_shift bridges

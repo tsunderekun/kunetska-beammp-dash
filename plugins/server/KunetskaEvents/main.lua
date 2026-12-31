@@ -14915,7 +14915,14 @@ function KE.mission.applyAddressChange(pid, m, cand, dist, now)
     local newEta = KE.mission.clampRouteEta(math.floor(newDist / 12 + 0.5), newDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
-    local newTripLimit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    local isBus = tostring(m.format or "") == "bus"
+        or (type(m.stops) == "table" and m.stops_total ~= nil)
+    local newTripLimit
+    if isBus then
+        newTripLimit = math.max(60, newEta + KE.bus.serviceTimeTotal(m) + tripExtra)
+    else
+        newTripLimit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    end
     m.distance = newDist
     m.eta = newEta
     m.trip_limit = newTripLimit
@@ -14972,9 +14979,15 @@ function KE.mission.applyMultiStop(m, via, dist, now)
     local newEta = KE.mission.clampRouteEta(math.floor(totalDist / 12 + 0.5), totalDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
+    local isBus = tostring(m.format or "") == "bus"
+        or (type(m.stops) == "table" and m.stops_total ~= nil)
     m.distance = totalDist
     m.eta = newEta
-    m.trip_limit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    if isBus then
+        m.trip_limit = math.max(60, newEta + KE.bus.serviceTimeTotal(m) + tripExtra)
+    else
+        m.trip_limit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    end
     m.transport_finished_at = nil
     m.legs = {
         { x = via.x, y = via.y, z = via.z, label = via.label },
@@ -16585,6 +16598,37 @@ function KE.bus.buildPlan(m, capacity)
     return { alight = alight, board = board }
 end
 
+function KE.bus.serviceTimeTotal(m)
+    if type(m) ~= "table" then return 0 end
+    local total = math.floor(tonumber(m.stops_total) or #(m.stops or {}))
+    if total < 1 then return 0 end
+    if type(m.plan) ~= "table" then
+        m.plan = KE.bus.buildPlan(m, math.max(1, math.floor(tonumber(m.capacity) or 20)))
+    end
+    local plan = m.plan
+    local pa = type(plan.alight) == "table" and plan.alight or {}
+    local pb = type(plan.board) == "table" and plan.board or {}
+    local capacity = math.max(1, math.floor(tonumber(m.capacity) or 20))
+    local onboard = 0
+    local sum = 0
+    for i = 1, total do
+        local alight, board
+        if i >= total then
+            alight, board = onboard, 0
+        else
+            alight = math.min(math.floor(tonumber(pa[i]) or 0), onboard)
+            board = math.floor(tonumber(pb[i]) or 0)
+        end
+        alight = math.max(0, math.min(onboard, alight))
+        board = math.max(0, board)
+        local span = 2 + 0.4 * (alight + board)
+        if span < 4 then span = 4 elseif span > 20 then span = 20 end
+        sum = sum + math.ceil(span)
+        onboard = math.max(0, math.min(capacity, onboard - alight + board))
+    end
+    return sum
+end
+
 function KE.bus.beginTrip(pid, m, route, dir, now, approachDist)
     now = tonumber(now) or os.time()
     local cfg = KE.mission.config or KE.mission.defaultConfig()
@@ -16655,7 +16699,7 @@ function KE.bus.beginTrip(pid, m, route, dir, now, approachDist)
     m.stop_states = {}
     for i = 1, m.stops_total do m.stop_states[i] = (i == 1) and "a" or "f" end
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
-    local tripLimit = math.max(60, m.eta + math.ceil(m.stops_total * 5) + tripExtra)
+    local tripLimit = math.max(60, m.eta + KE.bus.serviceTimeTotal(m) + tripExtra)
     local approach = finiteNum(approachDist, 0, 1e9)
     if approach then
         approach = math.min(15000, math.max(0, approach))
@@ -17372,52 +17416,8 @@ function ke_onBusArrive(playerID, data)
 end
 
 function ke_onBusSkip(playerID, data)
-    if not moduleFlags.missions then return end
-    local m = state.bus_missions and state.bus_missions[playerID]
-    if type(m) ~= "table" or m.stage ~= "active" then return end
-    if (tonumber(m.approx) or 0) == 1 then return end
-    if m.phase ~= "to_stop" then return end
-    local parts = KE.mission.split(data)
-    local p1 = tostring(parts[1] or "")
-    local idx
-    if m.trip_id and p1 == tostring(m.trip_id) then
-        idx = tonumber(parts[2])
-    else
-        idx = tonumber(p1)
-    end
-    if not idx or idx ~= math.floor(idx) or idx ~= (tonumber(m.stop_index) or 0) then return end
-    local total = math.floor(tonumber(m.stops_total) or #(m.stops or {}))
-    if idx <= 1 or idx >= total then
-        KE.bus.sendError(playerID, "skip_invalid", "endpoint")
-        return
-    end
-    local now = os.time()
-    if m.trip_deadline and now > m.trip_deadline then
-        KE.bus.finish(playerID, "timeout", true)
-        return
-    end
-    local stop = m.stops and m.stops[idx]
-    local leg = stop and (tonumber(stop.leg_m) or 0) or 0
-    local onboard = math.floor(tonumber(m.onboard) or 0)
-    m.load_distance = (tonumber(m.load_distance) or 0) + leg * onboard
-    if m.stop_states and idx <= #m.stop_states then m.stop_states[idx] = "m" end
-    m.missed_stops = math.floor(tonumber(m.missed_stops) or 0) + 1
-    m.stars = math.max(1, math.floor(tonumber(m.stars) or 5) - 1)
-    m.phase = "to_stop"
-    m.doors = "closed"
-    m.service_until = nil
-    m.service_span = nil
-    m.current_alight = nil
-    m.current_board = nil
-    m.stop_index = idx + 1
-    if m.stop_index > total then
-        KE.bus.finish(playerID, "completed", false)
-        return
-    end
-    if m.stop_states and m.stop_index <= #m.stop_states then
-        m.stop_states[m.stop_index] = "a"
-    end
-    KE.bus.sendState(playerID, m, now)
+    -- Bus trips require reaching every stop; skipping is disabled (inert no-op).
+    return
 end
 
 function ke_onBusDamage(playerID, data)
@@ -17437,6 +17437,7 @@ function ke_onBusDamage(playerID, data)
         raw = finiteNum(p1, 0, 1e9)
         harsh = tostring(parts[2] or ""):lower() == "harsh"
     end
+    if harsh then return end
     if not raw then return end
     local seq = nil
     if newFormat then
@@ -17455,29 +17456,17 @@ function ke_onBusDamage(playerID, data)
         return
     end
     if newFormat then m.last_damage_seq = seq end
-    if raw < 1 and not harsh then return end
+    if raw < 1 then return end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
-    local penalize = false
-    if raw >= 1 then
-        local amount = raw
-        local before = tonumber(m.damage_pct) or 0
-        local after = math.min(100, before + amount)
-        local applied = after - before
-        m.damage_pct = after
-        if applied > 0 then
-            KE.mission.addPenalty(m, "damage:" .. KE.mission.penaltyNum(applied))
-        end
-        if amount > 3 then penalize = true end
+    local amount = raw
+    local before = tonumber(m.damage_pct) or 0
+    local after = math.min(100, before + amount)
+    local applied = after - before
+    m.damage_pct = after
+    if applied > 0 then
+        KE.mission.addPenalty(m, "damage:" .. KE.mission.penaltyNum(applied))
     end
-    if harsh then
-        local cooldown = tonumber(cfg.harsh_cooldown) or 2
-        if not m.last_harsh_at or now - m.last_harsh_at >= cooldown then
-            m.last_harsh_at = now
-            KE.mission.addPenalty(m, "harsh")
-            penalize = true
-        end
-    end
-    if penalize then
+    if amount > 3 then
         m.stars = math.max(1, math.floor(tonumber(m.stars) or 5) - 1)
     end
     local limit = math.max(40, math.min(95, math.floor(tonumber(cfg.bus_damage_limit) or 75)))
