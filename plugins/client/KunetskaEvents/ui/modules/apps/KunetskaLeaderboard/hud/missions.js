@@ -336,6 +336,7 @@ export function createMissions(core) {
 
   function applyMission(payload) {
     if (!payload || typeof payload !== 'object') return
+    const browsingOnly = payload.browsing === true && payload.active !== true && !payload.abandoned && !payload.ended && !payload.failed && !payload.error_code && !payload.error; if (browsingOnly && missionActive.value) return
     missionBrowsing.value = false
     clearMissionError()
     const rawError = payload.error_code != null ? payload.error_code : payload.error
@@ -371,8 +372,9 @@ export function createMissions(core) {
       setMissionError(code, payload.format)
       return
     }
+    missionBrowsing.value = browsingOnly
     missionActive.value = payload.active === true && !payload.abandoned && !payload.ended
-    if (missionActive.value) {
+    if (missionActive.value || browsingOnly) {
       missionResult.value = ''
       clearMissionResult()
     } else if (payload.ended || payload.abandoned) {

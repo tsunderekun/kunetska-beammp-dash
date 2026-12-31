@@ -29,11 +29,16 @@ class HudModuleFlagTests(unittest.TestCase):
         self.assertIn('modulesMissions', setup[start:end])
 
     def test_missions_flag_hides_work_actions_and_explains(self):
-        template = hud_assets().template
+        assets = hud_assets()
+        template, script = assets.template, assets.script
         self.assertIn("t('Соло-миссии отключены', 'Solo missions are disabled')", template)
         self.assertIn('<template v-if="modulesMissions && offersOpen && offersList.length > 0">', template)
         self.assertIn('<template v-else-if="modulesMissions && missionActive">', template)
-        self.assertIn('<div v-if="modulesMissions && !missionBrowsing" class="kl-work-actions">', template)
+        self.assertIn('<div v-if="modulesMissions && workActionsVisible" class="kl-work-actions">', template)
+        self.assertNotIn('modulesMissions && !missionBrowsing', template)
+        start = script.index('const workActionsVisible = computed(() => {')
+        block = script[start:script.index('})', start)]
+        self.assertIn('if (!modulesMissions.value || profileOpen.value) return false', block)
 
     @unittest.skipUnless(shutil.which('node'), 'node is required')
     def test_disable_keeps_active_prompts_and_drops_stale_overlays(self):
@@ -77,8 +82,17 @@ class HudModuleFlagTests(unittest.TestCase):
                 assert.equal(modulesHud.value, true)
                 assert.equal(modulesMissions.value, false)
                 assert.equal(missionActive.value, false)
+                assert.equal(workActionsVisible.value, false)
                 applyModules({ hud: true, missions: true })
                 assert.equal(modulesMissions.value, true)
+                assert.equal(workActionsVisible.value, true)
+                applyMission({ active: false, browsing: true, format: 'taxi' })
+                assert.equal(missionBrowsing.value, true)
+                assert.equal(workActionsVisible.value, true)
+                applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+                assert.equal(workActionsVisible.value, false)
+                applyMission({ active: false, ended: true, reason: 'completed', score: 10, stars: 5 })
+                assert.equal(workActionsVisible.value, true)
                 applyRaceFormat({ format: 'heat_final' })
                 assert.equal(raceFormat.value, 'heatfinal')
                 const prompts = [readyOpen, carPickOpen, carVoteOpen]

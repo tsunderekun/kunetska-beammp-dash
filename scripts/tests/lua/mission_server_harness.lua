@@ -2847,6 +2847,7 @@ do
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
   math.random = realR
   local m = state_ref().missions[0]
+  local oldSearchId = m and m.route_search_id
   local reserved = m ~= nil and m.stage == "unloading"
     and m.chained_order_id == o2.id
     and m.seen_orders ~= nil and m.seen_orders[o2.id] == true
@@ -2878,6 +2879,9 @@ do
     and newM.started_at == os.time()
     and newM.origin ~= nil and math.abs(newM.origin.x - sp.dx) < 0.5
     and newM.origin.y == sp.dy
+    and newM.route_search_id ~= nil and newM.route_search_id ~= ""
+    and newM.route_search_id ~= oldSearchId
+    and newM.route_protocol_seen == false
     and expiry ~= nil and expiry.reserved_by == 0
     and offersEv ~= nil and #offersParsed.offers == 1
     and offersParsed.offers[1].id == tostring(o2.id)
@@ -5857,6 +5861,103 @@ do
       .. " end=" .. tostring(endEv and endEv.data) .. " exp=" .. tostring(expectedScore))
   os.remove(configPath)
   KE.mission.loadConfig()
+end
+
+-- Route search id: stale ids and post-id legacy responses are ignored.
+do
+  setup_world()
+  reset_market()
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local st = state_ref()
+  local m = st.missions[0]
+  local rid1 = m and m.route_search_id
+  local req1 = split_payload(last_event_for(0, "request_route|"))
+  local startIdOk = rid1 ~= nil and rid1 ~= "" and req1[7] == rid1
+    and m.route_protocol_seen == false
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 90, "P1", "D1")
+  local legacyAccepted = m.routes_accepted == 1 and m.route_protocol_seen == false
+  ke_onMissionRoute(0, "150|200|5|P2|800|200|5|D2|1300|95|" .. tostring(rid1))
+  local idAccepted = m.routes_accepted == 2 and m.route_protocol_seen == true
+  local routesAfterId = 0
+  for _ in pairs(st.mission_routes or {}) do routesAfterId = routesAfterId + 1 end
+  advance(1)
+  ke_onMissionRoute(0, "200|200|5|P3|900|200|5|D3|1400|100")
+  local routesAfterLegacy = 0
+  for _ in pairs(st.mission_routes or {}) do routesAfterLegacy = routesAfterLegacy + 1 end
+  local legacyAfterSeenIgnored = m.routes_accepted == 2
+    and routesAfterLegacy == routesAfterId
+  events = {}
+  ke_onMissionStart(0, "delivery|150|pickup")
+  local dm = st.missions[0]
+  local rid2 = dm and dm.route_search_id
+  local req2 = split_payload(last_event_for(0, "request_route|"))
+  local switchIdOk = dm ~= nil and dm.format == "delivery"
+    and rid2 ~= nil and rid2 ~= "" and rid2 ~= rid1
+    and req2[7] == rid2 and dm.route_protocol_seen == false
+  ke_onMissionRoute(0, "250|200|5|P4|1000|200|5|D4|1500|110|" .. tostring(rid1))
+  local routesAfterStale = 0
+  for _ in pairs(st.mission_routes or {}) do routesAfterStale = routesAfterStale + 1 end
+  local staleIgnored = dm.routes_accepted == 0
+    and routesAfterStale == routesAfterLegacy
+  contribute_route(0, 300, 200, 5, 1100, 200, 5, 1600, 120, "P5", "D5")
+  local newLegacyAccepted = dm.routes_accepted == 1 and dm.route_protocol_seen == false
+  ke_onMissionRoute(0, "350|200|5|P6|1200|200|5|D6|1700|130|" .. tostring(rid2))
+  local newIdAccepted = dm.routes_accepted == 2 and dm.route_protocol_seen == true
+  advance(1)
+  ke_onMissionRoute(0, "400|200|5|P7|1300|200|5|D7|1800|140")
+  local postIgnored = dm.routes_accepted == 2
+  report("mission_route_search_id_ignores_stale_and_post_id_legacy",
+    startIdOk and legacyAccepted and idAccepted and legacyAfterSeenIgnored
+      and switchIdOk and staleIgnored and newLegacyAccepted
+      and newIdAccepted and postIgnored,
+    "start=" .. tostring(startIdOk) .. " legacy=" .. tostring(legacyAccepted)
+      .. " id=" .. tostring(idAccepted) .. " legacyAfter=" .. tostring(legacyAfterSeenIgnored)
+      .. " switch=" .. tostring(switchIdOk) .. " stale=" .. tostring(staleIgnored)
+      .. " newLegacy=" .. tostring(newLegacyAccepted)
+      .. " newId=" .. tostring(newIdAccepted) .. " post=" .. tostring(postIgnored))
+  ke_onMissionAbandon(0, "")
+end
+
+-- Route quota and payload length are checked before parsing and token spend.
+do
+  setup_world()
+  reset_market()
+  events = {}
+  sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local st = state_ref()
+  local m = st.missions[0]
+  events = {}
+  local longPayload = string.rep("x", 1100)
+  ke_onMissionRoute(0, longPayload)
+  local longIgnored = #events == 0 and m.routes_accepted == 0
+    and st.mission_route_tokens[0] == nil
+  local countAfterLong = 0
+  for _ in pairs(st.mission_routes or {}) do countAfterLong = countAfterLong + 1 end
+  contribute_route(0, 100, 200, 5, 700, 200, 5, 1200, 90, "P1", "D1")
+  contribute_route(0, 150, 200, 5, 800, 200, 5, 1200, 90, "P2", "D2")
+  contribute_route(0, 200, 200, 5, 900, 200, 5, 1200, 90, "P3", "D3")
+  local tokensBefore = st.mission_route_tokens[0] and tonumber(st.mission_route_tokens[0].tokens) or -1
+  local routesBefore = 0
+  for _ in pairs(st.mission_routes or {}) do routesBefore = routesBefore + 1 end
+  local eventsBefore = #mission_events()
+  ke_onMissionRoute(0, "250|200|5|P4|1000|200|5|D4|1300|95")
+  local routesAfter = 0
+  for _ in pairs(st.mission_routes or {}) do routesAfter = routesAfter + 1 end
+  local tokensAfter = st.mission_route_tokens[0] and tonumber(st.mission_route_tokens[0].tokens) or -1
+  local quotaOk = countAfterLong == 0 and m.routes_accepted == 3
+    and routesBefore == 3 and routesAfter == 3
+    and tokensBefore == 6 and tokensAfter == 6
+    and #mission_events() == eventsBefore
+  report("mission_route_quota_and_length_before_token",
+    longIgnored and quotaOk,
+    "long=" .. tostring(longIgnored) .. " quota=" .. tostring(quotaOk)
+      .. " accepted=" .. tostring(m.routes_accepted)
+      .. " routes=" .. tostring(routesBefore) .. "->" .. tostring(routesAfter)
+      .. " tokens=" .. tostring(tokensBefore) .. "->" .. tostring(tokensAfter))
+  ke_onMissionAbandon(0, "")
 end
 
 -- Restore clean defaults for the module-flag section below.

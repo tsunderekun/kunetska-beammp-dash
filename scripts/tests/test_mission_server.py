@@ -170,6 +170,8 @@ REQUIRED_PASSES = (
     'multi_stop_transport_timer_fixed_on_final_arrival',
     'late_pickup_does_not_change_transport_time_factor',
     'late_transport_does_not_add_late_pickup',
+    'mission_route_search_id_ignores_stale_and_post_id_legacy',
+    'mission_route_quota_and_length_before_token',
 )
 
 

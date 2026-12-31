@@ -31,6 +31,8 @@ EXPECTED = [
     'PASS poi_name_substituted_and_pipe_cleaned',
     'PASS poi_name_used_in_sent_point',
     'PASS route_request_contributes_three_routes',
+    'PASS mission_route_search_id_echoed',
+    'PASS mission_request_route_restores_hud_browsing',
     'PASS offers_market_fields_parsed',
     'PASS offers_empty_clears_cards',
     'PASS start_extended_fields_and_timers',
@@ -140,6 +142,9 @@ EXPECTED = [
     'PASS bus_compact_fallback_last_attempt',
     'PASS bus_search_id_echoed_on_route_and_failure',
     'PASS bus_pool_keeps_nearest_among_241_candidates',
+    'PASS bus_route_rounded_geometry_not_sent',
+    'PASS bus_route_short_distance_rejected_or_replaced',
+    'PASS bus_tick_hud_distance_beyond_15km',
     'PASS bus_error_cleared_on_mission_start',
 ]
 

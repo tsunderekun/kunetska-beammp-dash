@@ -1035,6 +1035,35 @@ m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pick
 m.applyMission({ active: false, abandoned: true, reason: 'abandoned' })
 assert.equal(m.missionResultSummary.value, '0 ₽ · 0★')
 m.clearMissionUi()
+// request_route restores browsing/search UI after abandoned|idle.
+m.applyMission({ active: false, cleared: true })
+assert.equal(m.missionBrowsing.value, false)
+m.applyMission({ active: false, browsing: true, format: 'delivery' })
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.missionActive.value, false)
+assert.equal(m.offersOpen.value, false)
+assert.deepEqual(m.offersList.value, [])
+assert.equal(m.missionResultSummary.value, '')
+assert.equal(m.missionActionError.value, '')
+assert.equal(m.missionBusy.value, false)
+assert.equal(m.pendingFormat.value, '')
+m.applyMissionOffers({ format: 'delivery', tariff: 'cargo', offers: [{ order_id: '5', passenger: 'Cargo', distance: 100 }] })
+assert.equal(m.missionBrowsing.value, true)
+assert.equal(m.offersOpen.value, true)
+assert.equal(m.missionFormat.value, 'delivery')
+m.applyMission({ active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup' })
+assert.equal(m.missionActive.value, true)
+assert.equal(m.missionBrowsing.value, false)
+m.applyMission({ active: false, browsing: true, format: '' })
+assert.equal(m.missionActive.value, true)
+assert.equal(m.missionStage.value, 'to_pickup')
+assert.equal(m.missionBrowsing.value, false)
+m.clearMissionUi()
+m.applyMission({ active: false, browsing: true })
+assert.equal(m.missionBrowsing.value, true)
+m.applyMission({ active: false, abandoned: true, reason: 'browse_timeout', browsing: true })
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionResultLabel.value, 'Search timed out \u2014 no order chosen')
 """, encoding='utf-8')
             result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
                                     encoding='utf-8', timeout=15)
@@ -1173,6 +1202,34 @@ m.clearMissionUi()
         self.assertNotIn('v-if="promptLabel"', self.template)
         self.assertNotIn('ВЫБЕРИТЕ ЗАКАЗ', self.vue)
         self.assertNotIn('ПРОФИЛЬ ТАКСИСТА', self.vue)
+
+    def test_work_tiles_available_while_browsing(self):
+        self.assertEqual(1, self.template.count('class="kl-work-actions"'))
+        self.assertEqual(1, self.template.count('v-if="modulesMissions && workActionsVisible"'))
+        self.assertIn('</template>\n        <div v-if="modulesMissions && workActionsVisible" class="kl-work-actions">', self.template)
+        self.assertNotIn('modulesMissions && !missionBrowsing', self.template)
+        start = self.template.index('<div v-if="modulesMissions && workActionsVisible" class="kl-work-actions">')
+        actions = self.template[start:self.template.index('</div>', start)]
+        for marker in ("startMission('taxi')", "startMission('delivery')", 'startBusWork',
+                       ':disabled="missionBusy"', ':disabled="busBusy"',
+                       'class="kl-work-tile kl-work-tile--taxi"',
+                       'class="kl-work-tile kl-work-tile--delivery"',
+                       'class="kl-work-tile kl-work-tile--bus"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, actions)
+        block_start = self.script.index('const workActionsVisible = computed(() => {')
+        block = self.script[block_start:self.script.index('})', block_start)]
+        for marker in ('modulesMissions.value', 'profileOpen.value',
+                       'missionActive.value', 'busActive.value',
+                       'busResult.value', 'busContinuation.value', 'return true'):
+            with self.subTest(script=marker):
+                self.assertIn(marker, block)
+        for marker in ('missionBrowsing', 'busBrowsing', 'offersOpen'):
+            with self.subTest(browsing=marker):
+                self.assertNotIn(marker, block)
+        # Taxi/delivery results intentionally keep the format tiles visible.
+        self.assertNotIn('missionResult', block)
+        self.assertIn('Taxi/delivery results keep the format tiles visible', self.script)
 
     def test_browsing_timeout_and_accessibility_markup(self):
         for marker in (

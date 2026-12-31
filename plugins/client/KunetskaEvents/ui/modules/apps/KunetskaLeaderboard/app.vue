@@ -289,22 +289,22 @@
               <p v-else class="kl-work-hint">{{ modulesMissions ? t('Выберите тип заказа', 'Choose an order type') : t('Соло-миссии отключены', 'Solo missions are disabled') }}</p>
             </template>
             <button v-if="modulesMissions && missionBrowsing" type="button" class="km-cancel" :disabled="cancelBusy || acceptBusy" :aria-busy="cancelBusy" @click="cancelMission">{{ t('Отменить заказ', 'Cancel order') }}</button>
-            <div v-if="modulesMissions && !missionBrowsing" class="kl-work-actions">
-              <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
-                <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M5 16v-3l1.8-4.2A2 2 0 0 1 8.6 7.5h6.8a2 2 0 0 1 1.8 1.3L19 13v3M5 16h14v2h-2v-1.2H7V18H5v-2zM7.5 13h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M9.5 4.8h5M10 4.8v1.6M14 4.8v1.6M8.6 10.2h1.2v1.2H8.6zM10.8 10.2H12v1.2h-1.2zM13 10.2h1.2v1.2H13zM15.2 10.2h1.2v1.2h-1.2z" fill="currentColor" stroke="none"/></svg></span>
-                <span class="kl-work-tile-label">{{ t('Такси', 'Taxi') }}</span>
-              </button>
-              <button type="button" class="kl-work-tile kl-work-tile--delivery" :disabled="missionBusy" :aria-busy="pendingFormat === 'delivery'" @click="startMission('delivery')">
-                <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7zM3 16h14M7 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0zM15 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M6 9.5h4M6 12h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-                <span class="kl-work-tile-label">{{ t('Доставка', 'Delivery') }}</span>
-              </button>
-              <button type="button" class="kl-work-tile kl-work-tile--bus" :disabled="busBusy" :aria-busy="busBusy" @click="startBusWork">
-                <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 11h16M8 18v2M16 18v2M7.5 14.5h2M14.5 14.5h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
-                <span class="kl-work-tile-label">{{ t('Автобус', 'Bus') }}</span>
-              </button>
-            </div>
           </div>
         </template>
+        <div v-if="modulesMissions && workActionsVisible" class="kl-work-actions">
+          <button type="button" class="kl-work-tile kl-work-tile--taxi" :disabled="missionBusy" :aria-busy="pendingFormat === 'taxi'" @click="startMission('taxi')">
+            <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M5 16v-3l1.8-4.2A2 2 0 0 1 8.6 7.5h6.8a2 2 0 0 1 1.8 1.3L19 13v3M5 16h14v2h-2v-1.2H7V18H5v-2zM7.5 13h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M9.5 4.8h5M10 4.8v1.6M14 4.8v1.6M8.6 10.2h1.2v1.2H8.6zM10.8 10.2H12v1.2h-1.2zM13 10.2h1.2v1.2H13zM15.2 10.2h1.2v1.2h-1.2z" fill="currentColor" stroke="none"/></svg></span>
+            <span class="kl-work-tile-label">{{ t('Такси', 'Taxi') }}</span>
+          </button>
+          <button type="button" class="kl-work-tile kl-work-tile--delivery" :disabled="missionBusy" :aria-busy="pendingFormat === 'delivery'" @click="startMission('delivery')">
+            <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7zM3 16h14M7 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0zM15 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M6 9.5h4M6 12h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+            <span class="kl-work-tile-label">{{ t('Доставка', 'Delivery') }}</span>
+          </button>
+          <button type="button" class="kl-work-tile kl-work-tile--bus" :disabled="busBusy" :aria-busy="busBusy" @click="startBusWork">
+            <span class="kl-work-tile-box"><svg viewBox="0 0 24 24" class="kl-work-tile-icon" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 11h16M8 18v2M16 18v2M7.5 14.5h2M14.5 14.5h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+            <span class="kl-work-tile-label">{{ t('Автобус', 'Bus') }}</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -1197,6 +1197,14 @@ watch(offersOpen, (val) => {
   if (val) setScreen('work')
 })
 const busPriority = computed(() => busActive.value || busOffers.value.length > 0 || !!busResult.value || !!busContinuation.value || !!busError.value || busBrowsing.value || (busBusy.value && !busActive.value))
+// Taxi/delivery results keep the format tiles visible so a new order can start;
+// active missions/trips, bus results and the profile panel hide them.
+const workActionsVisible = computed(() => {
+  if (!modulesMissions.value || profileOpen.value) return false
+  if (missionActive.value || busActive.value) return false
+  if (busResult.value || busContinuation.value) return false
+  return true
+})
 function startBusWork() {
   if (!missionActive.value && !missionBrowsing.value && !(offersOpen.value && offersList.value.length > 0)) clearMissionUi()
   startBus()

@@ -31,15 +31,15 @@ The goal is to compare our solo mission model with how real taxi marketplaces wo
 - **Satisfaction = order stars.** Start at 5★; damage >3%, harsh driving (`harsh`) and lateness reduce stars; stars set the fare multiplier; driver rating is the average over all completed orders, including failed 0★ missions. The HUD has an explicit satisfaction indicator.
 - **Penalties without needless aborts.** Taxi: the passenger leaves only above 50% damage (`passenger_left`). Delivery: damage does not abort the order and reduces pay by cargo condition (down to 0 at 100% damage; the order still completes as `completed`). This follows the "penalise with money/rating instead of cancelling the ride" principle.
 - **Targeted doors/trunk and the dummy passenger** — part of the boarding/unloading scenario, without mandatory complex screens and without blocking the order when an animation is unavailable.
+- **Order chaining, multi-stops, rare events, cargo weight, paid waiting and a rolling rating window** — already implemented as optional `mission_config.txt` settings: chaining (`chaining_enabled`), multi-stops (`multi_stop_enabled`), no-shows/address changes (`events_enabled`), cargo weight (`weight_kg`, `cargo_weight_bonus_max`), paid waiting after arrival (`waiting_free_seconds`/`waiting_pay_per_sec`), and the rolling `rating_window` with `recent` history (see [contracts/missions.md](../contracts/missions.md)).
 
 ## What we do not adopt yet
 
 - **Full batched matching and the Hungarian algorithm** — with 2–5 players the gain is not worth the complexity; the shared market with first-accept covers the core behaviour.
 - **Zone-based surge and demand heatmaps** — the fixed urgency coefficient is enough for now; surge can come later as a capped setting.
 - **10–12 offers, sorting and income per minute/kilometre** — the compact HUD needs 1–3 cards; extended sorting could move to the panel later.
-- **Order chaining, multi-stop rides, random events (no-shows, address changes, forgotten items), percentage passenger mood, fleet, fuel/repair, cargo weight** — interesting UX ideas from the reference, but separate large features; in the current scope they would bloat the HUD and the server model.
-- **Paid grace-period waiting at the pickup point** — currently we have the client wait timer before pickup; paid waiting after arrival and no-show handling are candidates for the next iteration.
-- **Full 300/500 review windows and unfair-review filtering** — the current rating is the average over all completed orders, including failures; a rolling window and review reasons should be added in the next iteration.
+- **Forgotten items, percentage passenger mood, fleet, fuel/repair** — interesting UX ideas from the reference, but separate large subsystems; chaining, multi-stops, rare events (no-shows, address changes), cargo weight and paid waiting are already implemented.
+- **Unfair-review filtering** — the rolling `rating_window` and review history with reasons already exist; automatic unfair-review filtering is not done yet.
 
 ## Reference UX observations
 
@@ -69,11 +69,10 @@ The TaxiDriver Reloaded archive was reviewed separately by three agents (logic, 
 
 ## Conclusions and next candidates
 
-The current implementation already covers the core of real taxi mechanics: a shared market, a route library, urgent orders, a fixed price, two timers, satisfaction and penalties. Priority for future work:
+The current implementation already covers the core of real taxi mechanics: a shared market, a route library, urgent orders, a fixed price, separate timers, satisfaction, penalties, order chaining, multi-stops, rare events, cargo weight, paid waiting, a rolling rating window and driver discipline (acceptance/cancellation rate and priority). Priority for future work:
 
-1. **Rolling rating window** (for example, the last 100–300 orders) and review history with reasons, so one bad trip does not spoil the rating forever.
-2. **Paid waiting after arrival and client no-show** — a separate grace period at point A and clear cancellation rules.
-3. **Driver discipline** (acceptance/cancellation rate over the last 100 offers) and dispatch priority, excluding client-side cancellations.
-4. **Penalty breakdown in the HUD/panel** (what exactly reduced stars and pay) and extended Work settings: tariffs, urgency coefficients, timers, penalties.
-5. **Optional zone-based demand/urgency** with a capped coefficient if more dynamics are needed.
-6. **Multi-stop rides, order chaining and rare events** (no-show, address change) after the core stabilises and only as toggleable settings.
+1. **Unfair-review filtering** — the rating window and review reasons already exist; the next step is excluding/adjusting unfair reviews.
+2. **Optional zone-based demand/urgency** with a capped coefficient if more dynamics are needed, replacing the fixed urgency coefficient.
+3. **Batched matching / ETA-based dispatch** for a larger online population — once the shared first-accept market no longer covers demand.
+4. **Forgotten items, percentage passenger mood and extended economy** (fuel/repair/fleet) — only as separate toggleable subsystems.
+5. **Extended offer sorting and income per minute/kilometre** in the panel — if more than 3 search cards are needed.

@@ -14353,7 +14353,10 @@ function KE.mission.finish(pid, reason, zero)
             loading_timeout = tonumber(cfg.loading_timeout) or 45,
             active_timeout = nil, routes_accepted = 0, penalties = {},
             chained_order_id = chainedOrder.id,
+            route_query_seq = 0, route_protocol_seen = false,
         }
+        state.mission_search_seq = (tonumber(state.mission_search_seq) or 0) + 1
+        nextM.route_search_id = "r" .. tostring(state.mission_search_seq)
         state.missions[pid] = nextM
         KE.mission.addStatCounter(KE.mission.ensureStatsFor(pid), "offers_shown", 1, false)
         KE.mission.sendOffers(pid, nextM)
@@ -14496,6 +14499,7 @@ function ke_onMissionStart(playerID, data)
         KE.mission.sendError(playerID, "invalid_power", format)
         return
     end
+    local oldMission = nil
     if state.missions[playerID] then
         local existing = state.missions[playerID]
         if existing.stage == "browsing" then
@@ -14504,9 +14508,7 @@ function ke_onMissionStart(playerID, data)
                 KE.mission.sendOffers(playerID, existing)
                 return
             end
-            KE.mission.releaseReservation(playerID, existing)
-            state.missions[playerID] = nil
-            KE.mission.send(playerID, "abandoned|idle")
+            oldMission = existing
         else
             MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
             KE.mission.sendError(playerID, "already_active", format)
@@ -14515,14 +14517,8 @@ function ke_onMissionStart(playerID, data)
     end
     local existingBus = state.bus_missions and state.bus_missions[playerID]
     if type(existingBus) == "table" then
-        if existingBus.stage == "result" then
-            state.bus_missions[playerID] = nil
-            KE.mission.send(playerID, "bus_idle|0|0")
-        elseif existingBus.stage == "browsing" then
-            state.bus_missions[playerID] = nil
-            KE.mission.send(playerID, "bus_idle|"
-                .. tostring(math.floor(tonumber(existingBus.shift_trips) or 0)) .. "|"
-                .. tostring(math.floor(tonumber(existingBus.shift_total) or 0)))
+        if existingBus.stage == "result" or existingBus.stage == "browsing" then
+            -- Cleared only after the new start passes every validation check.
         else
             MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
             KE.mission.sendError(playerID, "already_active", format)
@@ -14558,6 +14554,24 @@ function ke_onMissionStart(playerID, data)
     end
     local now = os.time()
     local cfg = KE.mission.config or KE.mission.defaultConfig()
+    if oldMission then
+        KE.mission.releaseReservation(playerID, oldMission)
+        state.missions[playerID] = nil
+        KE.mission.send(playerID, "abandoned|idle")
+    end
+    if type(existingBus) == "table" then
+        if existingBus.stage == "result" then
+            state.bus_missions[playerID] = nil
+            KE.mission.send(playerID, "bus_idle|0|0")
+        elseif existingBus.stage == "browsing" then
+            state.bus_missions[playerID] = nil
+            KE.mission.send(playerID, "bus_idle|"
+                .. tostring(math.floor(tonumber(existingBus.shift_trips) or 0)) .. "|"
+                .. tostring(math.floor(tonumber(existingBus.shift_total) or 0)))
+        end
+    end
+    state.mission_search_seq = (tonumber(state.mission_search_seq) or 0) + 1
+    local routeSearchId = "r" .. tostring(state.mission_search_seq)
     state.missions[playerID] = {
         format = format,
         tariff = tariff,
@@ -14587,20 +14601,30 @@ function ke_onMissionStart(playerID, data)
         penalties = {},
         pending_route_event = nil,
         route_query_seq = 0,
+        route_search_id = routeSearchId,
+        route_protocol_seen = false,
     }
-    KE.mission.send(playerID, string.format("request_route|200|3000|%.1f|%.1f|%.1f",
-        origin.x, origin.y, origin.z))
+    KE.mission.send(playerID, string.format("request_route|200|3000|%.1f|%.1f|%.1f|%s",
+        origin.x, origin.y, origin.z, routeSearchId))
 end
 
 function ke_onMissionRoute(playerID, data)
     if not moduleFlags.missions then return end
     local m = state.missions[playerID]
     if not m or m.stage ~= "browsing" then return end
+    local raw = tostring(data or "")
+    if #raw > 1024 then return end
+    if (tonumber(m.routes_accepted) or 0) >= 3 then return end
+    local parts = KE.mission.split(raw)
+    local reqId = tostring(parts[11] or "")
+    if reqId ~= "" then
+        if reqId ~= tostring(m.route_search_id or "") then return end
+    elseif m.route_protocol_seen then
+        return
+    end
     local serverPos = KE.mission.playerPos(playerID) or m.origin
     if not serverPos then return end
-    if (tonumber(m.routes_accepted) or 0) >= 3 then return end
     if not KE.mission.routeAllowed(playerID) then return end
-    local parts = KE.mission.split(data)
     local px = finiteNum(parts[1], -1e6, 1e6)
     local py = finiteNum(parts[2], -1e6, 1e6)
     local pz = finiteNum(parts[3], -1e6, 1e6)
@@ -14632,6 +14656,7 @@ function ke_onMissionRoute(playerID, data)
     }
     KE.mission.addRoute(route)
     m.routes_accepted = (tonumber(m.routes_accepted) or 0) + 1
+    if reqId ~= "" then m.route_protocol_seen = true end
     KE.mission.refreshOffers(playerID, m)
 end
 
@@ -15319,10 +15344,18 @@ function KE.bus.ensureState()
     state.bus_route_sigs = state.bus_route_sigs or {}
     state.bus_line_next = state.bus_line_next or {}
     state.bus_route_seq = tonumber(state.bus_route_seq) or 0
+    state.bus_route_version_seq = tonumber(state.bus_route_version_seq) or 0
     state.bus_offer_seq = tonumber(state.bus_offer_seq) or 0
     state.bus_trip_seq = tonumber(state.bus_trip_seq) or 0
     state.bus_search_seq = tonumber(state.bus_search_seq) or 0
     state.bus_pending_acks = state.bus_pending_acks or {}
+end
+
+function KE.bus.nextRouteVersion()
+    KE.bus.ensureState()
+    local nextVersion = (tonumber(state.bus_route_version_seq) or 0) + 1
+    state.bus_route_version_seq = nextVersion
+    return nextVersion
 end
 
 function KE.bus.isBusy(pid)
@@ -15368,6 +15401,17 @@ end
 
 function KE.bus.mapKey()
     return KE.bus.cleanMapKey(KE.mission.currentMapKey())
+end
+
+function KE.bus.routeMapAllowed(route, m)
+    if type(route) ~= "table" then return false end
+    local mapKey = KE.bus.mapKey()
+    if tostring(route.map_key or "") ~= mapKey then return false end
+    if type(m) == "table" and m.map_key ~= nil and tostring(m.map_key) ~= ""
+        and tostring(m.map_key) ~= mapKey then
+        return false
+    end
+    return true
 end
 
 function KE.bus.maxDistM(cfg)
@@ -15587,6 +15631,7 @@ end
 
 function KE.bus.loadRoutes()
     KE.bus.ensureState()
+    local oldVersionSeq = tonumber(state.bus_route_version_seq) or 0
     local f = io.open(KE.files.BUS_ROUTES_FILE, "r")
     if not f then return false end
     local content = f:read("*a")
@@ -15624,62 +15669,74 @@ function KE.bus.loadRoutes()
             local approx = finiteNum(p[7], 0, 1)
             local createdAt = finiteNum(p[8], 0, 1e12)
             local uses = finiteNum(p[9], 1, 1e9)
-            local stopsA = KE.bus.decodeStoredStops(p[13])
-            local stopsB = KE.bus.decodeStoredStops(p[17])
-            local distA = finiteNum(p[11], 100, 100000)
-            local etaA = finiteNum(p[12], 10, 14400)
-            local distB = finiteNum(p[15], 100, 100000)
-            local etaB = finiteNum(p[16], 10, 14400)
-            if id and lineNo and signature ~= "" and approx and createdAt and uses
-                and stopsA and stopsB and distA and etaA and distB and etaB
-                and (kind == "linear" or kind == "ring") then
-                local route = {
-                    id = math.floor(id), map_key = mapKey, line_no = math.floor(lineNo),
-                    kind = kind, signature = signature, approx = math.floor(approx),
-                    created_at = math.floor(createdAt), uses = math.floor(uses),
-                    version = 1,
-                    directions = {
-                        { dir = KE.bus.cleanText(p[10] or "", 80), distance = distA,
-                            eta = math.floor(etaA + 0.5), stops = stopsA },
-                        { dir = KE.bus.cleanText(p[14] or "", 80), distance = distB,
-                            eta = math.floor(etaB + 0.5), stops = stopsB },
-                    },
-                }
-                if not routes[route.id] then
+            local routeId = id and math.floor(id) or nil
+            if routeId and lineNo and signature ~= "" and approx and createdAt and uses
+                and not routes[routeId] and (kind == "linear" or kind == "ring") then
+                local approxN = math.floor(approx)
+                local dirA, dirB = nil, nil
+                dirA = KE.bus.parseDirection(p[10], p[11], p[12], p[13],
+                    kind, 2, 6, 100000, approxN, true, true)
+                if dirA then
+                    dirB = KE.bus.parseDirection(p[14], p[15], p[16], p[17],
+                        kind, 2, 6, 100000, approxN, true, true)
+                end
+                if dirA and dirB and KE.bus.directionsMatch(dirA, dirB, kind) then
+                    local route = {
+                        id = routeId, map_key = mapKey, line_no = math.floor(lineNo),
+                        kind = kind, signature = signature, approx = approxN,
+                        created_at = math.floor(createdAt), uses = math.floor(uses),
+                        version = 1,
+                        directions = { dirA, dirB },
+                    }
                     local prev = state.bus_routes and state.bus_routes[route.id]
+                    local prevSame = false
                     if type(prev) == "table" then
                         local prevDirs = prev.directions or {}
-                        local same = KE.bus.sameDirection(prevDirs[1], route.directions[1])
+                        prevSame = KE.bus.sameDirection(prevDirs[1], route.directions[1])
                             and KE.bus.sameDirection(prevDirs[2], route.directions[2])
                             and (tonumber(prev.approx) or 0) == (tonumber(route.approx) or 0)
                             and tostring(prev.kind or "") == tostring(route.kind or "")
                             and tostring(prev.line_no or "") == tostring(route.line_no or "")
                             and tostring(prev.signature or "") == tostring(route.signature or "")
-                        if same then
+                            and tostring(prev.map_key or "") == tostring(route.map_key or "")
+                    end
+                    if type(prev) == "table" and not prevSame then
+                        local dA, dB = route.directions[1], route.directions[2]
+                        local minA = math.max(30, math.ceil((tonumber(dA.distance) or 0) / 40))
+                        local minB = math.max(30, math.ceil((tonumber(dB.distance) or 0) / 40))
+                        if dA.eta < minA or dB.eta < minB then
+                            route = nil
+                        end
+                    end
+                    if route then
+                        if type(prev) == "table" and prevSame then
                             route.version = tonumber(prev.version) or 1
+                            if route.version > (tonumber(state.bus_route_version_seq) or 0) then
+                                state.bus_route_version_seq = route.version
+                            end
                         else
-                            route.version = math.max(tonumber(prev.version) or 1, 1) + 1
-                            changedRoutes[#changedRoutes + 1] = route.id
+                            route.version = KE.bus.nextRouteVersion()
+                            if type(prev) == "table" then
+                                changedRoutes[#changedRoutes + 1] = route.id
+                            end
                         end
-                    else
-                        route.version = 1
-                    end
-                    routes[route.id] = route
-                    local v = sigs[signature]
-                    if v == nil then
-                        sigs[signature] = route.id
-                    elseif type(v) == "table" then
-                        local dup = false
-                        for _, x in ipairs(v) do
-                            if x == route.id then dup = true; break end
+                        routes[route.id] = route
+                        local v = sigs[signature]
+                        if v == nil then
+                            sigs[signature] = route.id
+                        elseif type(v) == "table" then
+                            local dup = false
+                            for _, x in ipairs(v) do
+                                if x == route.id then dup = true; break end
+                            end
+                            if not dup then v[#v + 1] = route.id end
+                        elseif v ~= route.id then
+                            sigs[signature] = { v, route.id }
                         end
-                        if not dup then v[#v + 1] = route.id end
-                    elseif v ~= route.id then
-                        sigs[signature] = { v, route.id }
+                        if route.id > maxId then maxId = route.id end
+                        local prevNo = maxByMap[mapKey] or 0
+                        if route.line_no > prevNo then maxByMap[mapKey] = route.line_no end
                     end
-                    if route.id > maxId then maxId = route.id end
-                    local prev = maxByMap[mapKey] or 0
-                    if route.line_no > prev then maxByMap[mapKey] = route.line_no end
                 end
             end
         end
@@ -15718,6 +15775,7 @@ function KE.bus.loadRoutes()
             state.bus_route_sigs = oldSigs
             state.bus_line_next = oldLineNext
             state.bus_route_seq = oldSeq
+            state.bus_route_version_seq = oldVersionSeq
             return false
         end
     end
@@ -16004,6 +16062,12 @@ function KE.bus.refreshRouteMissions(route)
                 if changed then
                     m.offers = newOffers
                     KE.bus.sendOffers(pid, m)
+                    if #newOffers == 0 then
+                        state.bus_missions[pid] = nil
+                        KE.mission.send(pid, "bus_idle|"
+                            .. tostring(math.floor(tonumber(m.shift_trips) or 0)) .. "|"
+                            .. tostring(math.floor(tonumber(m.shift_total) or 0)))
+                    end
                 end
             elseif m.stage == "result" then
                 local c = m.continuation
@@ -16025,6 +16089,14 @@ function KE.bus.addRoute(route)
         if existing then
             local matchedDir = KE.bus.matchExistingDir(existing, route.kind, route.directions[1])
             if matchedDir ~= nil then
+                local cfg = KE.mission.config or KE.mission.defaultConfig()
+                local exDirs = existing.directions or {}
+                if (tonumber(existing.approx) or 0) == 0 and (tonumber(route.approx) or 0) == 1
+                    and KE.bus.directionAllowed(exDirs[1], existing.kind, cfg)
+                    and KE.bus.directionAllowed(exDirs[2], existing.kind, cfg) then
+                    existing.uses = (tonumber(existing.uses) or 1) + 1
+                    return existing, false, matchedDir
+                end
                 local oldDirs = existing.directions
                 local old1 = oldDirs and oldDirs[1]
                 local old2 = oldDirs and oldDirs[2]
@@ -16049,7 +16121,7 @@ function KE.bus.addRoute(route)
                         existing.uses = oldUses
                         return nil, "persist"
                     end
-                    existing.version = (tonumber(existing.version) or 1) + 1
+                    existing.version = KE.bus.nextRouteVersion()
                     KE.bus.refreshRouteMissions(existing)
                     return existing, false, matchedDir
                 end
@@ -16072,7 +16144,7 @@ function KE.bus.addRoute(route)
     local stored = {
         id = id, map_key = route.map_key, line_no = lineNo, kind = route.kind,
         signature = sig, approx = route.approx, created_at = os.time(),
-        uses = 1, version = 1, directions = route.directions,
+        uses = 1, version = KE.bus.nextRouteVersion(), directions = route.directions,
     }
     state.bus_routes[id] = stored
     KE.bus.addSigId(sig, id)
@@ -16087,7 +16159,7 @@ function KE.bus.addRoute(route)
     return stored, true, 0
 end
 
-function KE.bus.parseDirection(dirRaw, distRaw, etaRaw, stopsRaw, kind, minStops, maxStops, maxDist, approx)
+function KE.bus.parseDirection(dirRaw, distRaw, etaRaw, stopsRaw, kind, minStops, maxStops, maxDist, approx, legacyEta, absoluteEta)
     local function round1(v)
         return tonumber(string.format("%.1f", v))
     end
@@ -16139,9 +16211,16 @@ function KE.bus.parseDirection(dirRaw, distRaw, etaRaw, stopsRaw, kind, minStops
         sumLegs = sumLegs + leg
     end
     if sumLegs <= 0 then return nil, "legs" end
-    if math.abs(dist - sumLegs) > 1 then return nil, "distance_sum" end
-    local etaLo = math.max(30, math.ceil(dist / 40))
-    local etaHi = math.min(14400, math.ceil(dist / 3) + 30)
+    if math.abs(math.floor(dist * 10 + 0.5) - math.floor(sumLegs * 10 + 0.5)) > 10 then
+        return nil, "distance_sum"
+    end
+    local etaLo, etaHi
+    if absoluteEta then
+        etaLo, etaHi = 10, 14400
+    else
+        etaLo = legacyEta and 10 or math.max(30, math.ceil(dist / 40))
+        etaHi = math.min(14400, math.ceil(dist / 3) + 30)
+    end
     if eta < etaLo or eta > etaHi then return nil, "eta_range" end
     local uniqueCount = #stops
     if kind == "ring" then
@@ -16181,6 +16260,38 @@ function KE.bus.parseDirection(dirRaw, distRaw, etaRaw, stopsRaw, kind, minStops
     }
 end
 
+function KE.bus.directionsMatch(dirA, dirB, kind)
+    if type(dirA) ~= "table" or type(dirB) ~= "table" then return false end
+    local aStops = dirA.stops
+    local bStops = dirB.stops
+    if type(aStops) ~= "table" or type(bStops) ~= "table" then return false end
+    local nA, nB = #aStops, #bStops
+    if nA ~= nB or nA < 2 then return false end
+    local function closeEnough(a, b)
+        if type(a) ~= "table" or type(b) ~= "table" then return false end
+        return math.abs((tonumber(a.x) or 0) - (tonumber(b.x) or 0)) <= 2
+            and math.abs((tonumber(a.y) or 0) - (tonumber(b.y) or 0)) <= 2
+            and math.abs((tonumber(a.z) or 0) - (tonumber(b.z) or 0)) <= 2
+    end
+    if kind == "ring" then
+        if not closeEnough(aStops[1], bStops[1]) then return false end
+        if not closeEnough(aStops[1], aStops[nA]) then return false end
+        if not closeEnough(bStops[1], bStops[nB]) then return false end
+        local unique = nA - 1
+        for i = 1, unique do
+            local bIndex = (i == 1) and 1 or (nB - i + 1)
+            if not closeEnough(aStops[i], bStops[bIndex]) then return false end
+        end
+        return true
+    elseif kind == "linear" then
+        for i = 1, nA do
+            if not closeEnough(aStops[i], bStops[nB + 1 - i]) then return false end
+        end
+        return true
+    end
+    return false
+end
+
 function KE.bus.parseRoutePayload(parts, cfg)
     local kind = tostring(parts[1] or ""):lower()
     if kind ~= "linear" and kind ~= "ring" then return nil, "kind" end
@@ -16196,17 +16307,7 @@ function KE.bus.parseRoutePayload(parts, cfg)
     local dirB, errB = KE.bus.parseDirection(parts[7], parts[8], parts[9], parts[10],
         kind, 2, maxStops, maxDist, approx)
     if not dirB then return nil, "dirB_" .. tostring(errB) end
-    local nA, nB = #dirA.stops, #dirB.stops
-    if nA ~= nB then return nil, "directions" end
-    for i = 1, nA do
-        local a = dirA.stops[i]
-        local b = dirB.stops[nB + 1 - i]
-        if math.abs((tonumber(a.x) or 0) - (tonumber(b.x) or 0)) > 2
-            or math.abs((tonumber(a.y) or 0) - (tonumber(b.y) or 0)) > 2
-            or math.abs((tonumber(a.z) or 0) - (tonumber(b.z) or 0)) > 2 then
-            return nil, "directions"
-        end
-    end
+    if not KE.bus.directionsMatch(dirA, dirB, kind) then return nil, "directions" end
     return { kind = kind, approx = approx, directions = { dirA, dirB } }
 end
 
@@ -16253,11 +16354,14 @@ function KE.bus.directionAllowed(d, kind, cfg)
             sumLegs = sumLegs + leg
         end
     end
-    if math.abs(dist - sumLegs) > 1 then return false end
+    if math.abs(math.floor(dist * 10 + 0.5) - math.floor(sumLegs * 10 + 0.5)) > 10 then
+        return false
+    end
     return true
 end
 
 function KE.bus.fillOffer(pid, m, offer, route, dir)
+    if not KE.bus.routeMapAllowed(route, m) then return false end
     local d = route.directions and route.directions[dir + 1]
     if not d then return false end
     local first = d.stops[1] or {}
@@ -16288,13 +16392,14 @@ function KE.bus.fillOffer(pid, m, offer, route, dir)
 end
 
 function KE.bus.makeOffer(pid, m, route, dir)
+    if not KE.bus.routeMapAllowed(route, m) then return nil end
     local d = route.directions and route.directions[dir + 1]
     if not d then return nil end
     if not KE.bus.directionAllowed(d, route.kind) then return nil end
     KE.bus.ensureState()
     state.bus_offer_seq = (tonumber(state.bus_offer_seq) or 0) + 1
     local offer = { offer_id = "o" .. tostring(state.bus_offer_seq) }
-    KE.bus.fillOffer(pid, m, offer, route, dir)
+    if not KE.bus.fillOffer(pid, m, offer, route, dir) then return nil end
     return offer
 end
 
@@ -16483,6 +16588,7 @@ end
 function KE.bus.beginTrip(pid, m, route, dir, now, approachDist)
     now = tonumber(now) or os.time()
     local cfg = KE.mission.config or KE.mission.defaultConfig()
+    if not KE.bus.routeMapAllowed(route, m) then return false, "map_changed" end
     local d = route.directions and route.directions[dir + 1]
     if not d or type(d.stops) ~= "table" or #d.stops < 2 then return false, "direction" end
     if not KE.bus.directionAllowed(d, route.kind, cfg) then return false, "limit" end
@@ -16505,6 +16611,7 @@ function KE.bus.beginTrip(pid, m, route, dir, now, approachDist)
     m.line_id = route.id
     m.line_no = route.line_no
     m.kind = route.kind
+    m.route_version = tonumber(route.version) or 1
     m.dir = dir
     m.direction = KE.bus.cleanText(d.dir, 80)
     local last = stops[#stops] or {}
@@ -16695,8 +16802,13 @@ function KE.bus.finish(pid, reason, zero)
     local shiftMax = math.max(1, math.min(50, math.floor(tonumber(cfg.bus_shift_max_trips) or 10)))
     if reason == "completed" and not zero and shiftTrips < shiftMax then
         local route = state.bus_routes and state.bus_routes[result.line_id]
+        local routeMatches = type(route) == "table"
+            and KE.bus.routeMapAllowed(route, m)
+            and (tonumber(route.version) or 1) == (tonumber(m.route_version) or 1)
+            and tostring(route.line_no or "") == tostring(m.line_no or result.line_no or "")
+            and tostring(route.kind or "") == tostring(m.kind or result.kind or "")
         local nextDir = 1 - (math.floor(tonumber(result.dir) or 0) == 1 and 1 or 0)
-        local d2 = route and route.directions and route.directions[nextDir + 1]
+        local d2 = routeMatches and route.directions and route.directions[nextDir + 1]
         if d2 and KE.bus.directionAllowed(d2, route.kind, cfg) then
             state.bus_offer_seq = (tonumber(state.bus_offer_seq) or 0) + 1
             local now2 = os.time()
@@ -16882,8 +16994,11 @@ function ke_onBusHello(playerID, data)
     end
     if m.stage == "browsing" then
         local cfg = KE.mission.config or KE.mission.defaultConfig()
-        KE.bus.sendRequest(playerID, cfg, m)
-        if #(m.offers or {}) > 0 then KE.bus.sendOffers(playerID, m) end
+        if #(m.offers or {}) > 0 then
+            KE.bus.sendOffers(playerID, m)
+        else
+            KE.bus.sendRequest(playerID, cfg, m)
+        end
     elseif m.stage == "active" then
         KE.bus.sendStart(playerID, m)
         KE.bus.sendState(playerID, m, os.time())
@@ -16918,12 +17033,11 @@ function ke_onBusStart(playerID, data)
         KE.bus.sendError(playerID, "race_active", "bus")
         return
     end
+    local oldMission = nil
     if state.missions and state.missions[playerID] then
         local existing = state.missions[playerID]
         if existing.stage == "browsing" then
-            KE.mission.releaseReservation(playerID, existing)
-            state.missions[playerID] = nil
-            KE.mission.send(playerID, "abandoned|idle")
+            oldMission = existing
         else
             MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
             KE.bus.sendError(playerID, "already_active", tostring(existing.format or "mission"))
@@ -16933,15 +17047,15 @@ function ke_onBusStart(playerID, data)
     KE.bus.ensureState()
     local existingBus = state.bus_missions[playerID]
     if existingBus then
-        if existingBus.stage == "result" then
-            state.bus_missions[playerID] = nil
-        else
+        if existingBus.stage == "browsing" then
+            if #(existingBus.offers or {}) > 0 then
+                KE.bus.sendOffers(playerID, existingBus)
+                return
+            end
+        elseif existingBus.stage ~= "result" then
             MP.SendChatMessage(playerID, T("Миссия уже активна.", "A mission is already active."))
             KE.bus.sendError(playerID, "already_active", "bus")
-            if existingBus.stage == "browsing" then
-                KE.bus.sendRequest(playerID, cfg, existingBus)
-                KE.bus.sendOffers(playerID, existingBus)
-            elseif existingBus.stage == "active" then
+            if existingBus.stage == "active" then
                 KE.bus.sendStart(playerID, existingBus)
                 KE.bus.sendState(playerID, existingBus, os.time())
             end
@@ -16969,12 +17083,21 @@ function ke_onBusStart(playerID, data)
         KE.bus.sendError(playerID, "no_position", "bus")
         return
     end
+    if oldMission then
+        KE.mission.releaseReservation(playerID, oldMission)
+        state.missions[playerID] = nil
+        KE.mission.send(playerID, "abandoned|idle")
+    end
+    if existingBus and existingBus.stage == "result" then
+        state.bus_missions[playerID] = nil
+    end
     local now = os.time()
     state.bus_search_seq = (tonumber(state.bus_search_seq) or 0) + 1
     local searchId = "s" .. tostring(state.bus_search_seq)
     state.bus_missions[playerID] = {
         stage = "browsing",
         search_id = searchId,
+        search_protocol_seen = false,
         map_key = KE.bus.mapKey(),
         carModel = model, model = model, capacity = capacity, hp = hp,
         origin = origin, started_at = now, offers = {}, routes_accepted = 0, route_attempts = 0,
@@ -16997,8 +17120,12 @@ function ke_onBusRoute(playerID, data)
     end
     local parts = KE.mission.split(raw)
     local reqSearch = parts[11]
-    if reqSearch ~= nil and tostring(reqSearch) ~= ""
-        and tostring(reqSearch) ~= tostring(m.search_id or "") then
+    local hasSearchId = reqSearch ~= nil and tostring(reqSearch) ~= ""
+    if hasSearchId then
+        if tostring(reqSearch) ~= tostring(m.search_id or "") then
+            return
+        end
+    elseif m.search_protocol_seen then
         return
     end
     if #(m.offers or {}) >= 4 then
@@ -17027,6 +17154,7 @@ function ke_onBusRoute(playerID, data)
         return
     end
     m.routes_accepted = (tonumber(m.routes_accepted) or 0) + 1
+    if hasSearchId then m.search_protocol_seen = true end
     local chosenDir = (tonumber(dirIdx) == 1) and 1 or 0
     for i = 1, #(m.offers or {}) do
         local o = m.offers[i]
@@ -17063,8 +17191,16 @@ function ke_onBusRouteFailed(playerID, data)
     if type(m) ~= "table" or m.stage ~= "browsing" then return end
     local parts = KE.mission.split(data)
     local reqSearch = parts[3]
-    if reqSearch ~= nil and tostring(reqSearch) ~= ""
-        and tostring(reqSearch) ~= tostring(m.search_id or "") then
+    local hasSearchId = reqSearch ~= nil and tostring(reqSearch) ~= ""
+    if hasSearchId then
+        if tostring(reqSearch) ~= tostring(m.search_id or "") then
+            return
+        end
+        m.search_protocol_seen = true
+    elseif m.search_protocol_seen then
+        return
+    end
+    if #(m.offers or {}) > 0 then
         return
     end
     state.bus_missions[playerID] = nil
@@ -17083,6 +17219,14 @@ function ke_onBusAccept(playerID, data)
     end
     local now = os.time()
     local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local function finishIfEmpty()
+        if #(m.offers or {}) == 0 then
+            state.bus_missions[playerID] = nil
+            KE.mission.send(playerID, "bus_idle|"
+                .. tostring(math.floor(tonumber(m.shift_trips) or 0)) .. "|"
+                .. tostring(math.floor(tonumber(m.shift_total) or 0)))
+        end
+    end
     local timeout = math.max(30, math.floor(tonumber(cfg.offer_timeout) or 90))
     if now - (tonumber(m.started_at) or now) > timeout then
         m.offers = {}
@@ -17102,7 +17246,15 @@ function ke_onBusAccept(playerID, data)
     if not route then
         table.remove(m.offers, offerIdx)
         KE.bus.sendOffers(playerID, m)
+        finishIfEmpty()
         KE.bus.sendError(playerID, "offer_invalid", "route_missing")
+        return
+    end
+    if not KE.bus.routeMapAllowed(route, m) then
+        table.remove(m.offers, offerIdx)
+        KE.bus.sendOffers(playerID, m)
+        finishIfEmpty()
+        KE.bus.sendError(playerID, "offer_invalid", "map_changed")
         return
     end
     local dir = (tonumber(offer.dir) or 0) == 1 and 1 or 0
@@ -17120,12 +17272,14 @@ function ke_onBusAccept(playerID, data)
             table.remove(m.offers, offerIdx)
         end
         KE.bus.sendOffers(playerID, m)
+        finishIfEmpty()
         KE.bus.sendError(playerID, "offer_invalid", "stale")
         return
     end
     if not KE.bus.directionAllowed(d, route.kind, cfg) then
         table.remove(m.offers, offerIdx)
         KE.bus.sendOffers(playerID, m)
+        finishIfEmpty()
         KE.bus.sendError(playerID, "offer_invalid", "limit")
         return
     end
@@ -17395,9 +17549,17 @@ function ke_onBusContinue(playerID, data)
         KE.bus.sendError(playerID, "continuation_invalid", "route")
         return
     end
+    if not KE.bus.routeMapAllowed(route, m) then
+        m.continuation = nil
+        KE.mission.send(playerID, "bus_continuation|none")
+        KE.bus.sendError(playerID, "continuation_invalid", "map_changed")
+        return
+    end
     local dir = (tonumber(cont.dir) or 0) == 1 and 1 or 0
     local d = route.directions and route.directions[dir + 1]
-    if (tonumber(cont.route_version) or 0) ~= (tonumber(route.version) or 1) then
+    if (tonumber(cont.route_version) or 0) ~= (tonumber(route.version) or 1)
+        or tostring(route.kind or "") ~= tostring(cont.kind or "")
+        or tostring(route.line_no or "") ~= tostring(cont.line_no or "") then
         m.continuation = nil
         KE.mission.send(playerID, "bus_continuation|none")
         KE.bus.sendError(playerID, "continuation_invalid", "stale")
@@ -17411,7 +17573,7 @@ function ke_onBusContinue(playerID, data)
     end
     local ok, reason = KE.bus.beginTrip(playerID, m, route, dir, now, nil)
     if not ok then
-        if reason == "limit" then
+        if reason == "limit" or reason == "map_changed" then
             m.continuation = nil
             KE.mission.send(playerID, "bus_continuation|none")
         end

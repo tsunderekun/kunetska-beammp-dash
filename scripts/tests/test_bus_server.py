@@ -122,6 +122,23 @@ REQUIRED_PASSES = (
     'bus_cancel_respects_trip_id',
     'bus_continue_busy_with_taxi_race_duel',
     'bus_duel_race_clear_result_continuation',
+    'bus_repeated_start_hello_and_failed_keeps_offers',
+    'bus_search_protocol_sticky_and_reset',
+    'bus_offer_removal_ends_browsing',
+    'bus_start_and_mission_reject_preserves_taxi_browsing',
+    'mission_start_validation_preserves_bus_browsing',
+    'bus_approx_duplicate_does_not_overwrite_exact',
+    'bus_approx_to_exact_and_invalid_limit_updates',
+    'bus_reload_validates_stored_routes',
+    'bus_continuation_revoked_by_line_identity_change',
+    'bus_route_distance_sum_tenths_tolerance',
+    'bus_load_keeps_line_under_current_limit',
+    'bus_route_version_seq_survives_delete_and_reload',
+    'bus_repeat_start_validates_new_bus_without_offers',
+    'bus_accept_last_offer_error_after_idle',
+    'bus_map_key_change_bumps_version_and_revokes_continuation',
+    'bus_map_key_change_prunes_browsing_offer',
+    'bus_map_key_mismatch_rejects_accept_and_continue',
 )
 
 

@@ -9861,7 +9861,7 @@ end
 
 -- ================= SOLO MISSIONS: Beam.Taxi / Beam.Delivery =================
 -- Server wire protocol (ke_mission, pipe-delimited):
---   request_route|<min_dist>|<max_dist>|<ox>|<oy>|<oz>
+--   request_route|<min_dist>|<max_dist>|<ox>|<oy>|<oz>|<search_id>
 --   offers|<taxi|delivery>|<tariff>|<offer...>
 --     each offer: id|passenger|pickup_label|destination|px|py|pz|dx|dy|dz|distance_m|eta_sec|fare|urgent|weight_kg
 --     old 14-field offers (without weight_kg) are still parsed with weight 0
@@ -9877,7 +9877,7 @@ end
 --     recent: up to 10 entries separated by ';', each reason,stars,score,ts
 --   request_point (legacy) and the old 5-field offers / 7-field start are
 --   still parsed for old servers, but new traffic uses the formats above.
--- client replies: ke_mission_route <px>|<py>|<pz>|<pickup_label>|<dx>|<dy>|<dz>|<dest_label>|<distance_m>|<eta_sec>
+-- client replies: ke_mission_route <px>|<py>|<pz>|<pickup_label>|<dx>|<dy>|<dz>|<dest_label>|<distance_m>|<eta_sec>[|<search_id>]
 --                 ke_mission_accept <order_id>
 M._missionVehId = function(veh)
     if not veh then return nil end
@@ -9954,7 +9954,7 @@ M._resetMission = function(emit)
         waitLimit = 0, waitSoftLimit = 0, tripLimit = 0, loadLimit = 0,
         weightKg = 0, waitBonus = 0, timerKind = "", timeLeft = 0,
         stars = 5, score = 0, target = nil, distance_to_target = 0,
-        routeDistTarget = nil, routeDistAt = nil,
+        routeDistTarget = nil, routeDistAt = nil, routeSearchId = "",
         targetRouteX = nil, targetRouteY = nil, targetRouteZ = nil,
         doorOpenAt = nil, damage = 0, sharp = 0, penalties = "",
         lastVel = nil, arriveSent = false, arriveSentAt = nil, lastCheckAt = 0,
@@ -10417,10 +10417,13 @@ M._missionPickRoutes = function(minDist, maxDist, ox, oy, oz)
                         local dist, eta = estimateRoute(pickup, dropoff)
                         local plabel = M._missionPoiName and M._missionPoiName(pickup.x, pickup.y, pickup.z) or ""
                         local dlabel = M._missionPoiName and M._missionPoiName(dropoff.x, dropoff.y, dropoff.z) or ""
-                        pcall(TriggerServerEvent, "ke_mission_route", string.format(
+                        local payload = string.format(
                             "%.2f|%.2f|%.2f|%s|%.2f|%.2f|%.2f|%s|%.0f|%d",
                             pickup.x, pickup.y, pickup.z, plabel,
-                            dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta))
+                            dropoff.x, dropoff.y, dropoff.z, dlabel, dist, eta)
+                        local sid = M._mission and tostring(M._mission.routeSearchId or "") or ""
+                        if sid ~= "" then payload = payload .. "|" .. sid end
+                        pcall(TriggerServerEvent, "ke_mission_route", payload)
                         if M._missionRouteRemember then M._missionRouteRemember(pickup, dropoff) end
                         sent = true
                     end
@@ -10853,6 +10856,18 @@ function M.onMission(raw)
             end
         end)
     elseif kind == "request_route" then
+        local m = M._mission
+        if m then m.routeSearchId = tostring(p[7] or "") end
+        if not (m and m.active) then
+            local fmt = m and m.format or ""
+            pcall(function()
+                if guihooks and guihooks.trigger then
+                    guihooks.trigger("KunetskaMission", {
+                        active = false, browsing = true, format = fmt,
+                    })
+                end
+            end)
+        end
         M._missionPickRoutes(tonumber(p[2]) or 200, tonumber(p[3]) or 3000,
             tonumber(p[4]) or 0, tonumber(p[5]) or 0, tonumber(p[6]) or 0)
     elseif kind == "request_point" then
@@ -12911,20 +12926,34 @@ M._busSelfIntersects = function(points, closed)
     return false
 end
 
+M._busRound1 = function(v)
+    local n = tonumber(v)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return 0 end
+    return tonumber(string.format("%.1f", n)) or 0
+end
+
 M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
     local seq = {}
     local totalLimit = tonumber(maxDist) or 50000
     if totalLimit <= 0 then totalLimit = 50000 end
     if totalLimit > 100000 then totalLimit = 100000 end
+    local function normStop(st)
+        return {
+            x = M._busRound1(st.x or 0),
+            y = M._busRound1(st.y or 0),
+            z = M._busRound1(st.z or 0),
+            label = st.label,
+        }
+    end
     if reverse then
         if kind == "ring" then
-            seq[#seq + 1] = order[1]
-            for i = #order, 2, -1 do seq[#seq + 1] = order[i] end
+            seq[#seq + 1] = normStop(order[1])
+            for i = #order, 2, -1 do seq[#seq + 1] = normStop(order[i]) end
         else
-            for i = #order, 1, -1 do seq[#seq + 1] = order[i] end
+            for i = #order, 1, -1 do seq[#seq + 1] = normStop(order[i]) end
         end
     else
-        for i = 1, #order do seq[#seq + 1] = order[i] end
+        for i = 1, #order do seq[#seq + 1] = normStop(order[i]) end
     end
     local records = {}
     local total = 0
@@ -13004,6 +13033,86 @@ M._busDirLabels = function(kind, order)
     return first .. " → " .. last, last .. " → " .. first, last, first
 end
 
+M._busValidateDirection = function(kind, stopsRaw, distRaw, etaRaw, approx, maxDist)
+    local limit = tonumber(maxDist) or 50000
+    if limit <= 0 then limit = 50000 end
+    if limit > 100000 then limit = 100000 end
+    local dist = tonumber(distRaw)
+    if not dist or dist ~= dist then return false, "distance_limit" end
+    dist = M._busRound1(dist)
+    if dist < 100 or dist > limit then return false, "distance_limit" end
+    local eta = tonumber(etaRaw)
+    if not eta or eta ~= eta then return false, "eta" end
+    local recs = {}
+    for raw in tostring(stopsRaw or ""):gmatch("[^;]+") do
+        local sx, sy, sz, flags, sleg = raw:match("^([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),")
+        local nx, ny, nz, nleg = tonumber(sx), tonumber(sy), tonumber(sz), tonumber(sleg)
+        if not (sx and sy and sz and flags and sleg and nx and ny and nz and nleg) then
+            return false, "stop_fields"
+        end
+        recs[#recs + 1] = {
+            x = M._busRound1(nx), y = M._busRound1(ny), z = M._busRound1(nz),
+            flags = tostring(flags):lower(), leg = nleg,
+        }
+    end
+    if #recs < 2 then return false, "stops_count" end
+    if kind == "ring" then
+        if (#recs - 1) < 3 then return false, "stops_count" end
+    end
+    local sumLegs = 0
+    for i = 1, #recs do
+        local r = recs[i]
+        if i == 1 then
+            if math.abs(r.leg) > 0.01 then return false, "legs" end
+            r.leg = 0
+        else
+            r.leg = M._busRound1(r.leg)
+            if r.leg <= 0 or r.leg > limit then return false, "legs" end
+        end
+        local expected = "m"
+        if i == 1 then expected = "s" elseif i == #recs then expected = "f" end
+        if r.flags ~= expected then return false, "stop_flags" end
+        sumLegs = sumLegs + r.leg
+    end
+    if sumLegs <= 0 or sumLegs ~= dist then return false, "distance_sum" end
+    local etaLo = math.max(30, math.ceil(dist / 40))
+    local etaHi = math.min(14400, math.ceil(dist / 3) + 30)
+    if eta < etaLo or eta > etaHi then return false, "eta" end
+    local uniqueCount = #recs
+    if kind == "ring" then
+        uniqueCount = #recs - 1
+        local first, last = recs[1], recs[#recs]
+        if math.abs(first.x - last.x) > 2 or math.abs(first.y - last.y) > 2
+            or math.abs(first.z - last.z) > 2 then
+            return false, "ring_closed"
+        end
+    end
+    for i = 2, #recs do
+        local r = recs[i]
+        local p = recs[i - 1]
+        local dx, dy, dz = r.x - p.x, r.y - p.y, r.z - p.z
+        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if straight <= 0 then return false, "leg_geometry" end
+        local minLeg = straight * 0.9 - 5
+        local maxLeg = math.max(straight * 4.0, straight + 500)
+        if r.leg < minLeg or r.leg > maxLeg then return false, "leg_geometry" end
+        if approx == 1 then
+            if math.abs(r.leg - straight * 1.3) > math.max(20, straight * 0.35) then
+                return false, "approx_mismatch"
+            end
+        end
+    end
+    for i = 1, uniqueCount do
+        for j = i + 1, uniqueCount do
+            local dx, dy = recs[i].x - recs[j].x, recs[i].y - recs[j].y
+            if math.sqrt(dx * dx + dy * dy) < 60 then
+                return false, "dup_stops"
+            end
+        end
+    end
+    return true, ""
+end
+
 M._busTryBuildRoute = function(kind, order, mode, maxDist)
     if #order < 2 then return nil, "short" end
     if kind == "ring" and #order < 3 then return nil, "short" end
@@ -13014,13 +13123,19 @@ M._busTryBuildRoute = function(kind, order, mode, maxDist)
     if not okA then return nil, whyA end
     local recB, distB, etaB, okB, whyB = M._busBuildDirection(kind, order, true, mode, maxDist)
     if not okB then return nil, whyB end
+    local stopsA, stopsB = M._busStopsString(recA), M._busStopsString(recB)
+    local approx = (mode == "poi") and 1 or 0
+    local validA, whyVA = M._busValidateDirection(kind, stopsA, distA, etaA, approx, maxDist)
+    if not validA then return nil, whyVA end
+    local validB, whyVB = M._busValidateDirection(kind, stopsB, distB, etaB, approx, maxDist)
+    if not validB then return nil, whyVB end
     local dirA, dirB, termA, termB = M._busDirLabels(kind, order)
     return {
         kind = kind,
         mode = mode,
-        approx = (mode == "poi") and 1 or 0,
-        stopsA = M._busStopsString(recA),
-        stopsB = M._busStopsString(recB),
+        approx = approx,
+        stopsA = stopsA,
+        stopsB = stopsB,
         distA = distA, etaA = etaA,
         distB = distB, etaB = etaB,
         dirA = dirA, dirB = dirB,
@@ -13432,7 +13547,7 @@ M._busTick = function(dt)
                 if not b.approx and M._missionRouteBetween then
                     d, planned = M._missionRouteBetween(
                         { x = pos.x, y = pos.y, z = pos.z or 0 },
-                        { x = stop.x, y = stop.y, z = stop.z or 0 }, 4.0)
+                        { x = stop.x, y = stop.y, z = stop.z or 0 }, 4.0, M._busRouteMaxM)
                 end
                 if type(d) ~= "number" or d ~= d or not planned then
                     d = straight2d * 1.3

@@ -710,7 +710,7 @@ class MissionConfigApiTests(unittest.TestCase):
         self.assertIn('bus_route_max_km=80', lines)
         self.assertIn('offer_timeout=61', lines)
 
-        for value in ('101', '0'):
+        for value, expected in (('101', '100'), ('0', '1'), ('150', '100')):
             with open(self.config_path, 'w', encoding='utf-8') as handle:
                 handle.write('taxi_classes=passenger\n'
                              'bus_route_max_km=' + value + '\n'
@@ -720,9 +720,45 @@ class MissionConfigApiTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.get_json())
             with open(self.config_path, encoding='utf-8') as handle:
                 lines = handle.read().splitlines()
-            self.assertNotIn('bus_route_max_km=' + value, lines)
-            self.assertFalse(any(line.startswith('bus_route_max_km=') for line in lines))
+            self.assertIn('bus_route_max_km=' + expected, lines)
+            self.assertEqual(1, sum(1 for line in lines
+                                    if line.startswith('bus_route_max_km=')))
             self.assertIn('bus_base=333', lines)
+
+    def test_save_clamps_bus_int_values_like_server(self):
+        with open(self.config_path, 'w', encoding='utf-8') as handle:
+            handle.write('taxi_classes=passenger\n'
+                         'bus_base=333\n'
+                         'bus_base=oops\n'
+                         'bus_route_max_km=150\n'
+                         'bus_stop_radius=12.9\n'
+                         'bus_capacity_max=999\n'
+                         'bus_stops_min=1\n'
+                         'bus_per_km=nan\n')
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'offer_timeout': 61})
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertIn('bus_base=333', lines)
+        self.assertNotIn('bus_base=oops', lines)
+        self.assertEqual(1, sum(1 for line in lines if line.startswith('bus_base=')))
+        self.assertIn('bus_route_max_km=100', lines)
+        self.assertIn('bus_stop_radius=12', lines)
+        self.assertIn('bus_capacity_max=80', lines)
+        self.assertIn('bus_stops_min=2', lines)
+        self.assertFalse(any(line.startswith('bus_per_km=') for line in lines))
+        self.assertEqual(1, sum(1 for line in lines
+                                if line.startswith('bus_route_max_km=')))
+
+        # Repeated save keeps normalized values stable.
+        self.client.post('/api/p0/missions/config', json={'offer_timeout': 62})
+        with open(self.config_path, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertIn('bus_base=333', lines)
+        self.assertIn('bus_route_max_km=100', lines)
+        self.assertEqual(1, sum(1 for line in lines
+                                if line.startswith('bus_route_max_km=')))
 
     def test_permissions_and_broken_file_fallback(self):
         anonymous = dashboard.app.test_client()

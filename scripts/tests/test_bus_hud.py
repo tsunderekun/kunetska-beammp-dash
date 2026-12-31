@@ -1043,7 +1043,7 @@ globalThis.clearTimeout = savedClearTimeout
         for marker in (
             '<template v-if="modulesMissions && offersOpen && offersList.length > 0">',
             '<template v-else-if="modulesMissions && missionActive">',
-            '<div v-if="modulesMissions && !missionBrowsing" class="kl-work-actions">',
+            '<div v-if="modulesMissions && workActionsVisible" class="kl-work-actions">',
             '<p v-if="missionActionError" class="km-action-error" role="status">',
             'class="km-radio"', "startMission('taxi')", "startMission('delivery')",
             'class="kl-work-tile kl-work-tile--taxi"', 'class="kl-work-tile kl-work-tile--delivery"',

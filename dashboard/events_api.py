@@ -1758,26 +1758,35 @@ _MISSION_BUS_INT_RANGES = {
 }
 
 
-def _mission_bus_line_valid(key, value):
-    """Match KE.mission.loadConfig validation for known bus_* keys."""
+def _mission_bus_line_value(key, value):
+    """Canonical value for a bus_* line, matching KE.mission.loadConfig.
+
+    Known int keys are clamped to their server range and floored like
+    boundedNumber(..., true); invalid values return None.
+    """
     if key in _MISSION_BUS_INT_RANGES:
         raw = value.strip()
-        if not raw:
-            return False
+        if not raw or '_' in raw:
+            return None
         try:
             number = float(raw)
         except (TypeError, ValueError, OverflowError):
-            return False
-        if number != number:
-            return False
+            return None
+        if not math.isfinite(number):
+            return None
         low, high = _MISSION_BUS_INT_RANGES[key]
-        return low <= number <= high
+        if number < low:
+            number = low
+        elif number > high:
+            number = high
+        return str(int(math.floor(number)))
     if key == 'bus_classes':
         for token in value.split(','):
             if token.strip().lower() in EVENTS_CLASS_LABELS:
-                return True
-        return False
-    return bool(value.strip())
+                return value.strip()
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 def _mission_bus_lines():
@@ -1796,9 +1805,10 @@ def _mission_bus_lines():
         key = key.strip()
         if not _MISSION_BUS_KEY_RE.match(key):
             continue
-        if not _mission_bus_line_valid(key, value):
+        normalized = _mission_bus_line_value(key, value)
+        if normalized is None:
             continue
-        bus[key] = key + '=' + value.strip()
+        bus[key] = key + '=' + normalized
     return list(bus.values())
 
 

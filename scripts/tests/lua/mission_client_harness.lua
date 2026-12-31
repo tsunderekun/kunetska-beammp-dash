@@ -238,6 +238,23 @@ local function makeMissionPlanner()
       else
         self.path = { { pos = vec(0, 0, 0) }, { pos = vec(1, 0, 0) } }
       end
+    elseif missionPlannerMode == "ratio_edge" then
+      local half = (4 * straight - 0.1) / 2
+      local lateral = math.sqrt(math.max(0, half * half - (straight / 2) ^ 2))
+      local mx = (a.x + b.x) / 2 - dy / len * lateral
+      local my = (a.y + b.y) / 2 + dx / len * lateral
+      self.path = {
+        { pos = vec(a.x, a.y, a.z) },
+        { pos = vec(mx, my, a.z) },
+        { pos = vec(b.x, b.y, b.z) },
+      }
+    elseif missionPlannerMode == "inset" then
+      local inset = math.min(2.5, straight / 4)
+      local ux, uy = dx / len, dy / len
+      self.path = {
+        { pos = vec(a.x + ux * inset, a.y + uy * inset, a.z) },
+        { pos = vec(b.x - ux * inset, b.y - uy * inset, b.z) },
+      }
     elseif missionPlannerMode == "short_forward" then
       self.path = { { pos = vec(11, 0, 0) }, { pos = vec(31, 0, 0) } }
     elseif missionPlannerMode == "short_reverse" then
@@ -935,6 +952,93 @@ do
   report("route_attempts_diversify_avoid_then_open",
     attemptPatternOk and attemptRoutes == 3,
     table.concat(avoidLog, ",") .. " routes=" .. tostring(attemptRoutes))
+
+  resetState()
+  sent = {}
+  M.onMission("request_route|200|3000|100|200|5|r7")
+  local sr7 = sentData("ke_mission_route")
+  local sr7Ok = #sr7 == 3
+  for _, raw in ipairs(sr7) do
+    local parts = split(raw)
+    if #parts ~= 11 or parts[11] ~= "r7" then sr7Ok = false end
+  end
+  sent = {}
+  M._missionRouteMemory = { pairs = {}, points = {} }
+  M.onMission("request_route|200|3000|100|200|5")
+  local srLegacy = sentData("ke_mission_route")
+  local legacyOk = #srLegacy == 3
+  for _, raw in ipairs(srLegacy) do
+    if #split(raw) ~= 10 then legacyOk = false end
+  end
+  sent = {}
+  M._missionRouteMemory = { pairs = {}, points = {} }
+  M.onMission("request_route|200|3000|100|200|5|r8")
+  local sr8 = sentData("ke_mission_route")
+  local sr8Ok = #sr8 == 3
+  for _, raw in ipairs(sr8) do
+    local parts = split(raw)
+    if #parts ~= 11 or parts[11] ~= "r8" then sr8Ok = false end
+  end
+  sent = {}
+  M._missionRouteMemory = { pairs = {}, points = {} }
+  M.onMission("request_route|200|3000|100|200|5|")
+  local srEmpty = sentData("ke_mission_route")
+  local emptyOk = #srEmpty == 3 and M._mission.routeSearchId == ""
+  for _, raw in ipairs(srEmpty) do
+    if #split(raw) ~= 10 then emptyOk = false end
+  end
+  report("mission_route_search_id_echoed",
+    sr7Ok and legacyOk and sr8Ok and emptyOk,
+    "r7=" .. tostring(#sr7) .. ":" .. tostring(sr7[1])
+      .. " legacy=" .. tostring(#srLegacy) .. ":" .. tostring(srLegacy[1])
+      .. " r8=" .. tostring(#sr8) .. ":" .. tostring(sr8[1])
+      .. " empty=" .. tostring(#srEmpty) .. ":" .. tostring(M._mission.routeSearchId))
+
+  resetState()
+  vehicle = makeVehicle({ x = 1000, y = 2000, z = 5 })
+  setMissionPlanner("detour")
+  M.onMission("abandoned|idle")
+  local idleRouteEvent = lastGui("KunetskaMission")
+  guiEvents = {}
+  sent = {}
+  M._missionRouteMemory = { pairs = {}, points = {} }
+  M.onMission("request_route|200|3000|100|200|5|r9")
+  local browseEv = lastGui("KunetskaMission")
+  local r9Routes = sentData("ke_mission_route")
+  local browseRestoreOk = idleRouteEvent ~= nil and idleRouteEvent.cleared == true
+    and browseEv ~= nil and browseEv.active == false
+    and browseEv.browsing == true and browseEv.cleared ~= true
+    and browseEv.abandoned == nil and browseEv.ended == nil
+    and M._mission.active == false
+    and #r9Routes == 3 and split(r9Routes[1])[11] == "r9"
+  guiEvents = {}
+  M._missionRouteMemory = { pairs = {}, points = {} }
+  M.onMission("request_route|200|3000|100|200|5")
+  local legacyEv = lastGui("KunetskaMission")
+  local legacyBrowseOk = legacyEv ~= nil and legacyEv.active == false
+    and legacyEv.browsing == true
+  guiEvents = {}
+  M.onMission("offers|delivery|cargo|77|Cargo A|Start|End|1000|0|0|500|100|50|1000|120|420|0|850")
+  local offerEv = lastGui("KunetskaMissionOffers")
+  local offersAfterBrowseOk = offerEv ~= nil and offerEv.format == "delivery"
+    and #(offerEv.offers or {}) == 1
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5|750|200|5|End|1100|95|456|1|47|67")
+  guiEvents = {}
+  sent = {}
+  M.onMission("request_route|200|3000|100|200|5|r10")
+  local activeEv = lastGui("KunetskaMission")
+  local activeUntouched = M._mission.active == true
+    and M._mission.passenger == "Anna"
+    and (activeEv == nil or activeEv.browsing ~= true)
+  report("mission_request_route_restores_hud_browsing",
+    browseRestoreOk and legacyBrowseOk and offersAfterBrowseOk and activeUntouched,
+    "idle=" .. tostring(idleRouteEvent and idleRouteEvent.cleared)
+      .. " browse=" .. tostring(browseEv and browseEv.browsing)
+      .. " legacy=" .. tostring(legacyEv and legacyEv.browsing)
+      .. " offers=" .. tostring(offerEv and offerEv.format)
+      .. " active=" .. tostring(activeUntouched))
 
   resetState()
   vehicle = makeVehicle({ x = 1000, y = 2000, z = 5 })
@@ -2682,9 +2786,9 @@ do
     and approx(tonumber(linearB[4][2]) or -1, tonumber(linearA[1][2]) or -2)
     and sumLegs(linearA) == (tonumber(linearParts[4]) or -1)
     and sumLegs(linearB) == (tonumber(linearParts[8]) or -1)
-    and (tonumber(linearParts[5]) or 0) == math.max(30, math.min(3600,
+    and (tonumber(linearParts[5]) or 0) == math.max(30, math.min(14400,
       math.floor((tonumber(linearParts[4]) or 0) / 10 + 0.5)))
-    and (tonumber(linearParts[9]) or 0) == math.max(30, math.min(3600,
+    and (tonumber(linearParts[9]) or 0) == math.max(30, math.min(14400,
       math.floor((tonumber(linearParts[8]) or 0) / 10 + 0.5)))
     and (linearParts[6] or ""):find("Больница", 1, true) ~= nil
     and (linearParts[6] or ""):find("Склад bad X", 1, true) ~= nil
@@ -2755,7 +2859,7 @@ do
     and approx(tonumber(gLinA[1][1]) or -1, 0) and approx(tonumber(gLinA[1][2]) or -1, 0)
     and sumLegs(gLinA) == (tonumber(gLin[4]) or -1)
     and sumLegs(gLinB) == (tonumber(gLin[8]) or -1)
-    and (tonumber(gLin[5]) or 0) == math.max(30, math.min(3600,
+    and (tonumber(gLin[5]) or 0) == math.max(30, math.min(14400,
       math.floor((tonumber(gLin[4]) or 0) / 12 + 0.5)))
     and approx(tonumber(gLinB[1][1]) or -1, tonumber(gLinA[4][1]) or -2)
     and approx(tonumber(gLinB[4][1]) or -1, tonumber(gLinA[1][1]) or -2)
@@ -3195,7 +3299,7 @@ do
     return { markerInfo = { bigmapMarker = { pos = { x = x, y = y, z = z or 0 } } } }
   end
 
-  local function validBusRoute(payload)
+  local function validBusRoute(payload, maxDist)
     local parts = split(payload or "")
     if #parts < 10 then return false, "fields=" .. #parts end
     local kind, approxFlag = parts[1], parts[2]
@@ -3205,67 +3309,101 @@ do
     end
     if not busDirectionLabelsOk(parts[3], parts[7]) then return false, "dir" end
     if parts[6] == "" or parts[10] == "" then return false, "stops_empty" end
-    local distA, etaA = tonumber(parts[4]) or 0, tonumber(parts[5]) or 0
-    local distB, etaB = tonumber(parts[8]) or 0, tonumber(parts[9]) or 0
-    if distA <= 0 or distB <= 0 then
-      return false, "dist=" .. tostring(distA) .. "/" .. tostring(distB)
+    local limit = tonumber(maxDist) or 100000
+    local function round1(v)
+      local n = tonumber(v)
+      if not n then return nil end
+      return tonumber(string.format("%.1f", n))
     end
-    if etaA <= 0 or etaB <= 0 then
-      return false, "eta=" .. tostring(etaA) .. "/" .. tostring(etaB)
-    end
-    local recA = busStopRecords(parts[6])
-    local recB = busStopRecords(parts[10])
-    if #recA < 2 or #recB < 2 then
-      return false, "recs=" .. tostring(#recA) .. "/" .. tostring(#recB)
-    end
-    local function flagsOk(recs)
-      if recs[1][4] ~= "s" or recs[#recs][4] ~= "f" then return false end
-      if kind == "ring" and (recs[1][1] ~= recs[#recs][1]
-          or recs[1][2] ~= recs[#recs][2]) then
-        return false
+    local function parseDir(raw, distRaw, etaRaw)
+      local dist = round1(distRaw)
+      local eta = tonumber(etaRaw)
+      if not dist or not eta then return nil, "num" end
+      if dist < 100 or dist > limit then return nil, "distance_limit" end
+      local recs = busStopRecords(raw)
+      if #recs < 2 then return nil, "stops_count" end
+      if kind == "ring" and (#recs - 1) < 3 then return nil, "stops_count" end
+      local parsed = {}
+      local sum = 0
+      for i, rec in ipairs(recs) do
+        local x, y, z = round1(rec[1]), round1(rec[2]), round1(rec[3])
+        local leg = round1(rec[5])
+        if not (x and y and z and leg) then return nil, "stop_values" end
+        if i == 1 then
+          if math.abs(leg) > 0.01 then return nil, "legs" end
+          leg = 0
+        else
+          if leg <= 0 or leg > limit then return nil, "legs" end
+        end
+        local flags = tostring(rec[4] or ""):lower()
+        local expected = "m"
+        if i == 1 then expected = "s" elseif i == #recs then expected = "f" end
+        if flags ~= expected then return nil, "stop_flags" end
+        parsed[i] = { x = x, y = y, z = z, flags = flags, leg = leg }
+        sum = sum + leg
       end
-      for i = 2, #recs - 1 do
-        if recs[i][4] ~= "m" then return false end
+      if sum <= 0 or math.abs(dist - sum) > 1 then return nil, "distance_sum" end
+      local lo = math.max(30, math.ceil(dist / 40))
+      local hi = math.min(14400, math.ceil(dist / 3) + 30)
+      if eta < lo or eta > hi then return nil, "eta_range" end
+      local div = (approxFlag == "1") and 10 or 12
+      local expectedEta = math.floor(sum / div + 0.5)
+      if expectedEta < 30 then expectedEta = 30 end
+      if expectedEta > 14400 then expectedEta = 14400 end
+      if eta ~= expectedEta then
+        return nil, "eta_calc=" .. tostring(eta) .. "/" .. tostring(expectedEta)
       end
-      return true
+      local unique = #parsed
+      if kind == "ring" then
+        unique = #parsed - 1
+        local first, last = parsed[1], parsed[#parsed]
+        if math.abs(first.x - last.x) > 2 or math.abs(first.y - last.y) > 2
+            or math.abs(first.z - last.z) > 2 then
+          return nil, "ring_closed"
+        end
+      end
+      for i = 2, #parsed do
+        local p, r = parsed[i - 1], parsed[i]
+        local dx, dy, dz = r.x - p.x, r.y - p.y, r.z - p.z
+        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if straight <= 0 then return nil, "leg_geometry" end
+        if r.leg < straight * 0.9 - 5
+            or r.leg > math.max(straight * 4.0, straight + 500) then
+          return nil, "leg_geometry"
+        end
+        if approxFlag == "1" then
+          if math.abs(r.leg - straight * 1.3) > math.max(20, straight * 0.35) then
+            return nil, "approx_mismatch"
+          end
+        end
+      end
+      for i = 1, unique do
+        for j = i + 1, unique do
+          local dx, dy = parsed[i].x - parsed[j].x, parsed[i].y - parsed[j].y
+          if math.sqrt(dx * dx + dy * dy) < 60 then return nil, "dup_stops" end
+        end
+      end
+      return parsed
     end
-    if not flagsOk(recA) or not flagsOk(recB) then return false, "flags" end
-    if math.abs(sumLegs(recA) - distA) > 1 or math.abs(sumLegs(recB) - distB) > 1 then
-      return false, "leg_sum"
-    end
-    local div = (approxFlag == "1") and 10 or 12
-    local function etaFor(dist)
-      local eta = math.floor(dist / div + 0.5)
-      if eta < 30 then eta = 30 end
-      if eta > 14400 then eta = 14400 end
-      return eta
-    end
-    if etaA ~= etaFor(distA) or etaB ~= etaFor(distB) then
-      return false, "eta_calc=" .. tostring(etaA) .. "/" .. tostring(etaFor(distA))
-        .. "|" .. tostring(etaB) .. "/" .. tostring(etaFor(distB))
-    end
+    local recA, whyA = parseDir(parts[6], parts[4], parts[5])
+    if not recA then return false, "dirA_" .. tostring(whyA) end
+    local recB, whyB = parseDir(parts[10], parts[8], parts[9])
+    if not recB then return false, "dirB_" .. tostring(whyB) end
     if #recA ~= #recB then return false, "rec_len" end
-    if kind == "linear" then
-      for i = 1, #recA do
-        local a, b = recA[i], recB[#recB - i + 1]
-        if a[1] ~= b[1] or a[2] ~= b[2] then return false, "not_reversed" end
-      end
-    else
-      if recA[1][1] ~= recB[1][1] or recA[1][2] ~= recB[1][2] then
-        return false, "ring_anchor"
-      end
-      if #recA > 2 then
-        local a2, b2 = recA[2], recB[#recB - 1]
-        if a2[1] ~= b2[1] or a2[2] ~= b2[2] then return false, "ring_reverse" end
+    for i = 1, #recA do
+      local a, b = recA[i], recB[#recB - i + 1]
+      if math.abs(a.x - b.x) > 2 or math.abs(a.y - b.y) > 2
+          or math.abs(a.z - b.z) > 2 then
+        return false, "directions"
       end
     end
-    return true, kind .. ":" .. tostring(distA)
+    return true, kind .. ":" .. tostring(parts[4])
   end
 
-  local function allBusRoutesValid(routes)
+  local function allBusRoutesValid(routes, maxDist)
     if #routes == 0 then return false, "no_routes" end
     for i, payload in ipairs(routes) do
-      local ok, why = validBusRoute(payload)
+      local ok, why = validBusRoute(payload, maxDist)
       if not ok then return false, "route" .. tostring(i) .. ":" .. tostring(why) end
     end
     return true, ""
@@ -4993,6 +5131,120 @@ do
     "routes=" .. tostring(#poolRoutes) .. " valid=" .. tostring(poolValid)
       .. ":" .. tostring(poolWhy) .. " stops=" .. tostring(#poolRecs)
       .. " fail=" .. table.concat(poolFails, ","))
+  end
+
+  do
+  -- 9.43e rounded graph route rejected before sending
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("ratio_edge")
+  mapData.nodes = {
+    e1 = { pos = { x = 0, y = 0, z = 0 }, links = { e2 = { drivability = 1 } } },
+    e2 = { pos = { x = 200.2, y = 0, z = 0 }, links = { e1 = { drivability = 1 } } },
+  }
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return { busPoi(0, 0, "A"), busPoi(200.2, 0, "B") }
+    end,
+  }
+  local directLine, directWhy = M._busTryBuildRoute("linear", {
+    { x = 0, y = 0, z = 0, label = "A" },
+    { x = 200.2, y = 0, z = 0, label = "B" },
+  }, "graph", 5000)
+  sent = {}
+  M.onMission("bus_request|2|2|5000")
+  local edgeRoutes = sentData("ke_bus_route")
+  local edgeFails = sentData("ke_bus_route_failed")
+  local edgeOk = directLine == nil and directWhy == "leg_geometry"
+    and #edgeRoutes == 0 and #edgeFails == 1
+    and edgeFails[1] == "route_failed|leg_geometry"
+    and M._bus.error and M._bus.error.code == "route_failed"
+  report("bus_route_rounded_geometry_not_sent", edgeOk,
+    "direct=" .. tostring(directWhy) .. " routes=" .. tostring(#edgeRoutes)
+      .. " fails=" .. table.concat(edgeFails, ","))
+  end
+
+  do
+  -- 9.43f short rounded graph leg below 100 rejected or replaced by valid route
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("inset")
+  local shortPts = { { 0, 0, "A" }, { 100, 0, "B" }, { 100, 400, "C" } }
+  local shortNodes = {}
+  for i, p in ipairs(shortPts) do
+    shortNodes["s" .. i] = { pos = { x = p[1], y = p[2], z = 0 }, links = {} }
+  end
+  for i = 1, #shortPts do
+    for j = 1, #shortPts do
+      if i ~= j then shortNodes["s" .. i].links["s" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = shortNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local out = {}
+      for i = 1, 2 do
+        local p = shortPts[i]
+        out[#out + 1] = busPoi(p[1], p[2], p[3])
+      end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|2|2|5000")
+  local shortRoutes = sentData("ke_bus_route")
+  local shortFails = sentData("ke_bus_route_failed")
+  local shortRejectOk = #shortRoutes == 0 and #shortFails == 1
+    and shortFails[1] == "route_failed|distance_limit"
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local out = {}
+      for _, p in ipairs(shortPts) do out[#out + 1] = busPoi(p[1], p[2], p[3]) end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|3|5000")
+  local altRoutes = sentData("ke_bus_route")
+  local altFails = sentData("ke_bus_route_failed")
+  local altValid, altWhy = allBusRoutesValid(altRoutes, 5000)
+  local altParts = altRoutes[1] and split(altRoutes[1]) or {}
+  local altRecs = busStopRecords(altParts[6])
+  local altOk = #altFails == 0 and #altRoutes >= 1 and altValid
+    and #altRecs == 3 and (tonumber(altParts[4]) or 0) >= 100
+  report("bus_route_short_distance_rejected_or_replaced",
+    shortRejectOk and altOk,
+    "short=" .. tostring(shortRejectOk) .. ":" .. table.concat(shortFails, ",")
+      .. " alt=" .. tostring(altOk) .. ":" .. tostring(altValid)
+      .. ":" .. tostring(altWhy) .. " routes=" .. tostring(#altRoutes)
+      .. " fails=" .. table.concat(altFails, ","))
+  end
+
+  do
+  -- 9.43g bus HUD distance_next uses long route limit over 15 km
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  M.onMission("bus_start|T|L|1|linear|0|A → B|B|2|30000|100|100|0|0,0,0,s,0,A;30000,0,0,f,30000,B")
+  M.onMission("bus_state|T|1|to_stop|2|2|pa|0|20|0|wait|20|30|5|0||0|closed|0|0")
+  fakeClock = 101
+  M._busTick(0.1)
+  local farSnap = lastGui("KunetskaMissionBus")
+  local farOk = farSnap and farSnap.distance_next_m == 30000
+    and approx(M._bus.distanceNext, 30000)
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  M.onMission("bus_start|T|L|1|linear|0|A → B|B|2|500|100|100|0|0,0,0,s,0,A;500,0,0,f,500,B")
+  M.onMission("bus_state|T|1|to_stop|2|2|pa|0|20|0|wait|20|30|5|0||0|closed|0|0")
+  fakeClock = 201
+  M._busTick(0.1)
+  local shortSnap = lastGui("KunetskaMissionBus")
+  local shortOk = shortSnap and shortSnap.distance_next_m == 500
+    and approx(M._bus.distanceNext, 500)
+  report("bus_tick_hud_distance_beyond_15km", farOk and shortOk,
+    "far=" .. tostring(farSnap and farSnap.distance_next_m)
+      .. "/" .. tostring(M._bus.distanceNext) .. " short=" .. tostring(shortOk))
   end
 
   do
