@@ -5535,6 +5535,330 @@ end
   os.remove(ackPath)
 end)()
 
+-- =====================================================================
+-- 8. SEPARATE PICKUP AND TRANSPORT TIMERS
+-- =====================================================================
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("waiting_pay_per_sec=0\npickup_late_fee=0\n")
+  events = {}
+  local acceptTime = os.time()
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 60 })
+  math.random = realR
+  advance(25)
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local arriveM = state_ref().missions[0]
+  local transportNotStarted = arriveM ~= nil and arriveM.stage == "loading"
+    and arriveM.trip_deadline == nil and arriveM.transport_finished_at == nil
+  ke_onMissionDoor(0, "open")
+  advance(40)
+  ke_onMissionDoor(0, "close")
+  local loadedEv = last_event_for(0, "loaded|")
+  local loadedParts = split_payload(loadedEv)
+  local loadedM = state_ref().missions[0]
+  local loadedTime = os.time()
+  local fullLimitOk = loadedM ~= nil and loadedM.stage == "to_dropoff"
+    and loadedTime > acceptTime + (sp and sp.trip_limit or 0)
+    and loadedM.trip_limit == sp.trip_limit
+    and loadedM.trip_deadline == loadedTime + sp.trip_limit
+    and tonumber(loadedParts[6]) == sp.trip_limit
+    and loadedM.transport_finished_at == nil
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local arrivalTime = os.time()
+  local dropM = state_ref().missions[0]
+  local arrivalOk = dropM ~= nil and dropM.stage == "unloading"
+    and dropM.transport_finished_at == arrivalTime
+    and dropM.trip_deadline == loadedTime + sp.trip_limit
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local expectedScore = math.floor((tonumber(dropM and dropM.fare_base) or 0)
+    * 1.15 * (KE.const.MISSION_STAR_MULT[5] or 0))
+  report("arrival_and_loading_not_in_transport_budget",
+    transportNotStarted and fullLimitOk and arrivalOk
+      and endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
+      and tonumber(ep[2]) == expectedScore and tonumber(ep[3]) == 5
+      and ep[7] == "",
+    "notStarted=" .. tostring(transportNotStarted) .. " full=" .. tostring(fullLimitOk)
+      .. " arrival=" .. tostring(arrivalOk) .. " end=" .. tostring(endEv and endEv.data)
+      .. " exp=" .. tostring(expectedScore))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("waiting_pay_per_sec=0\nloading_timeout=45\npickup_late_fee=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local loadedM = state_ref().missions[0]
+  local tripDeadline = loadedM and loadedM.trip_deadline
+  advance(88)
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local arrivalTime = os.time()
+  local dropM = state_ref().missions[0]
+  local arrivalOk = dropM ~= nil and dropM.stage == "unloading"
+    and dropM.transport_finished_at == arrivalTime
+    and tripDeadline - arrivalTime == 12
+  ke_onMissionDoor(0, "open")
+  advance(30)
+  local closeTime = os.time()
+  local delayPastDeadline = closeTime > tripDeadline
+    and closeTime <= (tonumber(dropM and dropM.load_deadline) or 0)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local factor = 1 + math.min(0.15, (12 / sp.trip_limit) * 0.3)
+  local expectedScore = math.floor((tonumber(dropM and dropM.fare_base) or 0)
+    * factor * (KE.const.MISSION_STAR_MULT[5] or 0))
+  report("unloading_time_not_in_transport_time",
+    arrivalOk and delayPastDeadline and endEv ~= nil and ep[1] == "end"
+      and ep[6] == "completed" and tonumber(ep[3]) == 5
+      and tonumber(ep[2]) == expectedScore and ep[7] == "",
+    "arrival=" .. tostring(arrivalOk) .. " past=" .. tostring(delayPastDeadline)
+      .. " end=" .. tostring(endEv and endEv.data) .. " exp=" .. tostring(expectedScore))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("waiting_pay_per_sec=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 60 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  advance(70)
+  events = {}
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local arrivalTime = os.time()
+  local dropM = state_ref().missions[0]
+  local arrivalOk = dropM ~= nil and dropM.stage == "unloading"
+    and dropM.transport_finished_at == arrivalTime
+    and arrivalTime - (tonumber(dropM.trip_deadline) or 0) == 10
+  local arrivalStateEv = last_event_for(0, "state|")
+  local asp = split_payload(arrivalStateEv)
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local expectedScore = math.floor((tonumber(dropM and dropM.fare_base) or 0)
+    * 0.9 * (KE.const.MISSION_STAR_MULT[4] or 0))
+  local statePreviewOk = arrivalStateEv ~= nil and asp[1] == "state"
+    and tonumber(asp[2]) == 4 and tonumber(asp[3]) == expectedScore
+    and endEv ~= nil and tonumber(ep[3]) == tonumber(asp[2])
+    and tonumber(ep[2]) == tonumber(asp[3])
+  report("late_transport_penalises_on_arrival",
+    arrivalOk and statePreviewOk and endEv ~= nil and ep[1] == "end"
+      and ep[6] == "completed" and tonumber(ep[3]) == 4
+      and tonumber(ep[2]) == expectedScore and ep[7] == "",
+    "arrival=" .. tostring(arrivalOk) .. " state=" .. tostring(arrivalStateEv and arrivalStateEv.data)
+      .. " end=" .. tostring(endEv and endEv.data) .. " exp=" .. tostring(expectedScore))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\nwaiting_pay_per_sec=0\nloading_timeout=45\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  KE.mission.addRoute({
+    pickup = { x = 500, y = 200, z = 5 }, pickup_label = "ViaP",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 200, eta = 60, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local qp = split_payload(last_event_for(0, "route_query|"))
+  math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|3000|1800|1")
+  end
+  local loadedM = state_ref().missions[0]
+  local tripDeadlineBefore = loadedM and loadedM.trip_deadline
+  local tripLimitBefore = loadedM and loadedM.trip_limit
+  local loadedOk = loadedM ~= nil and loadedM.stage == "to_dropoff"
+    and type(loadedM.legs) == "table" and #loadedM.legs == 2
+    and loadedM.leg_index == 1 and loadedM.transport_finished_at == nil
+  advance(5)
+  set_vehicle(0, 500, 200, 5)
+  ke_onMissionArrive(0, "500.0|200.0|5.0")
+  local viaM = state_ref().missions[0]
+  local viaOk = viaM ~= nil and viaM.stage == "unloading" and viaM.leg_index == 1
+    and viaM.transport_finished_at == nil
+    and viaM.trip_deadline == tripDeadlineBefore and viaM.trip_limit == tripLimitBefore
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local afterLeg = state_ref().missions[0]
+  local legOk = afterLeg ~= nil and afterLeg.stage == "to_dropoff"
+    and afterLeg.leg_index == 2 and afterLeg.transport_finished_at == nil
+    and afterLeg.trip_deadline == tripDeadlineBefore and afterLeg.trip_limit == tripLimitBefore
+  local finalArriveTime = (tonumber(tripDeadlineBefore) or 0) - 10
+  advance(finalArriveTime - os.time())
+  set_vehicle(0, 700, 200, 5)
+  ke_onMissionArrive(0, "700.0|200.0|5.0")
+  local finalM = state_ref().missions[0]
+  local finalOk = finalM ~= nil and finalM.stage == "unloading" and finalM.leg_index == 2
+    and finalM.transport_finished_at == finalArriveTime
+    and finalM.trip_deadline == tripDeadlineBefore
+  ke_onMissionDoor(0, "open")
+  advance(25)
+  local closeTime = os.time()
+  local closePastOk = closeTime > tripDeadlineBefore
+    and closeTime <= (tonumber(finalM and finalM.load_deadline) or 0)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local factor = 1 + math.min(0.15, (10 / (tripLimitBefore or 1)) * 0.3)
+  local expectedScore = math.floor((tonumber(finalM and finalM.fare_base) or 0)
+    * factor * (KE.const.MISSION_STAR_MULT[5] or 0))
+  report("multi_stop_transport_timer_fixed_on_final_arrival",
+    loadedOk and viaOk and legOk and finalOk and closePastOk
+      and endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
+      and tonumber(ep[3]) == 5 and tonumber(ep[2]) == expectedScore and ep[7] == "",
+    "loaded=" .. tostring(loadedOk) .. " via=" .. tostring(viaOk)
+      .. " leg=" .. tostring(legOk) .. " final=" .. tostring(finalOk)
+      .. " past=" .. tostring(closePastOk) .. " end=" .. tostring(endEv and endEv.data)
+      .. " exp=" .. tostring(expectedScore))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("pickup_grace=30\npickup_late_fee=15\nwaiting_pay_per_sec=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 60 })
+  math.random = realR
+  advance(31)
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local pickupM = state_ref().missions[0]
+  local lateFeeOk = pickupM ~= nil and pickupM.stage == "loading"
+    and pickupM.fare_base == math.max(1, math.floor(sp.fare * (100 - 15) / 100 + 0.5))
+    and type(pickupM.penalties) == "table" and pickupM.penalties[1] == "late_pickup:15%"
+    and pickupM.trip_deadline == nil
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local dropM = state_ref().missions[0]
+  local arrivalOk = dropM ~= nil and dropM.stage == "unloading"
+    and dropM.transport_finished_at == os.time()
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local expectedScore = math.floor((tonumber(dropM and dropM.fare_base) or 0)
+    * 1.15 * (KE.const.MISSION_STAR_MULT[5] or 0))
+  report("late_pickup_does_not_change_transport_time_factor",
+    lateFeeOk and arrivalOk and endEv ~= nil and ep[1] == "end"
+      and ep[6] == "completed" and tonumber(ep[3]) == 5
+      and tonumber(ep[2]) == expectedScore and ep[7] == "late_pickup:15%",
+    "lateFee=" .. tostring(lateFeeOk) .. " arrival=" .. tostring(arrivalOk)
+      .. " end=" .. tostring(endEv and endEv.data) .. " exp=" .. tostring(expectedScore))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("pickup_grace=30\npickup_late_fee=15\nwaiting_pay_per_sec=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 60 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  advance(70)
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local dropM = state_ref().missions[0]
+  local arrivalOk = dropM ~= nil and dropM.stage == "unloading"
+    and dropM.transport_finished_at == os.time()
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  local expectedScore = math.floor(sp.fare * 0.9 * (KE.const.MISSION_STAR_MULT[4] or 0))
+  report("late_transport_does_not_add_late_pickup",
+    arrivalOk and dropM ~= nil and dropM.fare_base == sp.fare
+      and type(dropM.penalties) == "table" and #dropM.penalties == 0
+      and endEv ~= nil and ep[1] == "end" and ep[6] == "completed"
+      and tonumber(ep[3]) == 4 and tonumber(ep[2]) == expectedScore and ep[7] == "",
+    "arrival=" .. tostring(arrivalOk) .. " fare=" .. tostring(dropM and dropM.fare_base)
+      .. " end=" .. tostring(endEv and endEv.data) .. " exp=" .. tostring(expectedScore))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
 -- Restore clean defaults for the module-flag section below.
 setup_world()
 clear_player_identifiers(0); clear_player_identifiers(1)

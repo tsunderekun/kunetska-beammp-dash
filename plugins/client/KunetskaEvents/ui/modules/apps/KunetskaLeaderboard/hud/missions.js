@@ -140,10 +140,10 @@ export function createMissions(core) {
   const timerTitle = computed(() => {
     const kind = missionTimerKind.value
     if (!kind) return ''
-    if (kind === 'wait') return t('Ожидание клиента', 'Client waiting')
+    if (kind === 'wait') return t('Время на прибытие', 'Arrival time')
     if (kind === 'grace') return t('Льготное время', 'Grace period')
     if (kind === 'load') return t('Погрузка/выгрузка', 'Loading')
-    return t('Время маршрута', 'Trip time')
+    return t('Время на перевозку', 'Transport time')
   })
 
   const timerLabel = computed(() => formatTimer(missionTimeLeft.value))

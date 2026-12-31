@@ -34,6 +34,7 @@ EXPECTED = [
     'PASS offers_market_fields_parsed',
     'PASS offers_empty_clears_cards',
     'PASS start_extended_fields_and_timers',
+    'PASS unloading_without_load_timer_hides_trip',
     'PASS mission_start_hp_from_core_vehicles',
     'PASS mission_start_hp_fallback_150',
     'PASS mission_start_model_sanitized',

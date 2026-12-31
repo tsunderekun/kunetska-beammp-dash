@@ -14061,8 +14061,11 @@ function KE.mission.calcScore(m, now)
     end
     local timeFactor = 1
     local limit = tonumber(m.trip_limit) or 0
+    -- Transport time ends on arrival at the final dropoff, not when unloading
+    -- finishes; waiting to open/close doors must not penalize the trip timer.
+    local at = tonumber(m.transport_finished_at) or now
     if limit > 0 and m.trip_deadline then
-        local late = now - m.trip_deadline
+        local late = at - m.trip_deadline
         if late <= 0 then
             local early = math.max(0, -late) / limit
             timeFactor = 1 + math.min(0.15, early * 0.3)
@@ -14345,7 +14348,7 @@ function KE.mission.finish(pid, reason, zero)
             seen_orders = { [chainedOrder.id] = true }, next_offer_at = now + 2,
             accepted_at = nil, started_at = now,
             stars = 5, damage_pct = 0, door_open_at = nil, wait_deadline = nil,
-            trip_deadline = nil, fill_deadline = nil,
+            trip_deadline = nil, transport_finished_at = nil, fill_deadline = nil,
             offer_timeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90,
             loading_timeout = tonumber(cfg.loading_timeout) or 45,
             active_timeout = nil, routes_accepted = 0, penalties = {},
@@ -14575,6 +14578,7 @@ function ke_onMissionStart(playerID, data)
         door_open_at = nil,
         wait_deadline = nil,
         trip_deadline = nil,
+        transport_finished_at = nil,
         fill_deadline = nil,
         offer_timeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90,
         loading_timeout = tonumber(cfg.loading_timeout) or 45,
@@ -14664,6 +14668,7 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
     m.load_deadline = nil
     m.door_open_at = nil
     m.arrived_at = nil
+    m.transport_finished_at = nil
     m.wait_bonus = nil
     m.legs = nil
     m.leg_index = nil
@@ -14819,7 +14824,17 @@ function ke_onMissionArrive(playerID, data)
         m.wait_deadline = nil
         m.wait_soft_deadline = nil
     else
+        -- Transport ends when the final dropoff is reached. Intermediate
+        -- multi-stop legs and the unloading dwell do not touch this stamp.
+        local finalLeg = true
+        if type(m.legs) == "table" then
+            finalLeg = (tonumber(m.leg_index) or 1) >= #m.legs
+        end
         m.stage = "unloading"
+        if finalLeg then
+            m.transport_finished_at = now
+            KE.mission.sendState(playerID, m, now)
+        end
     end
     local loadingTimeout = tonumber(m.loading_timeout) or tonumber(cfg.loading_timeout) or 45
     m.arrived_at = now
@@ -14879,6 +14894,7 @@ function KE.mission.applyAddressChange(pid, m, cand, dist, now)
     m.distance = newDist
     m.eta = newEta
     m.trip_limit = newTripLimit
+    m.transport_finished_at = nil
     m.fare_base = math.floor((tonumber(m.fare_base) or 0) * 1.1 + 0.5)
     m.legs = nil
     m.leg_index = nil
@@ -14934,6 +14950,7 @@ function KE.mission.applyMultiStop(m, via, dist, now)
     m.distance = totalDist
     m.eta = newEta
     m.trip_limit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    m.transport_finished_at = nil
     m.legs = {
         { x = via.x, y = via.y, z = via.z, label = via.label },
         { x = m.dropoff.x, y = m.dropoff.y, z = m.dropoff.z, label = m.destination or "" },
@@ -14962,6 +14979,7 @@ function KE.mission.completeLoading(pid, m, now)
     now = tonumber(now) or os.time()
     m.stage = "to_dropoff"
     m.load_deadline = nil
+    m.transport_finished_at = nil
     m.trip_deadline = now + (tonumber(m.trip_limit) or 0)
     m.arrived_at = nil
     m.door_open_at = nil

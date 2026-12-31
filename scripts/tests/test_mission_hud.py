@@ -61,7 +61,7 @@ assert.equal(m.stageLabel.value, 'To passenger')
 assert.equal(m.estimatedFare.value, 456)
 assert.equal(m.fareAvailable.value, true)
 assert.equal(m.missionUrgent.value, true)
-assert.equal(m.timerTitle.value, 'Client waiting')
+assert.equal(m.timerTitle.value, 'Arrival time')
 assert.equal(m.timerLabel.value, '0:42')
 // Old payloads without weight_kg/wait_bonus stay clean.
 assert.equal(m.missionWeightKg.value, 0)
@@ -79,8 +79,18 @@ m.applyMission({
   distance_to_target: 400, route_distance: 1200, fare_estimate: 456,
   timer_kind: 'trip', timer_left: 55,
 })
-assert.equal(m.timerTitle.value, 'Trip time')
+assert.equal(m.timerTitle.value, 'Transport time')
 assert.equal(m.timerLabel.value, '0:55')
+lang = 'ru'
+assert.equal(m.timerTitle.value, 'Время на перевозку')
+lang = 'en'
+// Unloading has no trip timer; without a load timer nothing is shown.
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'unloading',
+  prompt: 'wait_loading', route_distance: 1200, fare_estimate: 456,
+  timer_kind: '', timer_left: 0,
+})
+assert.equal(m.timerTitle.value, '')
 m.applyMission({
   active: true, format: 'taxi', tariff: 'econom', stage: 'loading',
   prompt: 'wait_loading', route_distance: 1200, fare_estimate: 456,
@@ -93,6 +103,13 @@ assert.equal(m.timerLabel.value, '0:25')
 lang = 'ru'
 assert.equal(m.timerTitle.value, 'Погрузка/выгрузка')
 assert.equal(m.stageLabel.value, 'Погрузка')
+lang = 'en'
+m.applyMission({
+  active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup',
+  timer_kind: 'wait', timer_left: 30,
+})
+lang = 'ru'
+assert.equal(m.timerTitle.value, 'Время на прибытие')
 lang = 'en'
 
 // Grace timer, cargo weight and wait bonus payload fields.
@@ -1026,6 +1043,20 @@ m.clearMissionUi()
     def test_load_timer_labels_use_localized_t(self):
         self.assertIn("kind === 'load'", self.missions_source)
         self.assertIn("t('Погрузка/выгрузка', 'Loading')", self.missions_source)
+
+    def test_arrival_and_transport_timer_titles(self):
+        for marker in ("t('Время на прибытие', 'Arrival time')",
+                       "t('Время на перевозку', 'Transport time')"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.missions_source)
+        ui_root = HUD_DIR.parents[3]
+        for path in ui_root.rglob('*'):
+            if path.suffix.lower() not in ('.js', '.vue', '.html', '.css', '.scss', '.json'):
+                continue
+            text = path.read_text(encoding='utf-8')
+            for banned in ('Время маршрута', 'Trip time'):
+                with self.subTest(path=path.name, banned=banned):
+                    self.assertNotIn(banned, text)
 
     def test_mission_weight_wait_bonus_and_grace_markers(self):
         for marker in ("kind === 'grace'", "t('Льготное время', 'Grace period')",

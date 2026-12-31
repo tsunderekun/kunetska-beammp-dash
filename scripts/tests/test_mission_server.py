@@ -164,6 +164,12 @@ REQUIRED_PASSES = (
     'accept_approach_distance_extends_wait_timer',
     'accept_approach_distance_clamps_to_cap',
     'wait_deadline_capped_by_active_timeout',
+    'arrival_and_loading_not_in_transport_budget',
+    'unloading_time_not_in_transport_time',
+    'late_transport_penalises_on_arrival',
+    'multi_stop_transport_timer_fixed_on_final_arrival',
+    'late_pickup_does_not_change_transport_time_factor',
+    'late_transport_does_not_add_late_pickup',
 )
 
 

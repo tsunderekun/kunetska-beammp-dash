@@ -1263,6 +1263,31 @@ do
       and noLoadHud.timer_kind == "",
     tostring(noLoadField) .. "/" .. tostring(M._mission.loadLimit)
       .. "/" .. tostring(noLoadHud and noLoadHud.timer_kind))
+
+  resetState()
+  fakeClock = 400
+  M.onMission("start|delivery|cargo|Cargo|100|200|5|300|400|6|Склад|1000|90|500|0|0|55|0")
+  local noWaitStartHud = lastGui("KunetskaMission")
+  M.onMission("loaded|300|400|6|Склад")
+  local loadedTripHud = lastGui("KunetskaMission")
+  local loadedTrip = loadedTripHud and loadedTripHud.timer_kind == "trip"
+    and loadedTripHud.timer_left > 54 and loadedTripHud.timer_left <= 55
+  fakeClock = 410
+  M.onMission("prompt|wait_loading")
+  local unloadNoLoadHud = lastGui("KunetskaMission")
+  local unloadNoLoadOk = M._mission.stage == "unloading"
+    and M._mission.loadDeadline == nil and unloadNoLoadHud
+    and unloadNoLoadHud.timer_kind == ""
+  M._emitMissionHud()
+  local unloadNoLoadTickHud = lastGui("KunetskaMission")
+  local unloadNoLoadTick = unloadNoLoadTickHud
+    and unloadNoLoadTickHud.timer_kind == ""
+  report("unloading_without_load_timer_hides_trip",
+    noWaitStartHud and noWaitStartHud.timer_kind == "" and loadedTrip
+      and unloadNoLoadOk and unloadNoLoadTick,
+    tostring(noWaitStartHud and noWaitStartHud.timer_kind) .. "/"
+      .. tostring(loadedTrip) .. "/" .. tostring(unloadNoLoadOk) .. "/"
+      .. tostring(unloadNoLoadTick))
 end
 
 -- ===========================================================================
