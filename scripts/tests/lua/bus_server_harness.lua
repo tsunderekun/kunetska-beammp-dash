@@ -363,6 +363,22 @@ local SHORT2 = {
   }, ";"),
 }
 
+local HILL3 = {
+  kind = "linear", approx = 0,
+  dirA = "Hill-Out", distA = 1000, etaA = 120,
+  stopsA = table.concat({
+    stopRec(100, 200, 5, "s", 0, "H1"),
+    stopRec(600, 200, 25, "m", 500, "H2"),
+    stopRec(1100, 200, 5, "f", 500, "H3"),
+  }, ";"),
+  dirB = "Hill-Back", distB = 1000, etaB = 120,
+  stopsB = table.concat({
+    stopRec(1100, 200, 5, "s", 0, "H3"),
+    stopRec(600, 200, 25, "m", 500, "H2"),
+    stopRec(100, 200, 5, "f", 500, "H1"),
+  }, ";"),
+}
+
 local function route_payload(r, approx)
   local a = approx
   if a == nil then a = r.approx or 0 end
@@ -873,11 +889,12 @@ do
       .. " timer=" .. tostring(st and st.timer_kind) .. "/" .. tostring(st and st.timer_sec)
       .. "/" .. tostring(st and st.timer_limit))
   local expectedTrip = m and math.max(60, m.eta + expectedServiceTotal(m)) or 0
+  local expectedArrival = m and math.max(60, m.eta + math.ceil(m.stops_total * 5)) or 0
   report("bus_accept_approach_extends_wait_and_caps_deadlines",
     m ~= nil and m.approach_dist == 1200 and m.wait_limit == 100
       and m.wait_soft_deadline == m.accepted_at + 100
       and m.trip_deadline == nil
-      and m.wait_deadline <= m.accepted_at + m.trip_limit
+      and m.wait_deadline <= m.accepted_at + expectedArrival
       and m.trip_limit == expectedTrip,
     "approach=" .. tostring(m and m.approach_dist) .. " wait=" .. tostring(m and m.wait_limit)
       .. " trip=" .. tostring(m and m.trip_limit)
@@ -1129,19 +1146,44 @@ do
   local beforeStates = table.concat(m.stop_states)
   local beforeStars = m.stars
   local beforeMissed = m.missed_stops
-  local beforeIndex = m.stop_index
+  local beforeLoad = m.load_distance
   events = {}
   ke_onBusSkip(0, sp.trip_id .. "|2")
-  local ok = m.approx == 1 and m.stage == "active" and m.phase == "to_stop"
-    and m.stop_index == 2 and beforeIndex == 2 and beforeStates == "paf"
+  local skipOk = m.approx == 1 and m.stage == "active" and m.phase == "to_stop"
+    and m.stop_index == 2 and beforeStates == "paf"
     and table.concat(m.stop_states) == beforeStates
     and m.stars == beforeStars and m.stars == 5
     and m.missed_stops == beforeMissed and m.missed_stops == 0
-    and #events == 0
-  report("bus_skip_ignored_for_approx_route", ok,
-    "states=" .. table.concat(m.stop_states) .. "/" .. beforeStates
-      .. " index=" .. tostring(m.stop_index) .. " stars=" .. tostring(m.stars)
-      .. " missed=" .. tostring(m.missed_stops) .. " events=" .. tostring(#events))
+    and m.load_distance == beforeLoad and #events == 0
+  local KE = ke_module()
+  local savedDeadline = m.trip_deadline
+  events = {}
+  local res = finish_remaining(0, sp, 2, 21)
+  local function scoreWithMissed(missed)
+    local t = {}
+    for k, v in pairs(m) do
+      if type(v) ~= "table" then t[k] = v end
+    end
+    t.penalties = {}
+    t.trip_deadline = savedDeadline
+    t.missed_stops = missed
+    return KE.bus.computeScore(t, fake_now, false, nil)
+  end
+  local bonusScore = scoreWithMissed(0)
+  local plainScore = scoreWithMissed(1)
+  report("bus_approx_requires_all_stops_full_bonus",
+    skipOk and res ~= nil and res.reason == "completed"
+      and res.stops_done == 3 and res.stops_total == 3
+      and res.missed_stops == 0
+      and res.penalties:find("missed_stop", 1, true) == nil
+      and res.score == bonusScore and bonusScore > plainScore
+      and res.stars == 5 and res.shift_trips == 1,
+    "skip=" .. tostring(skipOk) .. " reason=" .. tostring(res and res.reason)
+      .. " stops=" .. tostring(res and res.stops_done)
+      .. " pen=" .. tostring(res and res.penalties)
+      .. " missed=" .. tostring(res and res.missed_stops)
+      .. " score=" .. tostring(res and res.score)
+      .. " bonus=" .. tostring(bonusScore) .. " plain=" .. tostring(plainScore))
 end
 
 -- =====================================================================
@@ -1253,29 +1295,19 @@ do
   local sp = accept_offer(0, offers, 1, 0)
   local m = state_ref().bus_missions[0]
   local KE = ke_module()
-  local service = expectedServiceTotal(m)
-  local cand = {
-    dropoff = { x = 9000, y = 200, z = 5 }, destination = "Retarget", straight = 7000,
-  }
-  local retargetOk = KE.mission.applyAddressChange(0, m, cand, 7000, fake_now)
-  local expEta = KE.mission.clampRouteEta(math.floor(7000 / 12 + 0.5), 7000)
-  local expTrip = math.max(60, expEta + service)
-  local retargetLimitOk = sp ~= nil and retargetOk and m.eta == expEta
-    and m.trip_limit == expTrip
-    and m.trip_limit > math.max(20, math.ceil(expEta))
-    and service > 0
-  local via = { x = 600, y = 200, z = 5, label = "Via" }
-  local msOk = KE.mission.applyMultiStop(m, via, 2000, fake_now)
-  local expEta2 = KE.mission.clampRouteEta(math.floor(2000 / 12 + 0.5), 2000)
-  local expTrip2 = math.max(60, expEta2 + service)
-  local multiLimitOk = msOk and m.eta == expEta2 and m.trip_limit == expTrip2
-    and type(m.legs) == "table" and #m.legs == 2
-    and m.trip_limit > math.max(20, math.ceil(expEta2))
-  report("bus_retarget_and_multistop_keep_service_time",
-    retargetLimitOk and multiLimitOk,
-    "retarget=" .. tostring(retargetLimitOk) .. " multi=" .. tostring(multiLimitOk)
-      .. " service=" .. tostring(service) .. " trip=" .. tostring(m and m.trip_limit)
-      .. " expRetarget=" .. tostring(expTrip) .. " expMulti=" .. tostring(expTrip2))
+  m.plan.alight[1] = 0
+  m.plan.board[1] = 6
+  local stop1 = sp.stops[1]
+  set_vehicle(0, stop1.x, stop1.y, stop1.z)
+  ke_onBusArrive(0, arrive_payload(sp, 1, stop1.x, stop1.y, stop1.z))
+  local svc = parse_bus_state(last_event_for(0, "bus_state|"))
+  local kind, left, limit = KE.bus.timerInfo(m, fake_now)
+  local ok = sp ~= nil and m.service_span == 4.4 and svc ~= nil
+    and svc.phase == "service" and svc.timer_limit == 5
+    and kind == "dwell" and left == 5 and limit == 5
+  report("bus_dwell_timer_limit_uses_ceil", ok,
+    "span=" .. tostring(m.service_span) .. " state=" .. tostring(svc and svc.timer_limit)
+      .. " left=" .. tostring(left) .. " limit=" .. tostring(limit))
 end
 
 -- =====================================================================
@@ -1339,6 +1371,182 @@ do
   report("bus_arrive_after_wait_deadline_times_out",
     res ~= nil and res.reason == "wait_timeout" and res.score == 0,
     "reason=" .. tostring(res and res.reason))
+end
+
+do
+  local function setup_short2(approach)
+    reset_state(true)
+    write_file(configPath, "bus_stops_min=2\nbus_stops_max=2\n")
+    local KE = ke_module()
+    KE.mission.loadConfig()
+    start_bus(0, "bus", 5)
+    local offers = submit_route(0, SHORT2)
+    events = {}
+    local sp = accept_offer(0, offers, 1, approach)
+    return sp, state_ref().bus_missions[0]
+  end
+  local sp1, m1 = setup_short2(840)
+  local arrivalLimit = math.max(60, m1.eta + math.ceil(m1.stops_total * 5))
+  local limitsOk = m1.trip_limit == 68 and arrivalLimit == 70
+    and m1.wait_limit == 70 and m1.grace_limit == 0
+    and m1.wait_soft_deadline == m1.accepted_at + 70
+    and m1.wait_deadline == m1.accepted_at + 70
+  advance(69)
+  events = {}
+  local stop1 = sp1.stops[1]
+  set_vehicle(0, stop1.x, stop1.y, stop1.z)
+  ke_onBusArrive(0, arrive_payload(sp1, 1, stop1.x, stop1.y, stop1.z))
+  local accepted69 = m1.stage == "active" and m1.phase == "service"
+    and last_event_for(0, "bus_result|") == nil
+  local sp2, m2 = setup_short2(840)
+  advance(71)
+  events = {}
+  local s1 = sp2.stops[1]
+  set_vehicle(0, s1.x, s1.y, s1.z)
+  ke_onBusArrive(0, arrive_payload(sp2, 1, s1.x, s1.y, s1.z))
+  local res = parse_bus_result(last_event_for(0, "bus_result|"))
+  local timeoutOk = res ~= nil and res.reason == "wait_timeout" and res.score == 0
+    and m2.stage == "result"
+  write_file(configPath, "")
+  ke_module().mission.loadConfig()
+  report("bus_arrival_limit_keeps_wait_before_service",
+    limitsOk and accepted69 and timeoutOk,
+    "limits=" .. tostring(limitsOk) .. " wait=" .. tostring(m1.wait_limit)
+      .. "/" .. tostring(m1.grace_limit) .. " trip=" .. tostring(m1.trip_limit)
+      .. " arrive69=" .. tostring(accepted69) .. " phase=" .. tostring(m1.phase)
+      .. " timeout=" .. tostring(res and res.reason))
+end
+
+do
+  local function count_results()
+    local n = 0
+    for _, ev in ipairs(events) do
+      if ev.event == "ke_mission" and tostring(ev.data or ""):sub(1, 11) == "bus_result|" then
+        n = n + 1
+      end
+    end
+    return n
+  end
+  local function setup(delay)
+    reset_state(true)
+    write_file(configPath, "bus_stops_min=2\nbus_stops_max=2\n")
+    local KE = ke_module()
+    KE.mission.loadConfig()
+    start_bus(0, "bus", 5)
+    local offers = submit_route(0, SHORT2)
+    events = {}
+    local sp = accept_offer(0, offers, 1, 0)
+    local m = state_ref().bus_missions[0]
+    local stop1 = sp.stops[1]
+    set_vehicle(0, stop1.x, stop1.y, stop1.z)
+    ke_onBusArrive(0, arrive_payload(sp, 1, stop1.x, stop1.y, stop1.z))
+    advance(4)
+    ke_onTick()
+    local afterFirstOk = m.phase == "to_stop" and m.stop_index == 2 and m.stops_done == 1
+    advance(60 + (delay or 0))
+    local stop2 = sp.stops[2]
+    set_vehicle(0, stop2.x, stop2.y, stop2.z)
+    ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, stop2.z))
+    local boundaryOk = m.phase == "service" and m.service_until == m.accepted_at + 68 + (delay or 0)
+    return sp, m, KE, afterFirstOk, boundaryOk, stop2
+  end
+  local function run(trigger)
+    local sp, m, KE, afterFirstOk, boundaryOk, stop2 = setup(0)
+    local deadline = m.trip_deadline
+    local prematureIgnored = true
+    if trigger == "arrive" then
+      events = {}
+      ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, stop2.z))
+      prematureIgnored = m.phase == "service" and m.stop_index == 2 and m.stops_done == 1
+        and last_event_for(0, "bus_result|") == nil and count_results() == 0
+    end
+    advance(5)
+    events = {}
+    if trigger == "tick" then
+      ke_onTick()
+    elseif trigger == "damage" then
+      ke_onBusDamage(0, sp.trip_id .. "|1|2")
+    else
+      ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, stop2.z))
+    end
+    local res = parse_bus_result(last_event_for(0, "bus_result|"))
+    local countFirst = count_results()
+    if trigger == "arrive" then
+      ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, stop2.z))
+    end
+    local countSecond = count_results()
+    local clone = {}
+    for k, v in pairs(m) do
+      if type(v) ~= "table" then clone[k] = v end
+    end
+    clone.penalties = {}
+    clone.trip_deadline = deadline
+    clone.stars = 5
+    clone.missed_stops = 0
+    local expectedTimely = KE.bus.computeScore(clone, deadline, false, nil)
+    local expectedLate = KE.bus.computeScore(clone, deadline + 1, false, nil)
+    local key = KE.mission.playerKey(0)
+    local stats = state_ref().mission_stats[key]
+    local entry = stats and stats.recent and stats.recent[#stats.recent]
+    local ok = afterFirstOk and boundaryOk and prematureIgnored
+      and m.service_until == nil
+      and res ~= nil and res.reason == "completed" and res.stops_done == 2
+      and res.stars == 5 and m.stage == "result"
+      and res.score == expectedTimely and expectedTimely > expectedLate
+      and m.result ~= nil and m.result.completed_at == deadline
+      and m.result.time == deadline - m.accepted_at
+      and entry ~= nil and entry.ts == deadline and entry.stars == 5
+      and countFirst == 1 and countSecond == 1
+    return ok, res, expectedTimely, expectedLate,
+      "premature=" .. tostring(prematureIgnored) .. " count=" .. tostring(countFirst)
+      .. "/" .. tostring(countSecond) .. " deadline=" .. tostring(deadline)
+      .. " stars=" .. tostring(res and res.stars) .. " score=" .. tostring(res and res.score)
+      .. " timely=" .. tostring(expectedTimely) .. " late=" .. tostring(expectedLate)
+  end
+  local tickOk, tickRes, tickTimely, tickLate, tickDetail = run("tick")
+  local dmgOk, dmgRes, dmgTimely, dmgLate, dmgDetail = run("damage")
+  local arrOk, arrRes, arrTimely, arrLate, arrDetail = run("arrive")
+  write_file(configPath, "")
+  ke_module().mission.loadConfig()
+  report("bus_deadline_boundary_completes_final_service",
+    tickOk and dmgOk and arrOk,
+    "tick=" .. tostring(tickOk) .. "/" .. tostring(tickRes and tickRes.reason) .. " (" .. tickDetail .. ")"
+      .. " dmg=" .. tostring(dmgOk) .. "/" .. tostring(dmgRes and dmgRes.reason) .. " (" .. dmgDetail .. ")"
+      .. " arrive=" .. tostring(arrOk) .. "/" .. tostring(arrRes and arrRes.reason) .. " (" .. arrDetail .. ")")
+end
+
+do
+  reset_state(true)
+  write_file(configPath, "bus_stops_min=2\nbus_stops_max=2\n")
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  start_bus(0, "bus", 5)
+  local offers = submit_route(0, SHORT2)
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  local m = state_ref().bus_missions[0]
+  local stop1 = sp.stops[1]
+  set_vehicle(0, stop1.x, stop1.y, stop1.z)
+  ke_onBusArrive(0, arrive_payload(sp, 1, stop1.x, stop1.y, stop1.z))
+  advance(4)
+  ke_onTick()
+  advance(61)
+  local stop2 = sp.stops[2]
+  set_vehicle(0, stop2.x, stop2.y, stop2.z)
+  ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, stop2.z))
+  local overrun = m.service_until ~= nil and m.trip_deadline ~= nil
+    and m.service_until > m.trip_deadline
+  advance(4)
+  events = {}
+  ke_onTick()
+  local res = parse_bus_result(last_event_for(0, "bus_result|"))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+  report("bus_deadline_boundary_real_late_overrun_times_out",
+    overrun and res ~= nil and res.reason == "timeout" and res.score == 0
+      and res.stars == 0 and res.stops_done == 1 and m.stage == "result",
+    "overrun=" .. tostring(overrun) .. " service=" .. tostring(m.service_until)
+      .. " reason=" .. tostring(res and res.reason) .. " score=" .. tostring(res and res.score))
 end
 
 -- =====================================================================
@@ -1411,6 +1619,87 @@ do
       .. " disabled=" .. tostring(disabledOk) .. " pen=" .. tostring(res and res.penalties))
 end
 
+do
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  drive_stop(0, sp, 1, 1)
+  local m = state_ref().bus_missions[0]
+  events = {}
+  ke_onBusDamage(0, sp.trip_id .. "|1|10.126")
+  local t1 = table.concat(m.penalties, ";")
+  ke_onBusDamage(0, sp.trip_id .. "|2|10.126")
+  local t2 = table.concat(m.penalties, ";")
+  ke_onBusDamage(0, sp.trip_id .. "|3|10.126")
+  local t3 = table.concat(m.penalties, ";")
+  events = {}
+  ke_onBusDamage(0, sp.trip_id .. "|4|70")
+  local res = parse_bus_result(last_event_for(0, "bus_result|"))
+  local ok = t1 == "damage:10.13" and t2 == "damage:20.25" and t3 == "damage:30.38"
+    and m.damage_pct == 100 and table.concat(m.penalties, ";") == "damage:100"
+    and res ~= nil and res.reason == "bus_disabled" and res.score == 0
+    and res.penalties == "damage:100"
+  report("bus_damage_penalty_total_caps_at_100", ok,
+    "t1=" .. t1 .. " t2=" .. t2 .. " t3=" .. t3
+      .. " pct=" .. tostring(m.damage_pct) .. " pen=" .. table.concat(m.penalties, ";")
+      .. " result=" .. tostring(res and res.penalties))
+end
+
+do
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, HILL3)
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  local m = state_ref().bus_missions[0]
+  local allOk = sp ~= nil and sp.stops[2].z == 25
+  local res = nil
+  for i = 1, #sp.stops do
+    local stop = sp.stops[i]
+    set_vehicle(0, stop.x, stop.y, 5)
+    ke_onBusArrive(0, arrive_payload(sp, i, stop.x, stop.y, 5))
+    local opened = m.phase == "service" and m.stop_index == i
+    if not opened then allOk = false end
+    local dwell = math.ceil(tonumber(m.service_span) or 0)
+    advance(dwell)
+    ke_onTick()
+    local resEv = last_event_for(0, "bus_result|")
+    if resEv then res = parse_bus_result(resEv); break end
+  end
+  local completedOk = allOk and res ~= nil and res.reason == "completed"
+    and res.stops_done == 3 and res.missed_stops == 0
+
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  offers = submit_route(0, HILL3)
+  events = {}
+  sp = accept_offer(0, offers, 1, 0)
+  m = state_ref().bus_missions[0]
+  local stop1 = sp.stops[1]
+  set_vehicle(0, stop1.x, stop1.y, 5)
+  ke_onBusArrive(0, arrive_payload(sp, 1, stop1.x, stop1.y, 5))
+  advance(math.ceil(tonumber(m.service_span) or 0))
+  ke_onTick()
+  local stop2 = sp.stops[2]
+  events = {}
+  set_vehicle(0, stop2.x, stop2.y, -10)
+  ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, -10))
+  local rejectedBoth = m.phase == "to_stop" and m.stop_index == 2 and #events == 0
+  set_vehicle(0, stop2.x, stop2.y, 25)
+  ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, -10))
+  local rejectedClient = m.phase == "to_stop" and m.stop_index == 2 and #events == 0
+  set_vehicle(0, stop2.x, stop2.y, -10)
+  ke_onBusArrive(0, arrive_payload(sp, 2, stop2.x, stop2.y, 25))
+  local rejectedServer = m.phase == "to_stop" and m.stop_index == 2 and #events == 0
+  report("bus_arrive_height_tolerance_30m",
+    completedOk and rejectedBoth and rejectedClient and rejectedServer,
+    "completed=" .. tostring(completedOk) .. " reason=" .. tostring(res and res.reason)
+      .. " both=" .. tostring(rejectedBoth) .. " client=" .. tostring(rejectedClient)
+      .. " server=" .. tostring(rejectedServer))
+end
+
 -- =====================================================================
 -- 8. LATE PICKUP FEE AND APPROACH CAP
 -- =====================================================================
@@ -1421,12 +1710,14 @@ do
   events = {}
   accept_offer(0, offers, 1, 999999)
   local m = state_ref().bus_missions[0]
-  local capped = m.approach_dist == 15000 and m.wait_limit == m.trip_limit
+  local arrivalLimit = math.max(60, m.eta + math.ceil(m.stops_total * 5))
+  local capped = m.approach_dist == 15000 and m.wait_limit == arrivalLimit
     and m.trip_deadline == nil
-    and m.wait_deadline == m.accepted_at + m.trip_limit
+    and m.wait_deadline == m.accepted_at + arrivalLimit
     and m.grace_limit == 0
   report("bus_approach_cap_and_deadline_cap", capped,
     "approach=" .. tostring(m.approach_dist) .. " wait=" .. tostring(m.wait_limit)
+      .. " arrival=" .. tostring(arrivalLimit)
       .. " trip=" .. tostring(m.trip_limit) .. " grace=" .. tostring(m.grace_limit))
 
   reset_state(true)
@@ -4321,20 +4612,30 @@ do
   local m = state_ref().bus_missions[0]
   drive_stop(0, sp, 1, 1)
   events = {}
-  ke_onBusDamage(0, sp.trip_id .. "|1|5")
-  local after1 = m.damage_pct == 5 and table.concat(m.penalties, ";") == "damage:5"
+  ke_onBusDamage(0, sp.trip_id .. "|100|0.5")
+  local lowRawIgnored = m.damage_pct == 0 and m.last_damage_seq == nil
+    and #(m.penalties or {}) == 0 and #events == 0
+  ke_onBusDamage(0, sp.trip_id .. "|2|5")
+  local lowRawDidNotBlock = m.damage_pct == 5 and m.last_damage_seq == 2
+    and table.concat(m.penalties, ";") == "damage:5"
+  events = {}
+  ke_onBusDamage(0, sp.trip_id .. "|3|1")
+  local after1 = m.damage_pct == 6 and table.concat(m.penalties, ";") == "damage:6"
+    and m.last_damage_seq == 3
   local evCount = #events
-  ke_onBusDamage(0, sp.trip_id .. "|1|5")
-  local replayIgnored = m.damage_pct == 5 and #events == evCount
+  ke_onBusDamage(0, sp.trip_id .. "|3|1")
+  local replayIgnored = m.damage_pct == 6 and #events == evCount
   ke_onBusDamage(0, sp.trip_id .. "|0|5")
-  local seqZeroIgnored = m.damage_pct == 5 and #events == evCount
-  ke_onBusDamage(0, "t999|2|5")
-  local staleIgnored = m.damage_pct == 5 and #events == evCount
-  ke_onBusDamage(0, sp.trip_id .. "|2|2")
-  local seq2 = m.damage_pct == 7 and m.last_damage_seq == 2
+  local seqZeroIgnored = m.damage_pct == 6 and #events == evCount
+  ke_onBusDamage(0, "t999|4|5")
+  local staleIgnored = m.damage_pct == 6 and #events == evCount
+  ke_onBusDamage(0, sp.trip_id .. "|4|2")
+  local seq2 = m.damage_pct == 8 and m.last_damage_seq == 4
   report("bus_damage_seq_dedupe_and_stale_trip_id",
-    after1 and replayIgnored and seqZeroIgnored and staleIgnored and seq2,
-    "after1=" .. tostring(after1) .. " replay=" .. tostring(replayIgnored)
+    lowRawIgnored and lowRawDidNotBlock and after1 and replayIgnored
+      and seqZeroIgnored and staleIgnored and seq2,
+    "low=" .. tostring(lowRawIgnored) .. "/" .. tostring(lowRawDidNotBlock)
+      .. " after1=" .. tostring(after1) .. " replay=" .. tostring(replayIgnored)
       .. " zero=" .. tostring(seqZeroIgnored) .. " stale=" .. tostring(staleIgnored)
       .. " seq2=" .. tostring(seq2))
 end
