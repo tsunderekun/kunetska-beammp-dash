@@ -1439,7 +1439,7 @@ def _bus_parse_stops(raw):
         for index in (0, 1, 2):
             if _bus_routes_number(parts[index], -1000000, 1000000) is None:
                 return None
-        if _bus_routes_number(parts[4], 0, 50000) is None:
+        if _bus_routes_number(parts[4], 0, 100000) is None:
             return None
         flags = parts[3].strip().lower()
         if not re.fullmatch(r'[smf]+', flags or ''):
@@ -1749,7 +1749,7 @@ _MISSION_BUS_INT_RANGES = {
     'bus_stop_radius': (8, 25),
     'bus_damage_limit': (40, 95),
     'bus_shift_max_trips': (1, 50),
-    'bus_route_max_km': (1, 15),
+    'bus_route_max_km': (1, 100),
     'bus_base': (0, 10000),
     'bus_per_km': (0, 1000),
     'bus_per_stop': (0, 1000),
@@ -1768,7 +1768,10 @@ def _mission_bus_line_valid(key, value):
             number = float(raw)
         except (TypeError, ValueError, OverflowError):
             return False
-        return number == number
+        if number != number:
+            return False
+        low, high = _MISSION_BUS_INT_RANGES[key]
+        return low <= number <= high
     if key == 'bus_classes':
         for token in value.split(','):
             if token.strip().lower() in EVENTS_CLASS_LABELS:

@@ -698,6 +698,32 @@ class MissionConfigApiTests(unittest.TestCase):
         self.assertEqual(1, lines.count('bus_classes=bus,pickup_van'))
         self.assertEqual(3, sum(1 for line in lines if line.startswith('bus_')))
 
+    def test_save_keeps_bus_route_max_km_within_extended_range(self):
+        with open(self.config_path, 'w', encoding='utf-8') as handle:
+            handle.write('taxi_classes=passenger\n'
+                         'bus_route_max_km=80\n')
+        response = self.client.post('/api/p0/missions/config',
+                                    json={'offer_timeout': 61})
+        self.assertEqual(200, response.status_code, response.get_json())
+        with open(self.config_path, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+        self.assertIn('bus_route_max_km=80', lines)
+        self.assertIn('offer_timeout=61', lines)
+
+        for value in ('101', '0'):
+            with open(self.config_path, 'w', encoding='utf-8') as handle:
+                handle.write('taxi_classes=passenger\n'
+                             'bus_route_max_km=' + value + '\n'
+                             'bus_base=333\n')
+            response = self.client.post('/api/p0/missions/config',
+                                        json={'offer_timeout': 62})
+            self.assertEqual(200, response.status_code, response.get_json())
+            with open(self.config_path, encoding='utf-8') as handle:
+                lines = handle.read().splitlines()
+            self.assertNotIn('bus_route_max_km=' + value, lines)
+            self.assertFalse(any(line.startswith('bus_route_max_km=') for line in lines))
+            self.assertIn('bus_base=333', lines)
+
     def test_permissions_and_broken_file_fallback(self):
         anonymous = dashboard.app.test_client()
         self.assertEqual(401, anonymous.get('/api/p0/missions/config').status_code)

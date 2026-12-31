@@ -292,6 +292,25 @@ class BusRoutesApiTests(unittest.TestCase):
                           {'label': 'South End', 'flags': 'f'}], linear['stops_b'])
         self.assertEqual(2, routes[2]['id'])
 
+    def test_get_accepts_stop_leg_up_to_100000_and_rejects_out_of_range(self):
+        self._write('\n'.join([
+            route_line(rid=11, map_key='west_coast_usa', line_no=3,
+                       stops_a='1.0,2.0,3.0,m,0.0,Start;4.0,5.0,6.0,s,60000.0,Far;'
+                               '7.0,8.0,9.0,s,90000.0,Farther;10.0,11.0,12.0,f,100000.0,End',
+                       stops_b='1.0,2.0,3.0,m,0.0,Start;4.0,5.0,6.0,f,75000.0,End'),
+            route_line(rid=12, stops_a='1.0,2.0,3.0,m,0.0,Start;4.0,5.0,6.0,f,100001.0,TooFar'),
+            route_line(rid=13, stops_a='1.0,2.0,3.0,m,0.0,Start;4.0,5.0,6.0,f,-1.0,Negative'),
+        ]) + '\n')
+        loaded = events_api.load_bus_routes()
+        self.assertEqual([11], [route['id'] for route in loaded])
+        self.assertEqual(4, loaded[0]['stops_a_count'])
+        self.assertEqual(2, loaded[0]['stops_b_count'])
+        payload = self._get_routes()
+        self.assertEqual([11], [route['id'] for route in payload['routes']])
+        self.assertEqual(4, payload['routes'][0]['stops_a_count'])
+        self.assertEqual(['Start', 'Far', 'Farther', 'End'],
+                         payload['routes'][0]['labels_a'])
+
     def test_get_ignores_current_and_legacy_s_metadata(self):
         self._write('\n'.join([
             'm|italy|3',

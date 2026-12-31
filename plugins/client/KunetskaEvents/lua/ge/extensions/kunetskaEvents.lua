@@ -10221,7 +10221,7 @@ M._missionRouteMaxDist = 15000
 -- Road distance between two points through a private route planner instance.
 -- Returns dist, planned; falls back to 1.3x straight when the planner is
 -- unavailable or returns a bogus path. No 50..15000 clamp here; callers decide.
-M._missionRouteBetween = function(a, b, maxRatio)
+M._missionRouteBetween = function(a, b, maxRatio, maxDistOverride)
     if type(a) ~= "table" or type(b) ~= "table" then return 0, false end
     local ax, ay, az = tonumber(a.x) or 0, tonumber(a.y) or 0, tonumber(a.z) or 0
     local bx, by, bz = tonumber(b.x) or 0, tonumber(b.y) or 0, tonumber(b.z) or 0
@@ -10231,7 +10231,7 @@ M._missionRouteBetween = function(a, b, maxRatio)
     local dist = straight * 1.3
     local planned = false
     local ratio = tonumber(maxRatio) or M._missionRouteMaxRatio or 20.0
-    local maxDist = M._missionRouteMaxDist or 15000
+    local maxDist = tonumber(maxDistOverride) or M._missionRouteMaxDist or 15000
     pcall(function()
         local rp = M._missionRoutePlanner()
         if not (rp and rp.setupPathMulti) then return end
@@ -11174,6 +11174,13 @@ function ke_mission_start(format)
     model = model:gsub("[%s|%c]", "")
     if #model > 64 then model = model:sub(1, 64) end
     if TriggerServerEvent then
+        -- Starting a mission cancels any bus browsing session on the server;
+        -- drop a stale bus error locally too, since bus_idle may never arrive.
+        local b = M._bus
+        if type(b) == "table" and b.active ~= true and b.error ~= nil then
+            b.error = nil
+            if M._emitBusHud then M._emitBusHud() end
+        end
         pcall(TriggerServerEvent, "ke_mission_start",
             tostring(format or "") .. "|" .. tostring(hp) .. "|" .. model)
         return true
@@ -11372,7 +11379,7 @@ M._busNewState = function(shiftTrips, shiftTotal, capacity)
         lastVel = nil, lastPos = nil, sharp = 0, sharpCalmAt = nil, lastSharpReportAt = nil,
         lastHudEmitAt = 0, routeRequests = 0, routeAttempts = 0,
         continuationDeadline = nil,
-        browsing = false, target = nil, damageSeq = 0,
+        browsing = false, searchId = "", target = nil, damageSeq = 0,
         teleportTrip = nil, teleportVehId = nil, teleportGraceUntil = 0, teleportRetryAt = 0,
         teleportPending = false, teleportPendingTrip = nil, teleportPendingPrevTrip = nil,
     }
@@ -11636,9 +11643,12 @@ M._busFailRoute = function(code, detail)
     b.error = { code = c, detail = d }
     b.offers = {}
     b.browsing = false
+    local sid = tostring(b.searchId or "")
+    local payload = c .. "|" .. d
+    if sid ~= "" then payload = payload .. "|" .. sid end
     pcall(function()
         if TriggerServerEvent then
-            TriggerServerEvent("ke_bus_route_failed", c .. "|" .. d)
+            TriggerServerEvent("ke_bus_route_failed", payload)
         end
     end)
     if M._emitBusHud then M._emitBusHud() end
@@ -12758,6 +12768,8 @@ M._busSelectStops = function(list, start, minStops, maxStops, sep, maxRadius)
     return best
 end
 
+M._busRouteMaxM = 100000
+
 M._busPairDist = function(mode, a, b)
     if mode == "poi" then
         return M._busStraight(a, b) * 1.3, true
@@ -12766,7 +12778,7 @@ M._busPairDist = function(mode, a, b)
     if M._missionRouteBetween then
         dist, planned = M._missionRouteBetween(
             { x = a.x, y = a.y, z = a.z or 0 },
-            { x = b.x, y = b.y, z = b.z or 0 }, 4.0)
+            { x = b.x, y = b.y, z = b.z or 0 }, 4.0, M._busRouteMaxM)
     end
     if type(dist) ~= "number" or dist ~= dist or dist < 0 then dist = 0 end
     if not planned then return dist, false end
@@ -12901,9 +12913,9 @@ end
 
 M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
     local seq = {}
-    local totalLimit = tonumber(maxDist) or 15000
-    if totalLimit <= 0 then totalLimit = 15000 end
-    if totalLimit > 15000 then totalLimit = 15000 end
+    local totalLimit = tonumber(maxDist) or 50000
+    if totalLimit <= 0 then totalLimit = 50000 end
+    if totalLimit > 100000 then totalLimit = 100000 end
     if reverse then
         if kind == "ring" then
             seq[#seq + 1] = order[1]
@@ -12916,12 +12928,10 @@ M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
     end
     local records = {}
     local total = 0
-    local maxLeg = 4000
     local function addLeg(from, to)
         local dist, ok = M._busPairDist(mode, from, to)
         if mode == "graph" and not ok then return nil, "unplanned" end
         dist = math.max(0, dist)
-        if mode == "graph" and dist > maxLeg then return nil, "leg_long" end
         local leg = math.floor(dist + 0.5)
         total = total + leg
         if total > totalLimit then return nil, "total_long" end
@@ -12933,7 +12943,7 @@ M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
             local leg = 0
             if i > 1 then
                 local l, why = addLeg(seq[i - 1], stop)
-                if not l then return nil, nil, false, why end
+                if not l then return nil, nil, nil, false, why end
                 leg = l
             end
             records[#records + 1] = {
@@ -12942,7 +12952,7 @@ M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
             }
         end
         local closeLeg, why = addLeg(seq[#seq], seq[1])
-        if not closeLeg then return nil, nil, false, why end
+        if not closeLeg then return nil, nil, nil, false, why end
         records[#records + 1] = {
             x = seq[1].x, y = seq[1].y, z = seq[1].z,
             flags = "f", leg = closeLeg, label = seq[1].label,
@@ -12953,7 +12963,7 @@ M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
             local leg = 0
             if i > 1 then
                 local l, why = addLeg(seq[i - 1], stop)
-                if not l then return nil, nil, false, why end
+                if not l then return nil, nil, nil, false, why end
                 leg = l
             end
             local flags = "m"
@@ -12966,7 +12976,7 @@ M._busBuildDirection = function(kind, order, reverse, mode, maxDist)
     end
     local eta = math.floor(total / ((mode == "poi") and 10 or 12) + 0.5)
     if eta < 30 then eta = 30 end
-    if eta > 3600 then eta = 3600 end
+    if eta > 14400 then eta = 14400 end
     return records, total, eta, true, ""
 end
 
@@ -13020,6 +13030,8 @@ end
 
 M._busSendLine = function(line)
     if type(line) ~= "table" then return false end
+    local b = M._busEnsure()
+    local sid = tostring(b.searchId or "")
     local payload = table.concat({
         tostring(line.kind or "linear"),
         tostring(line.approx or 0),
@@ -13032,6 +13044,7 @@ M._busSendLine = function(line)
         tostring(math.floor((tonumber(line.etaB) or 0) + 0.5)),
         tostring(line.stopsB or ""),
     }, "|")
+    if sid ~= "" then payload = payload .. "|" .. sid end
     local ok = false
     pcall(function()
         if TriggerServerEvent then
@@ -13060,8 +13073,6 @@ M._busPlanCompact = function(pool, start, minStops, maxStops, sep, maxRadius, mo
     local orders = M._busInsertionOrders(start, pool, maxStops, sep, maxRadius)
     local validEntries = {}
     local lastWhy = "no_route"
-    local overLimit = false
-    local detourLimit = (mode == "poi") and 1.7 or 2.0
     for k = 2, maxStops do
         local raw = orders[k]
         if raw and #raw == k then
@@ -13076,18 +13087,14 @@ M._busPlanCompact = function(pool, start, minStops, maxStops, sep, maxRadius, mo
                         chain = chain + M._busStraight(labeled[i], labeled[i + 1])
                     end
                     local ratio = total / math.max(chain, 1)
-                    if k == 2 or ratio <= detourLimit then
-                        local entry = {
-                            k = k, order = labeled, line = line,
-                            total = total, ratio = ratio,
-                        }
-                        local old = validEntries[k]
-                        if not old or entry.total < old.total - 1e-6
-                            or (math.abs(entry.total - old.total) <= 1e-6 and entry.ratio < old.ratio) then
-                            validEntries[k] = entry
-                        end
-                    else
-                        overLimit = true
+                    local entry = {
+                        k = k, order = labeled, line = line,
+                        total = total, ratio = ratio,
+                    }
+                    local old = validEntries[k]
+                    if not old or entry.total < old.total - 1e-6
+                        or (math.abs(entry.total - old.total) <= 1e-6 and entry.ratio < old.ratio) then
+                        validEntries[k] = entry
                     end
                 else
                     lastWhy = why or lastWhy
@@ -13095,40 +13102,20 @@ M._busPlanCompact = function(pool, start, minStops, maxStops, sep, maxRadius, mo
             end
         end
     end
-    local firstK = nil
-    for k = minStops, maxStops do
-        if validEntries[k] then firstK = k; break end
+    local chosen = nil
+    for k = maxStops, minStops, -1 do
+        if validEntries[k] then chosen = validEntries[k]; break end
     end
-    if not firstK then
+    if not chosen then
         for k = minStops - 1, 2, -1 do
-            if validEntries[k] then firstK = k; break end
+            if validEntries[k] then chosen = validEntries[k]; break end
         end
     end
-    if not firstK then
-        return nil, nil, nil, (overLimit and "detour" or lastWhy)
-    end
-    local chosen = validEntries[firstK]
-    for k = firstK + 1, maxStops do
-        local e = validEntries[k]
-        if not e then break end
-        local delta = e.total - chosen.total
-        local avg = chosen.total / math.max(1, chosen.k - 1)
-        if delta <= math.max(900, 2.0 * avg) then
-            chosen = e
-        else
-            break
-        end
-    end
+    if not chosen then return nil, nil, nil, lastWhy end
     local ringLine = nil
     if chosen.k >= 3 then
         local rl = M._busTryBuildRoute("ring", chosen.order, mode, maxDist)
-        if rl then
-            local linTotal = chosen.total
-            local ringTotal = math.max(tonumber(rl.distA) or 0, tonumber(rl.distB) or 0)
-            if linTotal > 0 and ringTotal > 0 and ringTotal <= linTotal * 1.6 then
-                ringLine = rl
-            end
-        end
+        if rl then ringLine = rl end
     end
     return chosen.line, ringLine, chosen, ""
 end
@@ -13142,8 +13129,9 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
     if minStops > 6 then minStops = 6 end
     if maxStops < minStops then maxStops = minStops end
     if maxStops > 6 then maxStops = 6 end
-    local maxDist = M._busNum(maxDistM, 15000)
-    if not maxDist or maxDist <= 0 then maxDist = 15000 end
+    local maxDist = M._busNum(maxDistM, 50000)
+    if not maxDist or maxDist <= 0 then maxDist = 50000 end
+    if maxDist > 100000 then maxDist = 100000 end
     local ox, oy, oz = 0, 0, 0
     local hasPos = false
     pcall(function()
@@ -13274,12 +13262,36 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
     end)
     local pool = { start }
     local poolSeen = { [start] = true }
-    for _, it in ipairs(ranked) do
-        if not poolSeen[it.c] then
-            pool[#pool + 1] = it.c
-            poolSeen[it.c] = true
+    local rankedCount = #ranked
+    local function addPool(c)
+        if c and not poolSeen[c] then
+            pool[#pool + 1] = c
+            poolSeen[c] = true
         end
-        if #pool >= 20 then break end
+    end
+    if rankedCount <= 48 then
+        for _, it in ipairs(ranked) do addPool(it.c) end
+    else
+        -- Keep the nearest stops so the tight sep fallback can reach them,
+        -- then stratify the remaining slots across the rest of the ranking.
+        local nearCount = math.min(6, rankedCount)
+        for i = 1, nearCount do addPool(ranked[i] and ranked[i].c) end
+        local slots = 48 - #pool
+        if slots > 0 then
+            local firstIdx = nearCount + 1
+            for i = 0, slots - 1 do
+                local idx = firstIdx
+                if slots > 1 then
+                    idx = firstIdx
+                        + math.floor(i * (rankedCount - firstIdx) / (slots - 1) + 0.5)
+                end
+                addPool(ranked[idx] and ranked[idx].c)
+            end
+        end
+    end
+    local farD = 0
+    for _, it in ipairs(ranked) do
+        if it.d > farD then farD = it.d end
     end
     local availableCount = #candidates
     local minStopsEff = math.min(minStops, availableCount)
@@ -13288,8 +13300,11 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
     if maxStopsEff < minStopsEff then maxStopsEff = minStopsEff end
     if maxStopsEff > #pool then maxStopsEff = #pool end
     if maxStopsEff < minStopsEff then maxStopsEff = minStopsEff end
-    local sep = (mode == "poi") and 250 or 180
-    local maxRadius = (mode == "poi") and 5000 or 6000
+    local baseSep = (mode == "poi") and 250 or 180
+    local sepTarget = math.min(
+        maxDist / math.max(2, (maxStopsEff - 1) * 2),
+        farD / math.max(2, maxStopsEff))
+    local sep = math.max(baseSep, sepTarget)
     local maxAttempts = 4
     local attempts = 0
     local linearLine, ringLine = nil, nil
@@ -13297,9 +13312,12 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
     local lastWhy = "route_failed"
     while attempts < maxAttempts do
         attempts = attempts + 1
+        -- Last attempt falls back to the tightest spacing so nearby stops
+        -- are still reachable when a far stop stretched the initial sep.
+        if attempts == maxAttempts then sep = math.min(sep, 40) end
         b.routeAttempts = (b.routeAttempts or 0) + 1
         local line, ring, chosen, why = M._busPlanCompact(pool, start,
-            minStopsEff, maxStopsEff, sep, maxRadius, mode, maxDist)
+            minStopsEff, maxStopsEff, sep, nil, mode, maxDist)
         if line and chosen then
             local count = #(chosen.order or {})
             if count >= minStopsEff then
@@ -13313,8 +13331,6 @@ M._pickBusRoutes = function(minStops, maxStops, maxDistM)
         end
         sep = sep * 0.6
         if sep < 40 then sep = 40 end
-        maxRadius = maxRadius and (maxRadius * 0.75)
-        if maxRadius and maxRadius < 1500 then maxRadius = 1500 end
     end
     if not linearLine then
         if fallbackLine then
@@ -13352,6 +13368,7 @@ M._onBusMessage = function(kind, p)
         b.error = nil
         b.offers = {}
         b.browsing = true
+        b.searchId = tostring(p[5] or "")
         M._pickBusRoutes(M._busInt(p[2], 3), M._busInt(p[3], 6), p[4])
     else
         handled = false

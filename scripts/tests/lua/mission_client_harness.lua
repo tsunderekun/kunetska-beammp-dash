@@ -229,6 +229,15 @@ local function makeMissionPlanner()
         { pos = vec(a.x, a.y, a.z) },
         { pos = vec(b.x, b.y, b.z) },
       }
+    elseif missionPlannerMode == "one_way_far" then
+      if (a.x <= 600 and b.x <= 600) or (a.x <= 1 and b.x > 600) then
+        self.path = {
+          { pos = vec(a.x, a.y, a.z) },
+          { pos = vec(b.x, b.y, b.z) },
+        }
+      else
+        self.path = { { pos = vec(0, 0, 0) }, { pos = vec(1, 0, 0) } }
+      end
     elseif missionPlannerMode == "short_forward" then
       self.path = { { pos = vec(11, 0, 0) }, { pos = vec(31, 0, 0) } }
     elseif missionPlannerMode == "short_reverse" then
@@ -3161,6 +3170,82 @@ do
     return { markerInfo = { bigmapMarker = { pos = { x = x, y = y, z = z or 0 } } } }
   end
 
+  local function validBusRoute(payload)
+    local parts = split(payload or "")
+    if #parts < 10 then return false, "fields=" .. #parts end
+    local kind, approxFlag = parts[1], parts[2]
+    if kind ~= "linear" and kind ~= "ring" then return false, "kind=" .. tostring(kind) end
+    if approxFlag ~= "0" and approxFlag ~= "1" then
+      return false, "approx=" .. tostring(approxFlag)
+    end
+    if not busDirectionLabelsOk(parts[3], parts[7]) then return false, "dir" end
+    if parts[6] == "" or parts[10] == "" then return false, "stops_empty" end
+    local distA, etaA = tonumber(parts[4]) or 0, tonumber(parts[5]) or 0
+    local distB, etaB = tonumber(parts[8]) or 0, tonumber(parts[9]) or 0
+    if distA <= 0 or distB <= 0 then
+      return false, "dist=" .. tostring(distA) .. "/" .. tostring(distB)
+    end
+    if etaA <= 0 or etaB <= 0 then
+      return false, "eta=" .. tostring(etaA) .. "/" .. tostring(etaB)
+    end
+    local recA = busStopRecords(parts[6])
+    local recB = busStopRecords(parts[10])
+    if #recA < 2 or #recB < 2 then
+      return false, "recs=" .. tostring(#recA) .. "/" .. tostring(#recB)
+    end
+    local function flagsOk(recs)
+      if recs[1][4] ~= "s" or recs[#recs][4] ~= "f" then return false end
+      if kind == "ring" and (recs[1][1] ~= recs[#recs][1]
+          or recs[1][2] ~= recs[#recs][2]) then
+        return false
+      end
+      for i = 2, #recs - 1 do
+        if recs[i][4] ~= "m" then return false end
+      end
+      return true
+    end
+    if not flagsOk(recA) or not flagsOk(recB) then return false, "flags" end
+    if math.abs(sumLegs(recA) - distA) > 1 or math.abs(sumLegs(recB) - distB) > 1 then
+      return false, "leg_sum"
+    end
+    local div = (approxFlag == "1") and 10 or 12
+    local function etaFor(dist)
+      local eta = math.floor(dist / div + 0.5)
+      if eta < 30 then eta = 30 end
+      if eta > 14400 then eta = 14400 end
+      return eta
+    end
+    if etaA ~= etaFor(distA) or etaB ~= etaFor(distB) then
+      return false, "eta_calc=" .. tostring(etaA) .. "/" .. tostring(etaFor(distA))
+        .. "|" .. tostring(etaB) .. "/" .. tostring(etaFor(distB))
+    end
+    if #recA ~= #recB then return false, "rec_len" end
+    if kind == "linear" then
+      for i = 1, #recA do
+        local a, b = recA[i], recB[#recB - i + 1]
+        if a[1] ~= b[1] or a[2] ~= b[2] then return false, "not_reversed" end
+      end
+    else
+      if recA[1][1] ~= recB[1][1] or recA[1][2] ~= recB[1][2] then
+        return false, "ring_anchor"
+      end
+      if #recA > 2 then
+        local a2, b2 = recA[2], recB[#recB - 1]
+        if a2[1] ~= b2[1] or a2[2] ~= b2[2] then return false, "ring_reverse" end
+      end
+    end
+    return true, kind .. ":" .. tostring(distA)
+  end
+
+  local function allBusRoutesValid(routes)
+    if #routes == 0 then return false, "no_routes" end
+    for i, payload in ipairs(routes) do
+      local ok, why = validBusRoute(payload)
+      if not ok then return false, "route" .. tostring(i) .. ":" .. tostring(why) end
+    end
+    return true, ""
+  end
+
   -- 9.12 bus_request 4 fields: max_dist, max_stops <= 6, min clamp
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
@@ -3889,25 +3974,24 @@ do
     "nonTable=" .. tostring(nonTablePos) .. " n=" .. tostring(#collected)
       .. " empty=" .. tostring(emptyCount) .. " roads=" .. tostring(roadNamed))
 
-  -- 9.31 compact POI route: near cluster first, far hooks clipped, long ring skipped
+  do
+  -- 9.31 long POI route: spans far stops instead of staying in a near cluster
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
   _G.gameplay_rawPois = {
     getRawPoiListByLevel = function()
       return {
-        busPoi(100, 0, "Depot"),
-        busPoi(500, 0, "Cafe"),
-        busPoi(900, 0, "Garage"),
-        busPoi(1300, 0, "Shop"),
-        busPoi(100, 4000, "Far North"),
-        busPoi(100, -4000, "Far South"),
-        busPoi(5000, 0, "Far East"),
+        busPoi(0, 0, "Depot"),
+        busPoi(7000, 0, "Village"),
+        busPoi(14000, 0, "Market"),
+        busPoi(21000, 0, "Harbor"),
       }
     end,
   }
   sent = {}
-  M.onMission("bus_request|3|6|15000")
+  M.onMission("bus_request|3|4|30000")
   local compactRoutes = sentData("ke_bus_route")
+  local cFails = sentData("ke_bus_route_failed")
   local cLinParts = compactRoutes[1] and split(compactRoutes[1]) or {}
   local cRecs = busStopRecords(cLinParts[6])
   local cLabels = {}
@@ -3916,19 +4000,16 @@ do
   for _, rec in ipairs(cRecs) do
     local label = rec[6] or ""
     cLabels[label] = true
-    if label:find("Остановка", 1, true) or label == "Far North"
-      or label == "Far South" or label == "Far East" then
-      cRealNames = false
-    end
+    if label:find("Остановка", 1, true) then cRealNames = false end
     local x = tonumber(rec[1]) or 0
     if x < minX then minX = x end
     if x > maxX then maxX = x end
   end
   local cTotal = sumLegs(cRecs)
-  local compactOk = #compactRoutes == 1 and cLinParts[1] == "linear"
-    and #cRecs >= 3 and #cRecs <= 4 and cRealNames
-    and cLabels["Depot"] and cLabels["Shop"]
-    and minX >= 100 and maxX <= 1300 and cTotal <= 2000
+  local compactOk = #cFails == 0 and #compactRoutes >= 1 and cLinParts[1] == "linear"
+    and cLinParts[2] == "1" and #cRecs >= 3 and cRealNames
+    and cLabels["Depot"] and cLabels["Village"] and cLabels["Market"] and cLabels["Harbor"]
+    and maxX >= 21000 and cTotal > 15000 and cTotal <= 30000
     and approx(tonumber(cLinParts[4]) or 0, cTotal)
 
   resetState()
@@ -3947,12 +4028,14 @@ do
   M.onMission("bus_request|3|4|15000")
   local loopRoutes = sentData("ke_bus_route")
   local loopRingSent = #loopRoutes == 2 and split(loopRoutes[2])[1] == "ring"
-  report("bus_compact_route_prefers_near_poi_cluster",
+  report("bus_long_poi_route_spans_far_stops",
     compactOk and loopRingSent,
     "compact=" .. tostring(compactOk) .. " stops=" .. tostring(#cRecs)
       .. " len=" .. tostring(cTotal) .. " ring=" .. tostring(loopRingSent))
+  end
 
-  -- 9.32 compact graph route: nearest road cluster, far nodes not hooked
+  do
+  -- 9.32 long graph route: far road nodes are hooked, not just the near cluster
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
   setMissionPlanner("line")
@@ -3982,23 +4065,26 @@ do
   sent = {}
   M.onMission("bus_request|3|5|15000")
   local gRoutes = sentData("ke_bus_route")
+  local gFails = sentData("ke_bus_route_failed")
   local gLin = gRoutes[1] and split(gRoutes[1]) or {}
   local gRecs = busStopRecords(gLin[6])
   local gLabels = {}
-  local gOk = #gRecs >= 3 and #gRecs <= 4 and gLin[1] == "linear" and gLin[2] == "0"
+  local gOk = #gFails == 0 and #gRecs >= 3 and gLin[1] == "linear" and gLin[2] == "0"
   for _, rec in ipairs(gRecs) do
     local label = rec[6] or ""
     gLabels[label] = true
-    if label == "Quarry" or label == "Mine" or label:find("Остановка", 1, true) then
-      gOk = false
-    end
+    if label:find("Остановка", 1, true) then gOk = false end
   end
+  local gLen = sumLegs(gRecs)
   gOk = gOk and gLabels["Depot"] and gLabels["Terminal"]
-    and sumLegs(gRecs) <= 1400 and #gRoutes == 1
-  report("bus_compact_graph_prefers_near_cluster",
+    and gLabels["Quarry"] and gLabels["Mine"]
+    and gLen >= 4500 and gLen <= 15000
+    and approx(tonumber(gLin[4]) or 0, gLen)
+  report("bus_long_graph_route_uses_far_nodes",
     gOk,
-    "stops=" .. tostring(#gRecs) .. " len=" .. tostring(sumLegs(gRecs))
-      .. " routes=" .. tostring(#gRoutes))
+    "stops=" .. tostring(#gRecs) .. " len=" .. tostring(gLen)
+      .. " routes=" .. tostring(#gRoutes) .. " fails=" .. table.concat(gFails, ","))
+  end
 
   do
   -- 9.33 single POI scan per bus route request with road fallback
@@ -4277,14 +4363,15 @@ do
   end
 
   do
-  -- 9.41 strict detour limit rejects over-limit multi-stop routes (2 stops exempt)
+  -- 9.41 detour ratio no longer rejects winding routes; 4 stops stay valid
   resetState()
   fakeClock = 100
   vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
   setMissionPlanner("winding")
+  local detCoords = { { 0, 0 }, { 400, 0 }, { 400, 400 }, { 0, 400 } }
   local detNodes = {}
-  for i, x in ipairs({ 0, 400, 800, 1200 }) do
-    detNodes["d" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  for i, c in ipairs(detCoords) do
+    detNodes["d" .. i] = { pos = { x = c[1], y = c[2], z = 0 }, links = {} }
   end
   for i = 1, 4 do
     for j = 1, 4 do
@@ -4297,29 +4384,26 @@ do
       return {
         busPoi(0, 0, "A"),
         busPoi(400, 0, "B"),
-        busPoi(800, 0, "C"),
-        busPoi(1200, 0, "D"),
+        busPoi(400, 400, "C"),
+        busPoi(0, 400, "D"),
       }
     end,
   }
   sent = {}
   M.onMission("bus_request|3|4|15000")
-  local shortRoutes = sentData("ke_bus_route")
-  local shortFails = sentData("ke_bus_route_failed")
-  local shortRecs = shortRoutes[1] and busStopRecords(split(shortRoutes[1])[6]) or {}
-  local shortFallbackOk = #shortRoutes == 1 and #shortFails == 0
-    and split(shortRoutes[1])[1] == "linear" and #shortRecs == 2
-  sent = {}
-  M.onMission("bus_request|2|4|15000")
-  local twoStopRoutes = sentData("ke_bus_route")
-  local twoStopFails = sentData("ke_bus_route_failed")
-  local twoStopRecs = twoStopRoutes[1] and busStopRecords(split(twoStopRoutes[1])[6]) or {}
-  local twoStopOk = #twoStopRoutes == 1 and #twoStopFails == 0
-    and #twoStopRecs == 2
-  report("bus_detour_limit_rejects_over_limit",
-    shortFallbackOk and twoStopOk,
-    "short=" .. tostring(shortFallbackOk) .. " two=" .. tostring(twoStopOk)
-      .. " stops=" .. tostring(#shortRecs) .. " fails=" .. table.concat(shortFails, ","))
+  local windRoutes = sentData("ke_bus_route")
+  local windFails = sentData("ke_bus_route_failed")
+  local windParts = windRoutes[1] and split(windRoutes[1]) or {}
+  local windRecs = busStopRecords(windParts[6])
+  local windTotal = sumLegs(windRecs)
+  local windOk = #windFails == 0 and #windRoutes >= 1
+    and windParts[1] == "linear" and windParts[2] == "0"
+    and #windRecs > 2 and #windRecs <= 4
+    and windTotal > 2 * 400 and approx(tonumber(windParts[4]) or 0, windTotal)
+  report("bus_detour_ratio_allows_winding_route",
+    windOk,
+    "stops=" .. tostring(#windRecs) .. " len=" .. tostring(windTotal)
+      .. " rounds=" .. tostring(#windRoutes) .. " fails=" .. table.concat(windFails, ","))
   end
 
   do
@@ -4355,9 +4439,221 @@ do
   local noFallbackOk = #badRoutes == 0 and #badFails >= 1
     and badFails[1] == "route_failed|max_dist"
     and M._bus.error and M._bus.error.code == "route_failed"
-  report("bus_detour_limit_no_two_stop_fallback_fails",
+  report("bus_route_max_dist_no_fallback_fails",
     noFallbackOk,
     "routes=" .. tostring(#badRoutes) .. " fails=" .. table.concat(badFails, ","))
+  end
+
+  do
+  -- 9.41c long graph route >15 km with long legs goes through planner
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local longXs = { 0, 10000, 20000, 30000 }
+  local longNames = { "Depot", "Alpha", "Beta", "Far" }
+  local longNodes = {}
+  for i, x in ipairs(longXs) do
+    longNodes["l" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, #longXs do
+    for j = 1, #longXs do
+      if i ~= j then longNodes["l" .. i].links["l" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = longNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local out = {}
+      for i, x in ipairs(longXs) do
+        out[#out + 1] = busPoi(x, 0, longNames[i])
+      end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|50000")
+  local longRoutes = sentData("ke_bus_route")
+  local longFails = sentData("ke_bus_route_failed")
+  local longParts = longRoutes[1] and split(longRoutes[1]) or {}
+  local longRecs = busStopRecords(longParts[6])
+  local longLabels = {}
+  for _, rec in ipairs(longRecs) do longLabels[rec[6] or ""] = true end
+  local longTotal = sumLegs(longRecs)
+  local longValid, longWhy = allBusRoutesValid(longRoutes)
+  local longRecsB = busStopRecords(longParts[10])
+  local longRecB = longRecsB[1]
+  local longOk = #longFails == 0 and #longRoutes == 1 and longValid
+    and longParts[1] == "linear" and longParts[2] == "0"
+    and #longRecs >= 3 and longLabels["Depot"] and longLabels["Far"]
+    and longRecB and longRecB[6] == "Far"
+    and longTotal >= 29900 and longTotal <= 30100
+    and approx(tonumber(longParts[4]) or 0, longTotal)
+    and tonumber(longParts[5]) == 2500
+    and approx(tonumber(longParts[8]) or 0, longTotal)
+    and tonumber(longParts[9]) == 2500
+  report("bus_long_graph_route_over_15km",
+    longOk,
+    "stops=" .. tostring(#longRecs) .. " len=" .. tostring(longTotal)
+      .. " approx=" .. tostring(longParts[2]) .. " valid=" .. tostring(longValid)
+      .. ":" .. tostring(longWhy) .. " routes=" .. tostring(#longRoutes)
+      .. " fails=" .. table.concat(longFails, ","))
+  end
+
+  do
+  -- 9.41d long POI route >15 km (approx=1) spans far POIs
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  local farPoiXs = { 0, 12000, 24000, 36000 }
+  local farPoiNames = { "P0", "P12", "P24", "P36" }
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local out = {}
+      for i, x in ipairs(farPoiXs) do
+        out[#out + 1] = busPoi(x, 0, farPoiNames[i])
+      end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|50000")
+  local farRoutes = sentData("ke_bus_route")
+  local farFails = sentData("ke_bus_route_failed")
+  local farParts = farRoutes[1] and split(farRoutes[1]) or {}
+  local farRecs = busStopRecords(farParts[6])
+  local farLabels = {}
+  for _, rec in ipairs(farRecs) do farLabels[rec[6] or ""] = true end
+  local farTotal = sumLegs(farRecs)
+  local farValid, farWhy = allBusRoutesValid(farRoutes)
+  local farRecsB = busStopRecords(farParts[10])
+  local farLabelsB = {}
+  for _, rec in ipairs(farRecsB) do farLabelsB[rec[6] or ""] = true end
+  local farOk = #farFails == 0 and #farRoutes == 1 and farValid
+    and farParts[1] == "linear" and farParts[2] == "1"
+    and #farRecs >= 3 and farLabels["P0"] and farLabels["P36"]
+    and farLabelsB["P0"] and farLabelsB["P36"]
+    and farTotal >= 46799 and farTotal <= 46801
+    and farParts[4] == "46800" and farParts[8] == "46800"
+    and farParts[5] == "4680" and farParts[9] == "4680"
+  report("bus_long_poi_route_over_15km_approx",
+    farOk,
+    "stops=" .. tostring(#farRecs) .. " len=" .. tostring(farTotal)
+      .. " approx=" .. tostring(farParts[2]) .. " eta=" .. tostring(farParts[5])
+      .. " valid=" .. tostring(farValid) .. ":" .. tostring(farWhy)
+      .. " routes=" .. tostring(#farRoutes) .. " fails=" .. table.concat(farFails, ","))
+  end
+
+  do
+  -- 9.41e ring accepted even when ring/linear exceeds old 1.6 ratio cap
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local capXs = { 0, 1000, 2000, 3000 }
+  local capNodes = {}
+  for i, x in ipairs(capXs) do
+    capNodes["c" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, #capXs do
+    for j = 1, #capXs do
+      if i ~= j then capNodes["c" .. i].links["c" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = capNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "A"),
+        busPoi(1000, 0, "B"),
+        busPoi(2000, 0, "C"),
+        busPoi(3000, 0, "D"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|10000")
+  local capRoutes = sentData("ke_bus_route")
+  local capFails = sentData("ke_bus_route_failed")
+  local capLin = capRoutes[1] and split(capRoutes[1]) or {}
+  local capRing = capRoutes[2] and split(capRoutes[2]) or {}
+  local capLinTotal = tonumber(capLin[4]) or 0
+  local capRingTotal = tonumber(capRing[4]) or 0
+  local capValid, capWhy = allBusRoutesValid(capRoutes)
+  local capOk = #capFails == 0 and #capRoutes == 2 and capValid
+    and capLin[1] == "linear" and capRing[1] == "ring"
+    and capLinTotal > 0 and capRingTotal > 0
+    and capRingTotal > capLinTotal * 1.6 and capRingTotal <= 10000
+  report("bus_ring_allowed_when_over_old_ratio_cap",
+    capOk,
+    "routes=" .. tostring(#capRoutes) .. " lin=" .. tostring(capLinTotal)
+      .. " ring=" .. tostring(capRingTotal) .. " valid=" .. tostring(capValid)
+      .. ":" .. tostring(capWhy) .. " fails=" .. table.concat(capFails, ","))
+  end
+
+  do
+  -- 9.41f route limit override: default 15000 still applies without 4th arg
+  resetState()
+  setMissionPlanner("line")
+  local dDefault, pDefault = M._missionRouteBetween(
+    { x = 0, y = 0, z = 0 }, { x = 20000, y = 0, z = 0 }, 4.0)
+  local dOverride, pOverride = M._missionRouteBetween(
+    { x = 0, y = 0, z = 0 }, { x = 20000, y = 0, z = 0 }, 4.0, 100000)
+  local pairD, pairOk = M._busPairDist("graph",
+    { x = 0, y = 0, z = 0 }, { x = 20000, y = 0, z = 0 })
+  local overrideOk = not pDefault and approx(dDefault, 26000)
+    and pOverride and approx(dOverride, 20000)
+    and pairOk and approx(pairD, 20000)
+  report("mission_route_dist_override_and_bus_pair_dist",
+    overrideOk,
+    "default=" .. tostring(pDefault) .. "/" .. tostring(dDefault)
+      .. " override=" .. tostring(pOverride) .. "/" .. tostring(dOverride)
+      .. " pair=" .. tostring(pairOk) .. "/" .. tostring(pairD))
+  end
+
+  do
+  -- 9.41g default max_dist 50000 when argument omitted
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local defXs = { 0, 20000, 40000 }
+  local defNodes = {}
+  for i, x in ipairs(defXs) do
+    defNodes["f" .. i] = { pos = { x = x, y = 0, z = 0 }, links = {} }
+  end
+  for i = 1, #defXs do
+    for j = 1, #defXs do
+      if i ~= j then defNodes["f" .. i].links["f" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = defNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "Depot"),
+        busPoi(20000, 0, "Mid"),
+        busPoi(40000, 0, "Far"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|2|3")
+  local defRoutes = sentData("ke_bus_route")
+  local defFails = sentData("ke_bus_route_failed")
+  local defParts = defRoutes[1] and split(defRoutes[1]) or {}
+  local defRecs = busStopRecords(defParts[6])
+  local defLabels = {}
+  for _, rec in ipairs(defRecs) do defLabels[rec[6] or ""] = true end
+  local defTotal = sumLegs(defRecs)
+  local defValid, defWhy = allBusRoutesValid(defRoutes)
+  local defOk = #defFails == 0 and #defRoutes == 1 and defValid
+    and defParts[1] == "linear" and defParts[2] == "0" and #defRecs >= 3
+    and defLabels["Depot"] and defLabels["Far"]
+    and defTotal >= 39900 and defTotal <= 40100
+    and approx(tonumber(defParts[4]) or 0, defTotal)
+    and tonumber(defParts[5]) == 3333
+  report("bus_default_max_dist_50km",
+    defOk,
+    "stops=" .. tostring(#defRecs) .. " len=" .. tostring(defTotal)
+      .. " valid=" .. tostring(defValid) .. ":" .. tostring(defWhy)
+      .. " routes=" .. tostring(#defRoutes) .. " fails=" .. table.concat(defFails, ","))
   end
 
   do
@@ -4420,6 +4716,309 @@ do
   report("bus_poi_name_inheritance_height_limit",
     heightOk,
     "h100=" .. tostring(heightByX[100] and heightByX[100].label))
+  end
+
+  do
+  -- 9.43a failed direction build returns five values with ok=false
+  local orderTwo = {
+    { x = 0, y = 0, z = 0, label = "A" },
+    { x = 10000, y = 0, z = 0, label = "B" },
+  }
+  local rL, dL, eL, okL, wL = M._busBuildDirection("linear", orderTwo, false, "poi", 1000)
+  local linearFailOk = rL == nil and dL == nil and eL == nil and okL == false
+    and wL == "total_long"
+  local orderThree = {
+    { x = 0, y = 0, z = 0, label = "A" },
+    { x = 10000, y = 0, z = 0, label = "B" },
+    { x = 20000, y = 0, z = 0, label = "C" },
+  }
+  local rR1, dR1, eR1, okR1, wR1 = M._busBuildDirection("ring", orderThree, false, "poi", 20000)
+  local ringLegFailOk = rR1 == nil and dR1 == nil and eR1 == nil and okR1 == false
+    and wR1 == "total_long"
+  local triOrder = {
+    { x = 0, y = 0, z = 0, label = "A" },
+    { x = 10000, y = 0, z = 0, label = "B" },
+    { x = 0, y = 10000, z = 0, label = "C" },
+  }
+  local rR2, dR2, eR2, okR2, wR2 = M._busBuildDirection("ring", triOrder, false, "poi", 35000)
+  local ringCloseFailOk = rR2 == nil and dR2 == nil and eR2 == nil and okR2 == false
+    and wR2 == "total_long"
+  local tr, tw = M._busTryBuildRoute("ring", triOrder, "poi", 35000)
+  local tryFailOk = tr == nil and tw == "total_long"
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "A"),
+        busPoi(12000, 0, "B"),
+        busPoi(0, 12000, "C"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|3|50000")
+  local triRoutes = sentData("ke_bus_route")
+  local triFails = sentData("ke_bus_route_failed")
+  local triValid, triWhy = allBusRoutesValid(triRoutes)
+  local triParts = triRoutes[1] and split(triRoutes[1]) or {}
+  local triOk = triValid and #triRoutes == 1 and #triFails == 0
+    and triParts[1] == "linear"
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      return {
+        busPoi(0, 0, "P0"),
+        busPoi(12000, 0, "P12"),
+        busPoi(24000, 0, "P24"),
+      }
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|50000")
+  local poilRoutes = sentData("ke_bus_route")
+  local poilFails = sentData("ke_bus_route_failed")
+  local poilValid, poilWhy = allBusRoutesValid(poilRoutes)
+  local poilParts = poilRoutes[1] and split(poilRoutes[1]) or {}
+  local poilOk = poilValid and #poilRoutes == 1 and #poilFails == 0
+    and poilParts[1] == "linear"
+
+  report("bus_build_direction_failure_returns",
+    linearFailOk and ringLegFailOk and ringCloseFailOk and tryFailOk
+      and triOk and poilOk,
+    "linear=" .. tostring(linearFailOk) .. " ringLeg=" .. tostring(ringLegFailOk)
+      .. " ringClose=" .. tostring(ringCloseFailOk) .. " try=" .. tostring(tryFailOk)
+      .. " tri=" .. tostring(triOk) .. ":" .. tostring(triValid) .. ":" .. tostring(triWhy)
+      .. " poil=" .. tostring(poilOk) .. ":" .. tostring(poilValid) .. ":" .. tostring(poilWhy))
+  end
+
+  do
+  -- 9.43b last attempt uses tight sep to recover nearby stops beside a far stop
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("line")
+  local fbPts = { { 0, 0 }, { 300, 300 }, { 600, 0 }, { 30000, 0 } }
+  local fbNames = { "A", "B", "C", "Far" }
+  local fbNodes = {}
+  for i, p in ipairs(fbPts) do
+    fbNodes["fb" .. i] = { pos = { x = p[1], y = p[2], z = 0 }, links = {} }
+  end
+  for i = 1, #fbPts do
+    for j = 1, #fbPts do
+      if i ~= j then fbNodes["fb" .. i].links["fb" .. j] = { drivability = 1 } end
+    end
+  end
+  mapData.nodes = fbNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local out = {}
+      for i, p in ipairs(fbPts) do out[#out + 1] = busPoi(p[1], p[2], fbNames[i]) end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|30000")
+  local fbRoutes = sentData("ke_bus_route")
+  local fbFails = sentData("ke_bus_route_failed")
+  local fbValid, fbWhy = allBusRoutesValid(fbRoutes)
+  local fbLin = fbRoutes[1] and split(fbRoutes[1]) or {}
+  local fbLinRecs = busStopRecords(fbLin[6])
+  local fbLabels = {}
+  for _, rec in ipairs(fbLinRecs) do fbLabels[rec[6] or ""] = true end
+  local fbOk = fbValid and #fbFails == 0 and fbLin[1] == "linear"
+    and #fbLinRecs == 3 and fbLabels["A"] and fbLabels["B"] and fbLabels["C"]
+    and not fbLabels["Far"]
+    and tonumber(fbLin[4]) and tonumber(fbLin[4]) >= 800 and tonumber(fbLin[4]) <= 900
+  report("bus_compact_fallback_last_attempt",
+    fbOk,
+    "routes=" .. tostring(#fbRoutes) .. " valid=" .. tostring(fbValid)
+      .. ":" .. tostring(fbWhy) .. " stops=" .. tostring(#fbLinRecs)
+      .. " fails=" .. table.concat(fbFails, ","))
+  end
+
+  do
+  -- 9.43c search_id echoed on route/route_failed, legacy payloads stay 10/2 fields
+  local function setIdPois()
+    _G.gameplay_rawPois = {
+      getRawPoiListByLevel = function()
+        return {
+          busPoi(100, 0, "A"),
+          busPoi(600, 0, "B"),
+          busPoi(2000, 0, "C"),
+        }
+      end,
+    }
+  end
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setIdPois()
+  sent = {}
+  M.onMission("bus_request|2|3|15000|s7")
+  local idRoutes = sentData("ke_bus_route")
+  local idRoute = idRoutes[#idRoutes]
+  local idParts = idRoute and split(idRoute) or {}
+  local idValid, idWhy = allBusRoutesValid(idRoutes)
+  local idOk = #idRoutes >= 1 and idValid and #idParts == 11
+    and idParts[11] == "s7" and M._bus.searchId == "s7"
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = { getRawPoiListByLevel = function() return {} end }
+  sent = {}
+  M.onMission("bus_request|3|4|15000|s8")
+  local idFails = sentData("ke_bus_route_failed")
+  local idFailParts = idFails[1] and split(idFails[1]) or {}
+  local failIdOk = #sentData("ke_bus_route") == 0 and #idFails == 1
+    and idFails[1] == "no_graph_no_pois|0|s8" and #idFailParts == 3
+    and idFailParts[3] == "s8"
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setIdPois()
+  sent = {}
+  M.onMission("bus_request|2|3|15000")
+  local legacyRoutes = sentData("ke_bus_route")
+  local legacyRoute = legacyRoutes[#legacyRoutes]
+  local legacyParts = legacyRoute and split(legacyRoute) or {}
+  local legacyValid, legacyWhy = allBusRoutesValid(legacyRoutes)
+  local legacyRouteOk = #legacyRoutes >= 1 and legacyValid
+    and #legacyParts == 10 and M._bus.searchId == ""
+
+  M.onMission("bus_request|2|3|15000|s9")
+  local afterIdSearch = M._bus.searchId == "s9"
+  M.onMission("bus_idle|1|2")
+  local idleResetOk = afterIdSearch and M._bus.searchId == ""
+  sent = {}
+  setIdPois()
+  M.onMission("bus_request|2|3|15000")
+  local idleRoutes = sentData("ke_bus_route")
+  local idleRoute = idleRoutes[#idleRoutes]
+  local idleParts = idleRoute and split(idleRoute) or {}
+  local idleValid, idleWhy = allBusRoutesValid(idleRoutes)
+  local idleLegacyOk = #idleRoutes >= 1 and idleValid and #idleParts == 10
+    and M._bus.searchId == ""
+
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  _G.gameplay_rawPois = { getRawPoiListByLevel = function() return {} end }
+  sent = {}
+  M.onMission("bus_request|3|4|15000")
+  local legacyFails = sentData("ke_bus_route_failed")
+  local legacyFailParts = legacyFails[1] and split(legacyFails[1]) or {}
+  local failLegacyOk = #legacyFails == 1 and legacyFails[1] == "no_graph_no_pois|0"
+    and #legacyFailParts == 2
+
+  report("bus_search_id_echoed_on_route_and_failure",
+    idOk and failIdOk and legacyRouteOk and idleResetOk and idleLegacyOk and failLegacyOk,
+    "id=" .. tostring(idOk) .. ":" .. tostring(idValid) .. ":" .. tostring(idWhy)
+      .. " fields=" .. tostring(#idParts) .. " last=" .. tostring(idParts[11])
+      .. " failId=" .. tostring(failIdOk) .. ":" .. tostring(idFails[1])
+      .. " legacy=" .. tostring(legacyRouteOk) .. ":" .. tostring(#legacyParts)
+      .. ":" .. tostring(legacyWhy)
+      .. " idle=" .. tostring(idleResetOk) .. "/" .. tostring(idleLegacyOk)
+      .. ":" .. tostring(#idleParts) .. ":" .. tostring(idleWhy)
+      .. " failLegacy=" .. tostring(failLegacyOk) .. ":" .. tostring(legacyFails[1]))
+  end
+
+  do
+  -- 9.43d stratified pool keeps nearest stops when 241 candidates exist
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  setMissionPlanner("one_way_far")
+  local poolPts = { { 0, 0 }, { 300, 0 }, { 600, 0 } }
+  local poolNames = { "Depot", "Near1", "Near2" }
+  for i = 1, 238 do
+    poolPts[#poolPts + 1] = { 2000 + (i - 1) * 120, 0 }
+    poolNames[#poolNames + 1] = "Far" .. tostring(i)
+  end
+  local poolNodes = {}
+  for i, p in ipairs(poolPts) do
+    local links = {}
+    if i > 1 then links["p" .. tostring(i - 1)] = { drivability = 1 } end
+    if i < #poolPts then links["p" .. tostring(i + 1)] = { drivability = 1 } end
+    poolNodes["p" .. tostring(i)] = { pos = { x = p[1], y = p[2], z = 0 }, links = links }
+  end
+  mapData.nodes = poolNodes
+  _G.gameplay_rawPois = {
+    getRawPoiListByLevel = function()
+      local out = {}
+      for i, p in ipairs(poolPts) do
+        out[#out + 1] = busPoi(p[1], p[2], poolNames[i])
+      end
+      return out
+    end,
+  }
+  sent = {}
+  M.onMission("bus_request|3|4|50000")
+  local poolRoutes = sentData("ke_bus_route")
+  local poolFails = sentData("ke_bus_route_failed")
+  local poolValid, poolWhy = allBusRoutesValid(poolRoutes)
+  local poolLin = poolRoutes[1] and split(poolRoutes[1]) or {}
+  local poolRecs = busStopRecords(poolLin[6])
+  local poolLabels = {}
+  for _, rec in ipairs(poolRecs) do poolLabels[rec[6] or ""] = true end
+  local poolOk = poolValid and #poolFails == 0 and poolLin[1] == "linear"
+    and #poolRecs == 3 and poolLabels["Depot"] and poolLabels["Near1"]
+    and poolLabels["Near2"]
+  report("bus_pool_keeps_nearest_among_241_candidates",
+    poolOk,
+    "routes=" .. tostring(#poolRoutes) .. " valid=" .. tostring(poolValid)
+      .. ":" .. tostring(poolWhy) .. " stops=" .. tostring(#poolRecs)
+      .. " fail=" .. table.concat(poolFails, ","))
+  end
+
+  do
+  -- 9.44 starting a mission clears a stale inactive bus error
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("bus_error|route_invalid|dirA_leg_geometry")
+  local staleSnap = lastGui("KunetskaMissionBus")
+  local staleOk = staleSnap and staleSnap.active == false
+    and staleSnap.error and staleSnap.error.code == "route_invalid"
+  sent = {}
+  local startOk = M.ke_mission_start("delivery")
+  local startCall = sentData("ke_mission_start")[1]
+  local startParts = startCall and split(startCall) or {}
+  local clearedSnap = lastGui("KunetskaMissionBus")
+  local clearedOk = startOk == true and #sentData("ke_mission_start") == 1
+    and startParts[1] == "delivery" and #startParts == 3
+    and M._bus.error == nil
+    and clearedSnap and clearedSnap.error == nil
+
+  -- active bus keeps its error
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M.onMission("bus_start|T2|L2|12|ring|1|B → A|A|2|1000|100|100|0|0,0,0,s,0,A;500,0,0,f,500,B")
+  M.onMission("bus_error|busy|locked")
+  sent = {}
+  local activeStart = M.ke_mission_start("taxi")
+  local activeSnap = lastGui("KunetskaMissionBus")
+  local activeOk = M._bus.active == true and activeStart == true
+    and M._bus.error and M._bus.error.code == "busy"
+    and activeSnap and activeSnap.error and activeSnap.error.code == "busy"
+
+  -- no error and no bus state behave as before
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  sent = {}
+  local plainStart = M.ke_mission_start("taxi")
+  local plainOk = plainStart == true and #sentData("ke_mission_start") == 1
+    and M._bus.error == nil and countGui("KunetskaMissionBus") == 0
+  resetState()
+  vehicle = makeVehicle({ x = 0, y = 0, z = 0 })
+  M._bus = nil
+  sent = {}
+  local nilStart = M.ke_mission_start("taxi")
+  local nilOk = nilStart == true and #sentData("ke_mission_start") == 1
+    and M._bus == nil
+  report("bus_error_cleared_on_mission_start",
+    staleOk and clearedOk and activeOk and plainOk and nilOk,
+    "stale=" .. tostring(staleOk) .. " cleared=" .. tostring(clearedOk)
+      .. " active=" .. tostring(activeOk) .. " plain=" .. tostring(plainOk)
+      .. " nil=" .. tostring(nilOk))
   end
   end
   runBusNewTests()

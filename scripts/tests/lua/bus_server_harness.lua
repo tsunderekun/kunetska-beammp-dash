@@ -389,6 +389,7 @@ local function reset_state(clearRoutes)
   st.mission_stats_dirty = false
   st.mission_stats_flush_at = 0
   st.bus_missions = {}
+  st.bus_search_seq = 0
   st.bus_pending_acks = {}
   st.phase = "idle"
   st.participants = {}
@@ -488,7 +489,7 @@ do
     classOk and d.bus_stops_min == 3 and d.bus_stops_max == 6
       and d.bus_capacity_max == 60 and d.bus_stop_radius == 15
       and d.bus_damage_limit == 75 and d.bus_shift_max_trips == 10
-      and d.bus_route_max_km == 15 and d.bus_base == 250 and d.bus_per_km == 11
+      and d.bus_route_max_km == 50 and d.bus_base == 250 and d.bus_per_km == 11
       and d.bus_per_stop == 3 and d.bus_per_pax == 4 and d.bus_occupancy_bonus == 10,
     "classes=" .. tostring(classOk) .. " stops=" .. tostring(d.bus_stops_min) .. "/" .. tostring(d.bus_stops_max))
 
@@ -498,16 +499,22 @@ do
     .. "bus_shift_max_trips=999\nbus_route_max_km=0\nbus_base=abc\n"
     .. "bus_per_km=2000\nbus_per_pax=-5\n")
   local c = KE.mission.loadConfig()
+  write_file(configPath, "bus_route_max_km=999\n")
+  local cHi = KE.mission.loadConfig()
+  write_file(configPath, "bus_route_max_km=1\n")
+  local cOne = KE.mission.loadConfig()
   report("bus_config_parses_and_clamps",
     #c.bus_classes == 2 and c.bus_classes[1] == "bus" and c.bus_classes[2] == "pickup_van"
       and c.bus_stops_min == 2 and c.bus_stops_max == 6
       and c.bus_capacity_max == 80 and c.bus_stop_radius == 8
       and c.bus_damage_limit == 95 and c.bus_shift_max_trips == 50
       and c.bus_route_max_km == 1 and c.bus_base == 250 and c.bus_per_km == 1000
-      and c.bus_per_pax == 0,
+      and c.bus_per_pax == 0 and cHi.bus_route_max_km == 100
+      and cOne.bus_route_max_km == 1,
     "classes=" .. tostring(c.bus_classes and #c.bus_classes) .. " stops="
       .. tostring(c.bus_stops_min) .. "/" .. tostring(c.bus_stops_max)
-      .. " cap=" .. tostring(c.bus_capacity_max) .. " route=" .. tostring(c.bus_route_max_km))
+      .. " cap=" .. tostring(c.bus_capacity_max) .. " route=" .. tostring(c.bus_route_max_km)
+      .. " hi=" .. tostring(cHi.bus_route_max_km) .. " one=" .. tostring(cOne.bus_route_max_km))
   write_file(configPath, "")
   KE.mission.loadConfig()
 end
@@ -536,10 +543,12 @@ do
   local req = split_payload(last_event_for(0, "bus_request|"))
   local m = state_ref().bus_missions[0]
   report("bus_start_accepts_bus_model_and_requests",
-    req[1] == "bus_request" and req[2] == "3" and req[3] == "6" and req[4] == "15000"
+    req[1] == "bus_request" and req[2] == "3" and req[3] == "6" and req[4] == "50000"
       and m ~= nil and m.stage == "browsing" and m.capacity == 20
-      and m.model == "bus" and m.shift_trips == 0 and m.shift_total == 0,
-    "req=" .. table.concat(req, ",") .. " stage=" .. tostring(m and m.stage))
+      and m.model == "bus" and m.shift_trips == 0 and m.shift_total == 0
+      and m.search_id ~= nil and m.search_id ~= "" and req[5] == m.search_id,
+    "req=" .. table.concat(req, ",") .. " stage=" .. tostring(m and m.stage)
+      .. " sid=" .. tostring(m and m.search_id))
 
   ke_onBusCancel(0, "")
   events = {}; sent = {}
@@ -663,7 +672,7 @@ do
   end
   expectBad("loop|0|A|1700|300|" .. LINEAR.stopsA .. "|B|1700|300|" .. LINEAR.stopsB, "kind")
   expectBad("linear|2|A|1700|300|" .. LINEAR.stopsA .. "|B|1700|300|" .. LINEAR.stopsB, "approx")
-  expectBad("linear|0|A|1700|300|nan,200,5,s,0,X|600,200,5,f,500,Y|B|1700|300|" .. LINEAR.stopsB, "nan")
+  expectBad("linear|0|A|1700|300|nan,200,5,s,0,X;600,200,5,f,500,Y|B|1700|300|" .. LINEAR.stopsB, "nan")
   expectBad("linear|0|A|1700|300|100,200,5,s,0,Only|B|1700|300|100,200,5,f,0,Only", "count")
   local badRingStops = table.concat({
     stopRec(2000, 2000, 5, "s", 0, "Station"),
@@ -1207,29 +1216,52 @@ end
 do
   reset_state(true)
   set_vehicle(0, 100, 200, 5)
-  ke_onMissionStart(0, "taxi|150|covet")
-  local taxiStarted = state_ref().missions[0] ~= nil
+
+  -- An active taxi mission still blocks a bus start.
+  state_ref().missions[0] = { format = "taxi", stage = "active" }
   events = {}; sent = {}
   start_bus(0, "bus", 20)
   local err = bus_error_parts(0)
   local blockedByTaxi = err[1] == "bus_error" and err[2] == "already_active"
     and chat_has("already active") and state_ref().bus_missions[0] == nil
-  ke_onMissionAbandon(0, "")
+  state_ref().missions[0] = nil
 
+  -- A browsing taxi session is cancelled silently when switching to bus.
   events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local taxiBrowsing = state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "browsing"
+  events = {}; sent = {}
+  start_bus(0, "bus", 20)
+  local busStartedFromTaxi = taxiBrowsing
+    and state_ref().bus_missions[0] ~= nil
+    and state_ref().bus_missions[0].stage == "browsing"
+    and state_ref().missions[0] == nil
+    and last_event_for(0, "abandoned|idle") ~= nil
+    and last_event_for(0, "bus_error|") == nil
+    and not chat_has("already active")
+  events = {}; sent = {}
+  ke_onBusCancel(0, "")
+  local idleAfterCancel = last_event_for(0, "bus_idle|0|0") ~= nil
+    and state_ref().bus_missions[0] == nil
+
+  -- A browsing bus session is cancelled silently when switching to taxi.
   start_bus(0, "bus", 20)
   local busBrowsing = state_ref().bus_missions[0] ~= nil
     and state_ref().bus_missions[0].stage == "browsing"
   events = {}; sent = {}
   ke_onMissionStart(0, "taxi|150|covet")
-  local taxiErr = split_payload(last_event_for(0, "error|"))
-  local taxiBlockedByBus = taxiErr[1] == "error" and taxiErr[2] == "already_active"
-    and state_ref().missions[0] == nil and chat_has("already active")
-  events = {}
-  ke_onBusCancel(0, "")
-  local idleAfterCancel = last_event_for(0, "bus_idle|0|0") ~= nil
+  local taxiStartedFromBus = busBrowsing
+    and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "browsing"
     and state_ref().bus_missions[0] == nil
+    and last_event_for(0, "bus_idle|0|0") ~= nil
+    and last_event_for(0, "error|") == nil
+    and not chat_has("already active")
+  events = {}; sent = {}
+  ke_onMissionAbandon(0, "")
 
+  -- An active bus trip still blocks delivery and taxi starts.
   start_bus(0, "bus", 20)
   submit_route(0, LINEAR)
   local offers = parse_bus_offers(last_event_for(0, "bus_offers|"))
@@ -1239,13 +1271,93 @@ do
   ke_onMissionStart(0, "delivery|150|pickup")
   local delErr = split_payload(last_event_for(0, "error|"))
   local deliveryBlocked = delErr[1] == "error" and delErr[2] == "already_active"
-    and state_ref().missions[0] == nil
+    and state_ref().missions[0] == nil and chat_has("already active")
+  events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local taxiErr = split_payload(last_event_for(0, "error|"))
+  local taxiBlockedByBus = taxiErr[1] == "error" and taxiErr[2] == "already_active"
+    and state_ref().missions[0] == nil and chat_has("already active")
   report("bus_taxi_conflicts_both_ways",
-    taxiStarted and blockedByTaxi and busBrowsing and taxiBlockedByBus
-      and idleAfterCancel and deliveryBlocked,
-    "taxi=" .. tostring(taxiStarted) .. " blockedByTaxi=" .. tostring(blockedByTaxi)
-      .. " taxiBlockedByBus=" .. tostring(taxiBlockedByBus)
-      .. " deliveryBlocked=" .. tostring(deliveryBlocked))
+    blockedByTaxi and taxiBrowsing and busStartedFromTaxi and idleAfterCancel
+      and busBrowsing and taxiStartedFromBus and deliveryBlocked and taxiBlockedByBus,
+    "blockedByTaxi=" .. tostring(blockedByTaxi)
+      .. " busFromTaxi=" .. tostring(busStartedFromTaxi)
+      .. " idle=" .. tostring(idleAfterCancel)
+      .. " taxiFromBus=" .. tostring(taxiStartedFromBus)
+      .. " deliveryBlocked=" .. tostring(deliveryBlocked)
+      .. " taxiBlockedByBus=" .. tostring(taxiBlockedByBus))
+end
+
+-- Failed bus route keeps the browsing session, then switching to delivery
+-- must cancel it silently instead of answering already_active.
+do
+  reset_state(true)
+  set_vehicle(0, 100, 200, 5)
+  start_bus(0, "bus", 20)
+  events = {}; sent = {}
+  ke_onBusRoute(0, "loop|0|A|1700|300|" .. LINEAR.stopsA
+    .. "|B|1700|300|" .. LINEAR.stopsB)
+  local badErr = bus_error_parts(0)
+  local failed = badErr[1] == "bus_error" and badErr[2] == "route_invalid"
+    and state_ref().bus_missions[0] ~= nil
+    and state_ref().bus_missions[0].stage == "browsing"
+  events = {}; sent = {}
+  ke_onMissionStart(0, "delivery|150|pickup")
+  local delM = state_ref().missions[0]
+  local switched = failed
+    and last_event_for(0, "error|") == nil
+    and not chat_has("already active")
+    and state_ref().bus_missions[0] == nil
+    and last_event_for(0, "bus_idle|0|0") ~= nil
+    and delM ~= nil and delM.format == "delivery" and delM.stage == "browsing"
+  report("bus_switch_from_failed_browsing_to_delivery", switched,
+    "failed=" .. tostring(failed) .. " err=" .. tostring(badErr[1]) .. "/" .. tostring(badErr[2])
+      .. " bus=" .. tostring(state_ref().bus_missions[0] ~= nil)
+      .. " m=" .. tostring(delM and (tostring(delM.format) .. ":" .. tostring(delM.stage))))
+  ke_onMissionAbandon(0, "")
+end
+
+-- Switching browsing sessions between taxi, delivery and bus must clear the
+-- old session and release any chained reservation.
+do
+  reset_state(true)
+  set_vehicle(0, 100, 200, 5)
+  ke_onMissionStart(0, "taxi|150|covet")
+  local taxiBrowse = state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "browsing"
+  events = {}; sent = {}
+  start_bus(0, "bus", 20)
+  local busM = state_ref().bus_missions[0]
+  local switchedToBus = taxiBrowse and busM ~= nil and busM.stage == "browsing"
+    and state_ref().missions[0] == nil
+    and last_event_for(0, "abandoned|idle") ~= nil
+    and last_event_for(0, "bus_error|") == nil
+    and not chat_has("already active")
+
+  events = {}; sent = {}
+  ke_onBusCancel(0, "")
+  events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local st = state_ref()
+  local oldTaxi = st.missions[0]
+  st.mission_orders = st.mission_orders or {}
+  st.mission_orders["ord_chain"] = { id = "ord_chain", reserved_by = 0, format = "taxi" }
+  oldTaxi.chained_order_id = "ord_chain"
+  events = {}; sent = {}
+  ke_onMissionStart(0, "delivery|150|pickup")
+  local delM = st.missions[0]
+  local switchedToDelivery = oldTaxi ~= nil and delM ~= nil and delM ~= oldTaxi
+    and delM.format == "delivery" and delM.stage == "browsing"
+    and st.mission_orders["ord_chain"].reserved_by == nil
+    and delM.chained_order_id == nil
+    and last_event_for(0, "abandoned|idle") ~= nil
+    and last_event_for(0, "error|") == nil
+    and not chat_has("already active")
+  report("bus_switch_browsing_cancels_old_session",
+    switchedToBus and switchedToDelivery,
+    "toBus=" .. tostring(switchedToBus) .. " toDelivery=" .. tostring(switchedToDelivery))
+  ke_onMissionAbandon(0, "")
+  st.mission_orders["ord_chain"] = nil
 end
 
 do
@@ -1412,7 +1524,9 @@ do
   ke_onBusHello(0, "1")
   local helloOffers = parse_bus_offers(last_event_for(0, "bus_offers|"))
   local helloReq = split_payload(last_event_for(0, "bus_request|"))
+  local browseMission = state_ref().bus_missions[0]
   local browseHello = helloReq[1] == "bus_request" and #helloOffers == 1
+    and browseMission ~= nil and helloReq[5] == browseMission.search_id
 
   local offers = parse_bus_offers(last_event_for(0, "bus_offers|"))
   events = {}
@@ -2367,8 +2481,8 @@ do
     stopRec(100, 200, 5, "s", 0, "A") .. ";" .. stopRec(600, 200, 5, "f", 100, "B"),
     nil, 100, 30)
   local tooLong = linear_payload(
-    stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(20000, 0, 5, "f", 20000, "B"),
-    nil, 20000, 1000)
+    stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(60000, 0, 5, "f", 60000, "B"),
+    nil, 60000, 2000)
   local approxBad = linear_payload(
     stopRec(100, 200, 5, "s", 0, "A") .. ";" .. stopRec(600, 200, 5, "f", 460, "B"),
     nil, 460, 60, 1)
@@ -2416,6 +2530,1018 @@ end
 
 do
   reset_state(true)
+  start_bus(0, "bus", 20)
+  local long30 = {
+    kind = "linear", approx = 0,
+    dirA = "Long-Out", distA = 30000, etaA = 1500,
+    stopsA = table.concat({
+      stopRec(0, 0, 5, "s", 0, "Start"),
+      stopRec(10000, 0, 5, "m", 10000, "Mid1"),
+      stopRec(20000, 0, 5, "m", 10000, "Mid2"),
+      stopRec(30000, 0, 5, "f", 10000, "End"),
+    }, ";"),
+    dirB = "Long-Back", distB = 30000, etaB = 1500,
+    stopsB = table.concat({
+      stopRec(30000, 0, 5, "s", 0, "End"),
+      stopRec(20000, 0, 5, "m", 10000, "Mid2"),
+      stopRec(10000, 0, 5, "m", 10000, "Mid1"),
+      stopRec(0, 0, 5, "f", 10000, "Start"),
+    }, ";"),
+  }
+  local offers = submit_route(0, long30)
+  local o = offers[1]
+  local etaLo = math.max(10, math.ceil(30000 / 40))
+  local etaHi = math.min(14400, math.ceil(30000 / 3) + 30)
+  report("bus_route_long_30km_default_accepted",
+    #offers == 1 and o ~= nil and o.distance == 30000 and o.eta == 1500
+      and o.eta >= etaLo and o.eta <= etaHi
+      and o.stops_total == 4 and o.kind == "linear" and o.terminal == "End",
+    "offers=" .. tostring(#offers) .. " dist=" .. tostring(o and o.distance)
+      .. " eta=" .. tostring(o and o.eta) .. " range=" .. tostring(etaLo) .. ".." .. tostring(etaHi))
+end
+
+do
+  reset_state(true)
+  write_file(configPath, "bus_route_max_km=100\n")
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  start_bus(0, "bus", 20)
+  local req = split_payload(last_event_for(0, "bus_request|"))
+  local long90 = {
+    kind = "linear", approx = 0,
+    dirA = "Long-Out", distA = 90000, etaA = 5000,
+    stopsA = table.concat({
+      stopRec(0, 0, 5, "s", 0, "Start"),
+      stopRec(30000, 0, 5, "m", 30000, "Mid1"),
+      stopRec(60000, 0, 5, "m", 30000, "Mid2"),
+      stopRec(90000, 0, 5, "f", 30000, "End"),
+    }, ";"),
+    dirB = "Long-Back", distB = 90000, etaB = 5000,
+    stopsB = table.concat({
+      stopRec(90000, 0, 5, "s", 0, "End"),
+      stopRec(60000, 0, 5, "m", 30000, "Mid2"),
+      stopRec(30000, 0, 5, "m", 30000, "Mid1"),
+      stopRec(0, 0, 5, "f", 30000, "Start"),
+    }, ";"),
+  }
+  local offers = submit_route(0, long90)
+  local o = offers[1]
+  local etaLo = math.max(10, math.ceil(90000 / 40))
+  local etaHi = math.min(14400, math.ceil(90000 / 3) + 30)
+  report("bus_route_max_km_100_allows_90km",
+    req[4] == "100000" and req[5] ~= nil and req[5] ~= ""
+      and #offers == 1 and o ~= nil
+      and o.distance == 90000 and o.eta == 5000
+      and o.eta >= etaLo and o.eta <= etaHi and o.stops_total == 4,
+    "maxDist=" .. tostring(req[4]) .. " offers=" .. tostring(#offers)
+      .. " dist=" .. tostring(o and o.distance) .. " eta=" .. tostring(o and o.eta))
+end
+
+do
+  reset_state(true)
+  write_file(configPath, "bus_route_max_km=100\n")
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  local cmdPath = runtime .. "cmd.txt"
+  start_bus(0, "bus", 20)
+  local longPersist = {
+    kind = "linear", approx = 0,
+    dirA = "Long-Persist", distA = 90000, etaA = 5000,
+    stopsA = table.concat({
+      stopRec(0, 0, 5, "s", 0, "Start"),
+      stopRec(60000, 0, 5, "m", 60000, "Mid"),
+      stopRec(90000, 0, 5, "f", 30000, "End"),
+    }, ";"),
+    dirB = "Long-Persist-Back", distB = 90000, etaB = 5000,
+    stopsB = table.concat({
+      stopRec(90000, 0, 5, "s", 0, "End"),
+      stopRec(60000, 0, 5, "m", 30000, "Mid"),
+      stopRec(0, 0, 5, "f", 60000, "Start"),
+    }, ";"),
+  }
+  local offers = submit_route(0, longPersist)
+  local routeId = offers[1] and offers[1].line_id
+  local persisted = KE.bus.persistRoutes()
+  local fileText = read_file(routesPath)
+  local st = state_ref()
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loaded = KE.bus.loadRoutes()
+  st = state_ref()
+  local loadedRoute = routeId and st.bus_routes[routeId]
+  local dA = loadedRoute and loadedRoute.directions and loadedRoute.directions[1]
+  local dB = loadedRoute and loadedRoute.directions and loadedRoute.directions[2]
+  local directOk = persisted and loaded and loadedRoute ~= nil
+    and dA ~= nil and dB ~= nil
+    and dA.distance == 90000 and dA.eta == 5000
+    and dB.distance == 90000 and dB.eta == 5000
+    and #dA.stops == 3 and dA.stops[2].leg_m == 60000 and dA.stops[3].leg_m == 30000
+    and #dB.stops == 3 and dB.stops[2].leg_m == 30000 and dB.stops[3].leg_m == 60000
+    and fileText:find("r|", 1, true) ~= nil
+
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  write_file(cmdPath, "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  st = state_ref()
+  local reloaded = routeId and st.bus_routes[routeId]
+  local rA = reloaded and reloaded.directions and reloaded.directions[1]
+  local cmdOk = reloaded ~= nil and rA ~= nil
+    and rA.distance == 90000 and rA.eta == 5000
+    and rA.stops[2].leg_m == 60000 and rA.stops[3].leg_m == 30000
+  report("bus_route_long_persists_and_reloads",
+    directOk and cmdOk,
+    "persist=" .. tostring(persisted) .. " load=" .. tostring(loaded)
+      .. " dist=" .. tostring(dA and dA.distance) .. " eta=" .. tostring(dA and dA.eta)
+      .. " leg=" .. tostring(dA and dA.stops and dA.stops[2] and dA.stops[2].leg_m)
+      .. " cmd=" .. tostring(cmdOk))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+end
+
+do
+  reset_state(true)
+  write_file(configPath, "bus_route_max_km=100\n")
+  local KE = ke_module()
+  KE.mission.loadConfig()
+  start_bus(0, "bus", 20)
+  local function long100(eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Max-Out", distA = 100000, etaA = eta,
+      stopsA = table.concat({
+        stopRec(0, 0, 5, "s", 0, "Start"),
+        stopRec(50000, 0, 5, "m", 50000, "Mid"),
+        stopRec(100000, 0, 5, "f", 50000, "End"),
+      }, ";"),
+      dirB = "Max-Back", distB = 100000, etaB = eta,
+      stopsB = table.concat({
+        stopRec(100000, 0, 5, "s", 0, "End"),
+        stopRec(50000, 0, 5, "m", 50000, "Mid"),
+        stopRec(0, 0, 5, "f", 50000, "Start"),
+      }, ";"),
+    }
+  end
+  local offersAtCap = submit_route(0, long100(14400))
+  local capOk = #offersAtCap == 1 and offersAtCap[1] ~= nil
+    and offersAtCap[1].distance == 100000 and offersAtCap[1].eta == 14400
+  advance(1)
+  events = {}
+  ke_onBusRoute(0, route_payload(long100(14401)))
+  local p = bus_error_parts(0)
+  local overOk = p[1] == "bus_error" and p[2] == "route_invalid"
+    and tostring(p[3]):find("eta_range", 1, true) ~= nil
+  report("bus_route_eta_14400_boundary_and_above_rejected",
+    capOk and overOk,
+    "cap=" .. tostring(capOk) .. " err=" .. table.concat(p, ","))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+end
+
+-- Accepted route bounds must survive persist and reload.
+do
+  local KE = ke_module()
+  local function setupMax100()
+    reset_state(true)
+    write_file(configPath, "bus_route_max_km=100\n")
+    KE.mission.loadConfig()
+    set_vehicle(0, 0, 0, 5)
+    start_bus(0, "bus", 20)
+  end
+  local shortStopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(100, 0, 5, "f", 100, "B")
+  local shortStopsB = stopRec(100, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", 100, "A")
+  local function shortRoute(eta, dist)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Short-Out", distA = dist, etaA = eta, stopsA = shortStopsA,
+      dirB = "Short-Back", distB = dist, etaB = eta, stopsB = shortStopsB,
+    }
+  end
+  setupMax100()
+  local offersShort = submit_route(0, shortRoute(30, 100))
+  local oShort = offersShort[1]
+  local routeShortId = oShort and oShort.line_id
+  local st = state_ref()
+  local persistedShort = KE.bus.persistRoutes()
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loadedShort = KE.bus.loadRoutes()
+  local loadedShortRoute = routeShortId and st.bus_routes[routeShortId]
+  local dShort = loadedShortRoute and loadedShortRoute.directions and loadedShortRoute.directions[1]
+  local shortRoundtrip = #offersShort == 1 and oShort ~= nil and oShort.distance == 100
+    and oShort.eta == 30 and persistedShort and loadedShort and loadedShortRoute ~= nil
+    and dShort ~= nil and dShort.distance == 100 and dShort.eta == 30
+    and dShort.stops[1].leg_m == 0 and dShort.stops[2].leg_m == 100
+
+  setupMax100()
+  advance(1)
+  events = {}
+  ke_onBusRoute(0, route_payload(shortRoute(30, 99)))
+  local pShort = bus_error_parts(0)
+  local shortRejected = pShort[1] == "bus_error" and pShort[2] == "route_invalid"
+    and tostring(pShort[3]):find("distance", 1, true) ~= nil
+    and state_ref().bus_missions[0] ~= nil
+    and state_ref().bus_missions[0].routes_accepted == 0
+
+  setupMax100()
+  local overStopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(50000, 0, 5, "f", 100000.5, "B")
+  local overStopsB = stopRec(50000, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", 100000.5, "A")
+  local overRoute = {
+    kind = "linear", approx = 0,
+    dirA = "Over-Out", distA = 100000, etaA = 3000, stopsA = overStopsA,
+    dirB = "Over-Back", distB = 100000, etaB = 3000, stopsB = overStopsB,
+  }
+  advance(1)
+  events = {}
+  ke_onBusRoute(0, route_payload(overRoute))
+  local pOver = bus_error_parts(0)
+  local overRejected = pOver[1] == "bus_error" and pOver[2] == "route_invalid"
+    and tostring(pOver[3]):find("legs", 1, true) ~= nil
+    and state_ref().bus_missions[0] ~= nil
+    and state_ref().bus_missions[0].routes_accepted == 0
+
+  setupMax100()
+  local maxStopsA = table.concat({
+    stopRec(0, 0, 5, "s", 0, "Start"),
+    stopRec(50000, 0, 5, "m", 50000, "Mid"),
+    stopRec(100000, 0, 5, "f", 50000, "End"),
+  }, ";")
+  local maxStopsB = table.concat({
+    stopRec(100000, 0, 5, "s", 0, "End"),
+    stopRec(50000, 0, 5, "m", 50000, "Mid"),
+    stopRec(0, 0, 5, "f", 50000, "Start"),
+  }, ";")
+  local maxRoute = {
+    kind = "linear", approx = 0,
+    dirA = "Max-Out", distA = 100000, etaA = 3000, stopsA = maxStopsA,
+    dirB = "Max-Back", distB = 100000, etaB = 3000, stopsB = maxStopsB,
+  }
+  local offersMax = submit_route(0, maxRoute)
+  local oMax = offersMax[1]
+  local routeMaxId = oMax and oMax.line_id
+  local persistedMax = KE.bus.persistRoutes()
+  st = state_ref()
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loadedMax = KE.bus.loadRoutes()
+  local loadedMaxRoute = routeMaxId and st.bus_routes[routeMaxId]
+  local dMax = loadedMaxRoute and loadedMaxRoute.directions and loadedMaxRoute.directions[1]
+  local maxRoundtrip = #offersMax == 1 and oMax ~= nil and oMax.distance == 100000
+    and oMax.eta == 3000 and persistedMax and loadedMax and loadedMaxRoute ~= nil
+    and dMax ~= nil and dMax.distance == 100000 and dMax.eta == 3000
+    and dMax.stops[1].leg_m == 0 and dMax.stops[2].leg_m == 50000
+    and dMax.stops[3].leg_m == 50000
+  report("bus_route_boundaries_min_max_roundtrip",
+    shortRoundtrip and shortRejected and overRejected and maxRoundtrip,
+    "short=" .. tostring(shortRoundtrip) .. " shortRej=" .. tostring(shortRejected)
+      .. " overRej=" .. tostring(overRejected)
+      .. " max=" .. tostring(maxRoundtrip)
+      .. " shortErr=" .. tostring(pShort[3]) .. " overErr=" .. tostring(pOver[3]))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+end
+
+-- Lowering the route limit refreshes a reused route and rejects stale data.
+do
+  local KE = ke_module()
+  local function old90()
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Old-Out", distA = 90000, etaA = 3000,
+      stopsA = table.concat({
+        stopRec(0, 0, 5, "s", 0, "A"),
+        stopRec(30000, 0, 5, "f", 90000, "B"),
+      }, ";"),
+      dirB = "Old-Back", distB = 90000, etaB = 3000,
+      stopsB = table.concat({
+        stopRec(30000, 0, 5, "s", 0, "B"),
+        stopRec(0, 0, 5, "f", 90000, "A"),
+      }, ";"),
+    }
+  end
+  local function new30()
+    return {
+      kind = "linear", approx = 0,
+      dirA = "New-Out", distA = 30000, etaA = 1000,
+      stopsA = table.concat({
+        stopRec(0, 0, 5, "s", 0, "A"),
+        stopRec(30000, 0, 5, "f", 30000, "B"),
+      }, ";"),
+      dirB = "New-Back", distB = 30000, etaB = 1000,
+      stopsB = table.concat({
+        stopRec(30000, 0, 5, "s", 0, "B"),
+        stopRec(0, 0, 5, "f", 30000, "A"),
+      }, ";"),
+    }
+  end
+  reset_state(true)
+  write_file(configPath, "bus_route_max_km=100\n")
+  KE.mission.loadConfig()
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local offersOld = submit_route(0, old90())
+  local oldOffer = offersOld[1]
+  local st = state_ref()
+  local routeId = oldOffer and oldOffer.line_id
+  local lineNo = oldOffer and oldOffer.line_no
+  local okOld = oldOffer ~= nil and oldOffer.distance == 90000
+
+  write_file(configPath, "bus_route_max_km=50\n")
+  KE.mission.loadConfig()
+  events = {}
+  ke_onBusAccept(0, oldOffer.offer_id .. "|0")
+  local accErr = bus_error_parts(0)
+  local oldAcceptRejected = accErr[1] == "bus_error" and accErr[2] == "offer_invalid"
+    and accErr[3] == "limit"
+    and last_event_for(0, "bus_start|") == nil
+    and st.bus_missions[0] ~= nil and st.bus_missions[0].stage == "browsing"
+
+  events = {}
+  local offersNew = submit_route(0, new30())
+  local newOffer = offersNew[1]
+  local routeAfter = routeId and st.bus_routes[routeId]
+  local dNew = routeAfter and routeAfter.directions and routeAfter.directions[1]
+  local reusedUpdated = newOffer ~= nil and newOffer.line_id == routeId
+    and newOffer.line_no == lineNo and newOffer.distance == 30000
+    and newOffer.eta == 1000
+    and routeAfter ~= nil and routeAfter.uses == 2
+    and dNew ~= nil and dNew.distance == 30000
+    and routeAfter.directions[2].distance == 30000
+    and dNew.stops[2].leg_m == 30000
+  events = {}
+  local spNew = accept_offer(0, offersNew, 1, 0)
+  local newWorks = reusedUpdated and spNew ~= nil and spNew.distance == 30000
+    and st.bus_missions[0] ~= nil and st.bus_missions[0].stage == "active"
+  local fileText = read_file(routesPath)
+  newWorks = newWorks and fileText:find("30000.0", 1, true) ~= nil
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local reloaded = KE.bus.loadRoutes()
+  local reloadedRoute = routeId and st.bus_routes[routeId]
+  newWorks = newWorks and reloaded and reloadedRoute ~= nil
+    and reloadedRoute.directions[1].distance == 30000
+
+  report("bus_route_reuse_refreshes_under_lower_limit",
+    okOld and oldAcceptRejected and newWorks,
+    "old=" .. tostring(okOld) .. " acceptRej=" .. tostring(oldAcceptRejected)
+      .. " new=" .. tostring(newWorks) .. " err=" .. table.concat(accErr, ","))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+end
+
+-- Old 90 km continuation is rejected after the current limit drops to 50 km.
+do
+  local KE = ke_module()
+  local function old90()
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Old-Out", distA = 90000, etaA = 3000,
+      stopsA = table.concat({
+        stopRec(0, 0, 5, "s", 0, "A"),
+        stopRec(30000, 0, 5, "f", 90000, "B"),
+      }, ";"),
+      dirB = "Old-Back", distB = 90000, etaB = 3000,
+      stopsB = table.concat({
+        stopRec(30000, 0, 5, "s", 0, "B"),
+        stopRec(0, 0, 5, "f", 90000, "A"),
+      }, ";"),
+    }
+  end
+  reset_state(true)
+  write_file(configPath, "bus_route_max_km=100\n")
+  KE.mission.loadConfig()
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, old90())
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  events = {}
+  local res = complete_trip(0, sp, 21)
+  local cont = parse_bus_continuation(last_event_for(0, "bus_continuation|"))
+  local oldContOk = res ~= nil and res.reason == "completed"
+    and cont ~= nil and cont.distance == 90000 and cont.dir == 1
+  write_file(configPath, "bus_route_max_km=50\n")
+  KE.mission.loadConfig()
+  local m = state_ref().bus_missions[0]
+  events = {}
+  ke_onBusContinue(0, cont.offer_id)
+  local err = bus_error_parts(0)
+  local oldContinueRejected = err[1] == "bus_error" and err[2] == "continuation_invalid"
+    and err[3] == "limit"
+    and last_event_for(0, "bus_start|") == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+    and m ~= nil and m.stage == "result" and m.continuation == nil
+
+  -- Finishing under the lower limit must not offer the stale reverse direction.
+  reset_state(true)
+  write_file(configPath, "bus_route_max_km=100\n")
+  KE.mission.loadConfig()
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local offers2 = submit_route(0, old90())
+  events = {}
+  local sp2 = accept_offer(0, offers2, 1, 0)
+  write_file(configPath, "bus_route_max_km=50\n")
+  KE.mission.loadConfig()
+  events = {}
+  local res2 = complete_trip(0, sp2, 21)
+  local m2 = state_ref().bus_missions[0]
+  local noContinuation = res2 ~= nil and res2.reason == "completed"
+    and m2 ~= nil and m2.continuation == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+
+  report("bus_route_lower_limit_blocks_old_continuation",
+    oldContOk and oldContinueRejected and noContinuation,
+    "oldCont=" .. tostring(oldContOk) .. " rejected=" .. tostring(oldContinueRejected)
+      .. " noCont=" .. tostring(noContinuation) .. " err=" .. table.concat(err, ","))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+end
+
+-- New routes require ETA >= 30; legacy stored rows with ETA 10 still load.
+do
+  local KE = ke_module()
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local function r100(eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Min", distA = 100, etaA = eta,
+      stopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(100, 0, 5, "f", 100, "B"),
+      dirB = "MinBack", distB = 100, etaB = eta,
+      stopsB = stopRec(100, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", 100, "A"),
+    }
+  end
+  events = {}
+  ke_onBusRoute(0, route_payload(r100(10)))
+  local p10 = bus_error_parts(0)
+  local eta10Rejected = p10[1] == "bus_error" and p10[2] == "route_invalid"
+    and tostring(p10[3]):find("eta_range", 1, true) ~= nil
+  events = {}
+  ke_onBusRoute(0, route_payload(r100(29)))
+  local p29 = bus_error_parts(0)
+  local eta29Rejected = p29[1] == "bus_error" and p29[2] == "route_invalid"
+    and tostring(p29[3]):find("eta_range", 1, true) ~= nil
+  events = {}
+  local offers = submit_route(0, r100(30))
+  local o = offers[1]
+  local eta30Ok = #offers == 1 and o ~= nil and o.eta == 30 and o.distance == 100
+
+  reset_state(true)
+  local stopsA = "0.0,0.0,5.0,s,0.0,A;100.0,0.0,5.0,f,100.0,B"
+  local stopsB = "100.0,0.0,5.0,s,0.0,B;0.0,0.0,5.0,f,100.0,A"
+  write_file(routesPath, "s|1\nm|legacy-map|2\n"
+    .. "r|1|legacy-map|1|linear|legacy-sig|0|1000|1|Old-Out|100.0|10|"
+    .. stopsA .. "|Old-Back|100.0|10|" .. stopsB .. "\n")
+  local st = state_ref()
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loaded = KE.bus.loadRoutes()
+  local oldRoute = st.bus_routes[1]
+  local legacyEtaOk = loaded and oldRoute ~= nil
+    and oldRoute.directions[1].eta == 10
+    and oldRoute.directions[2].eta == 10
+    and oldRoute.directions[1].stops[1].leg_m == 0
+  report("bus_route_eta_min_30_new_load_legacy_10",
+    eta10Rejected and eta29Rejected and eta30Ok and legacyEtaOk,
+    "eta10=" .. tostring(eta10Rejected) .. " eta29=" .. tostring(eta29Rejected)
+      .. " eta30=" .. tostring(eta30Ok) .. " legacy=" .. tostring(legacyEtaOk)
+      .. " e10=" .. tostring(p10[3]) .. " e29=" .. tostring(p29[3]))
+  write_file(configPath, "")
+  KE.mission.loadConfig()
+end
+
+-- Stale bus search ids must not affect a newer browsing session.
+do
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local st = state_ref()
+  local m1 = st.bus_missions[0]
+  local req1 = split_payload(last_event_for(0, "bus_request|"))
+  local sid1 = m1 and m1.search_id
+  local startSidOk = sid1 ~= nil and sid1 ~= "" and req1[5] == sid1
+
+  events = {}
+  start_bus(0, "bus", 20)
+  local dupReq = split_payload(last_event_for(0, "bus_request|"))
+  local dupSidOk = st.bus_missions[0] == m1 and dupReq[5] == sid1
+
+  events = {}
+  ke_onBusHello(0, "1")
+  local helloReq = split_payload(last_event_for(0, "bus_request|"))
+  local helloSidOk = helloReq[5] == sid1
+
+  events = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local taxiBrowsing = st.missions[0] ~= nil and st.missions[0].stage == "browsing"
+  events = {}
+  start_bus(0, "bus", 20)
+  local m2 = st.bus_missions[0]
+  local sid2 = m2 and m2.search_id
+  local freshSidOk = taxiBrowsing and m2 ~= nil and m2 ~= m1
+    and sid2 ~= nil and sid2 ~= "" and sid2 ~= sid1
+  events = {}
+  ke_onBusHello(0, "1")
+  local hello2 = split_payload(last_event_for(0, "bus_request|"))
+  local hello2Ok = hello2[5] == sid2
+
+  events = {}; sent = {}
+  ke_onBusRoute(0, route_payload(LINEAR) .. "|" .. tostring(sid1))
+  local staleRouteIgnored = #events == 0 and #sent == 0
+    and m2.route_attempts == 0 and #(m2.offers or {}) == 0
+  events = {}; sent = {}
+  ke_onBusRouteFailed(0, "stale_fail|old|" .. tostring(sid1))
+  local staleFailIgnored = #events == 0 and #sent == 0
+    and st.bus_missions[0] == m2 and m2.stage == "browsing"
+
+  events = {}
+  ke_onBusRoute(0, route_payload(LINEAR) .. "|" .. tostring(sid2))
+  local newOffers = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local newRouteOk = #newOffers == 1 and m2.route_attempts == 1
+    and last_event_for(0, "bus_error|") == nil
+  events = {}
+  ke_onBusRouteFailed(0, "current_fail|detail|" .. tostring(sid2))
+  local pFail = bus_error_parts(0)
+  local newFailOk = st.bus_missions[0] == nil
+    and pFail[1] == "bus_error" and pFail[2] == "current_fail"
+    and pFail[3] == "detail"
+  report("bus_search_id_stale_route_and_failed_ignored",
+    startSidOk and dupSidOk and helloSidOk and freshSidOk and hello2Ok
+      and staleRouteIgnored and staleFailIgnored and newRouteOk and newFailOk,
+    "start=" .. tostring(startSidOk) .. " dup=" .. tostring(dupSidOk)
+      .. " hello=" .. tostring(helloSidOk) .. " fresh=" .. tostring(freshSidOk)
+      .. " hello2=" .. tostring(hello2Ok) .. " staleRoute=" .. tostring(staleRouteIgnored)
+      .. " staleFail=" .. tostring(staleFailIgnored) .. " newRoute=" .. tostring(newRouteOk)
+      .. " newFail=" .. tostring(newFailOk))
+end
+
+-- Updating a shared line refreshes other browsing offers and rejects stale ids.
+do
+  local function lineRoute(dist, eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Shared-Out", distA = dist, etaA = eta,
+      stopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(1000, 0, 5, "f", dist, "B"),
+      dirB = "Shared-Back", distB = dist, etaB = eta,
+      stopsB = stopRec(1000, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", dist, "A"),
+    }
+  end
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  set_vehicle(1, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  start_bus(1, "bus", 20)
+  local offersA = submit_route(0, lineRoute(1000, 100))
+  local offerA1 = offersA[1]
+  local st = state_ref()
+  local lineId = offerA1 and offerA1.line_id
+  local offerBeforeOk = offerA1 ~= nil and offerA1.distance == 1000
+    and lineId ~= nil and st.bus_routes[lineId] ~= nil
+    and st.bus_routes[lineId].version == 1
+    and st.bus_missions[0].offers[1].route_version == 1
+
+  events = {}
+  local offersB = submit_route(1, lineRoute(3000, 200))
+  local route = lineId and st.bus_routes[lineId]
+  local offerA2List = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local offerA2 = offerA2List[1]
+  local refreshed = offerBeforeOk and offerA2 ~= nil
+    and offerA2.offer_id ~= offerA1.offer_id
+    and offerA2.line_id == lineId and offerA2.distance == 3000
+    and offerA2.eta == 200
+    and st.bus_missions[0].offers[1].offer_id == offerA2.offer_id
+    and st.bus_missions[0].offers[1].route_version == 2
+    and route ~= nil and route.version == 2
+    and #offersB >= 1 and offersB[#offersB].distance == 3000
+
+  events = {}
+  ke_onBusAccept(0, offerA1.offer_id .. "|0")
+  local oldErr = bus_error_parts(0)
+  local oldRejected = last_event_for(0, "bus_start|") == nil
+    and oldErr[1] == "bus_error" and oldErr[2] == "offer_invalid"
+    and (oldErr[3] == "not_found" or oldErr[3] == "stale")
+    and st.bus_missions[0].stage == "browsing"
+
+  st.bus_missions[0].offers[1].route_version = 1
+  events = {}
+  ke_onBusAccept(0, offerA2.offer_id .. "|0")
+  local staleErr = bus_error_parts(0)
+  local staleOffers = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local staleOffer = staleOffers[1]
+  local staleRejected = last_event_for(0, "bus_start|") == nil
+    and staleErr[1] == "bus_error" and staleErr[2] == "offer_invalid"
+    and staleErr[3] == "stale"
+    and staleOffer ~= nil and staleOffer.offer_id ~= offerA2.offer_id
+    and staleOffer.distance == 3000
+    and st.bus_missions[0].offers[1].offer_id == staleOffer.offer_id
+
+  events = {}
+  local sp = accept_offer(0, staleOffers, 1, 0)
+  local accepted = sp ~= nil and sp.distance == 3000 and sp.line_id == lineId
+    and st.bus_missions[0] ~= nil and st.bus_missions[0].stage == "active"
+    and st.bus_missions[0].distance == 3000
+  report("bus_route_update_refreshes_other_offers",
+    refreshed and oldRejected and staleRejected and accepted,
+    "refreshed=" .. tostring(refreshed) .. " old=" .. tostring(oldRejected)
+      .. " stale=" .. tostring(staleRejected) .. " accepted=" .. tostring(accepted)
+      .. " err=" .. table.concat(oldErr, ",") .. "/" .. table.concat(staleErr, ","))
+end
+
+-- Updating a shared line revokes a result continuation; stale continue rejects.
+do
+  local function lineRoute(dist, eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Shared-Out", distA = dist, etaA = eta,
+      stopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(1000, 0, 5, "f", dist, "B"),
+      dirB = "Shared-Back", distB = dist, etaB = eta,
+      stopsB = stopRec(1000, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", dist, "A"),
+    }
+  end
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  set_vehicle(1, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, lineRoute(1000, 100))
+  local routeId = offers[1] and offers[1].line_id
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  events = {}
+  local res = complete_trip(0, sp, 21)
+  local st = state_ref()
+  local cont = parse_bus_continuation(last_event_for(0, "bus_continuation|"))
+  local hadCont = res ~= nil and res.reason == "completed" and cont ~= nil
+    and cont.line_id == routeId and cont.distance == 1000
+    and st.bus_missions[0].continuation ~= nil
+    and st.bus_missions[0].continuation.route_version == 1
+
+  start_bus(1, "bus", 20)
+  events = {}
+  submit_route(1, lineRoute(3000, 200))
+  local m0 = st.bus_missions[0]
+  local revoked = hadCont and st.bus_routes[routeId].version == 2
+    and m0 ~= nil and m0.stage == "result" and m0.continuation == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+
+  m0.continuation = {
+    offer_id = "c_stale", line_id = routeId, line_no = 1, kind = "linear",
+    dir = 1, direction = "Shared-Back", terminal = "A", stops_total = 2,
+    distance = 3000, eta = 200, fare = 100, approx = 0,
+    expires_at = fake_now + 100, route_version = 1,
+  }
+  events = {}
+  ke_onBusContinue(0, "c_stale")
+  local err = bus_error_parts(0)
+  local staleContinueRejected = err[1] == "bus_error"
+    and err[2] == "continuation_invalid" and err[3] == "stale"
+    and last_event_for(0, "bus_start|") == nil
+    and last_event_for(0, "bus_continuation|none") ~= nil
+    and m0.continuation == nil and m0.stage == "result"
+  report("bus_route_update_revokes_continuation",
+    hadCont and revoked and staleContinueRejected,
+    "hadCont=" .. tostring(hadCont) .. " revoked=" .. tostring(revoked)
+      .. " stale=" .. tostring(staleContinueRejected)
+      .. " err=" .. table.concat(err, ","))
+end
+
+-- Fractional distances/legs are normalized to 1 decimal before validation.
+do
+  local function stop2(x, y, z, flags, leg, label)
+    return string.format("%.1f,%.1f,%.1f,%s,%.2f,%s", x, y, z, flags, leg, label)
+  end
+  local function fracRoute(dist, leg)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Frac-Out", distA = dist, etaA = 100,
+      stopsA = table.concat({
+        stop2(0, 0, 5, "s", 0, "S1"),
+        stop2(300, 0, 5, "m", leg, "S2"),
+        stop2(600, 0, 5, "m", leg, "S3"),
+        stop2(900, 0, 5, "f", leg, "S4"),
+      }, ";"),
+      dirB = "Frac-Back", distB = dist, etaB = 100,
+      stopsB = table.concat({
+        stop2(900, 0, 5, "s", 0, "S4"),
+        stop2(600, 0, 5, "m", leg, "S3"),
+        stop2(300, 0, 5, "m", leg, "S2"),
+        stop2(0, 0, 5, "f", leg, "S1"),
+      }, ";"),
+    }
+  end
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  events = {}
+  local offers = submit_route(0, fracRoute(1000.04, 333.34))
+  local o = offers[1]
+  local routeId = o and o.line_id
+  local st = state_ref()
+  local route = routeId and st.bus_routes[routeId]
+  local dA = route and route.directions and route.directions[1]
+  local normalized = o ~= nil and o.distance == 1000 and route ~= nil
+    and dA ~= nil and dA.distance == 1000
+    and math.abs(dA.stops[2].leg_m - 333.3) < 1e-9
+    and math.abs(dA.stops[3].leg_m - 333.3) < 1e-9
+    and math.abs(dA.stops[4].leg_m - 333.3) < 1e-9
+    and dA.stops[1].leg_m == 0
+  local persisted = ke_module().bus.persistRoutes()
+  st.bus_routes, st.bus_route_sigs, st.bus_line_next = {}, {}, {}
+  st.bus_route_seq = 0
+  local loaded = ke_module().bus.loadRoutes()
+  local loadedRoute = routeId and st.bus_routes[routeId]
+  local lD = loadedRoute and loadedRoute.directions and loadedRoute.directions[1]
+  local roundtrip = normalized and persisted and loaded and loadedRoute ~= nil
+    and lD ~= nil and lD.distance == 1000
+    and math.abs(lD.stops[2].leg_m - 333.3) < 1e-9
+    and math.abs(lD.stops[3].leg_m - 333.3) < 1e-9
+    and math.abs(lD.stops[4].leg_m - 333.3) < 1e-9
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
+  local accepted = roundtrip and sp ~= nil and sp.distance == 1000
+    and st.bus_missions[0] ~= nil and st.bus_missions[0].stage == "active"
+
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  events = {}
+  ke_onBusRoute(0, route_payload(fracRoute(1001.01, 333.34)))
+  local p = bus_error_parts(0)
+  local badRejected = p[1] == "bus_error" and p[2] == "route_invalid"
+    and tostring(p[3]):find("distance_sum", 1, true) ~= nil
+    and state_ref().bus_missions[0] ~= nil
+    and state_ref().bus_missions[0].routes_accepted == 0
+    and #(state_ref().bus_missions[0].offers or {}) == 0
+  report("bus_route_fractional_normalization_roundtrip",
+    normalized and roundtrip and accepted and badRejected,
+    "norm=" .. tostring(normalized) .. " round=" .. tostring(roundtrip)
+      .. " accepted=" .. tostring(accepted) .. " bad=" .. tostring(badRejected)
+      .. " err=" .. table.concat(p, ","))
+end
+
+-- Oversize payload is rejected before split/search-id parsing.
+do
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  local m = state_ref().bus_missions[0]
+  events = {}; sent = {}
+  local big = "linear|0|A|1|1|" .. string.rep("x", 5000) .. "|B|1|1|stopsA|s_bad"
+  ke_onBusRoute(0, big)
+  local p = bus_error_parts(0)
+  local ok = p[1] == "bus_error" and p[2] == "route_invalid"
+    and p[3] == "payload"
+    and state_ref().bus_missions[0] == m and m ~= nil and m.stage == "browsing"
+    and m.route_attempts == 0 and #(m.offers or {}) == 0
+    and last_event_for(0, "bus_offers|") == nil
+  report("bus_route_oversize_payload_rejected", ok,
+    "err=" .. table.concat(p, ",") .. " alive=" .. tostring(state_ref().bus_missions[0] ~= nil))
+end
+
+-- Reloading an unchanged routes file preserves line versions and offers,
+-- including routes whose raw coordinates have sub-decimeter precision.
+do
+  local function stopFrac(x, y, z, flags, leg, label)
+    return string.format("%.2f,%.2f,%.2f,%s,%.1f,%s", x, y, z, flags, leg, label)
+  end
+  local function lineRoute(dist, eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Shared-Out", distA = dist, etaA = eta,
+      stopsA = stopFrac(0.04, -0.04, 5.04, "s", 0, "A") .. ";"
+        .. stopFrac(1000.04, -0.04, 5.04, "f", dist, "B"),
+      dirB = "Shared-Back", distB = dist, etaB = eta,
+      stopsB = stopFrac(1000.04, -0.04, 5.04, "s", 0, "B") .. ";"
+        .. stopFrac(0.04, -0.04, 5.04, "f", dist, "A"),
+    }
+  end
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  set_vehicle(1, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  start_bus(1, "bus", 20)
+  local offersA = submit_route(0, lineRoute(1000, 100))
+  local offerA1 = offersA[1]
+  local routeId = offerA1 and offerA1.line_id
+  local st = state_ref()
+  events = {}
+  submit_route(1, lineRoute(3000, 200))
+  local refreshedOffers = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local offerA2 = refreshedOffers[1]
+  local beforeOk = routeId ~= nil and offerA2 ~= nil
+    and st.bus_routes[routeId] ~= nil and st.bus_routes[routeId].version == 2
+    and st.bus_missions[0].offers[1].offer_id == offerA2.offer_id
+    and st.bus_missions[0].offers[1].route_version == 2
+
+  events = {}
+  write_file(runtime .. "cmd.txt", "BUS_ROUTES_RELOAD\n")
+  ke_onTick()
+  local afterOk = st.bus_routes[routeId] ~= nil
+    and st.bus_routes[routeId].version == 2
+    and st.bus_missions[0].offers[1].offer_id == offerA2.offer_id
+    and st.bus_missions[0].offers[1].route_version == 2
+    and last_event_for(0, "bus_offers|") == nil
+  events = {}
+  local sp = accept_offer(0, { offerA2 }, 1, 0)
+  local accepted = sp ~= nil and sp.distance == 3000
+    and st.bus_missions[0] ~= nil and st.bus_missions[0].stage == "active"
+    and last_event_for(0, "offer_invalid|") == nil
+  report("bus_reload_preserves_unchanged_line_version",
+    beforeOk and afterOk and accepted,
+    "before=" .. tostring(beforeOk) .. " after=" .. tostring(afterOk)
+      .. " accepted=" .. tostring(accepted))
+end
+
+-- Reloading a changed line bumps its version and refreshes offers/continuations.
+do
+  local function lineRoute(dist, eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Shared-Out", distA = dist, etaA = eta,
+      stopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(1000, 0, 5, "f", dist, "B"),
+      dirB = "Shared-Back", distB = dist, etaB = eta,
+      stopsB = stopRec(1000, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", dist, "A"),
+    }
+  end
+  local function scaledStops(stops, leg)
+    local out = {}
+    for i = 1, #stops do
+      local s = stops[i]
+      out[i] = { x = s.x, y = s.y, z = s.z, flags = s.flags, label = s.label,
+        leg_m = (i == 1) and 0 or leg }
+    end
+    return out
+  end
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  set_vehicle(1, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  start_bus(1, "bus", 20)
+  local offers0 = submit_route(0, lineRoute(1000, 100))
+  local offer0 = offers0[1]
+  local routeId = offer0 and offer0.line_id
+  local offers1 = submit_route(1, lineRoute(1000, 100))
+  local sp1 = accept_offer(1, offers1, 1, 0)
+  events = {}
+  local res1 = complete_trip(1, sp1, 21)
+  local st = state_ref()
+  local p1m = st.bus_missions[1]
+  local cont1 = p1m and p1m.continuation
+  local hadCont = res1 ~= nil and res1.reason == "completed" and cont1 ~= nil
+    and cont1.line_id == routeId and cont1.route_version == 1
+  local route = st.bus_routes[routeId]
+  local KE = ke_module()
+  local newLine = table.concat({
+    "r", tostring(route.id), route.map_key, tostring(route.line_no), route.kind,
+    route.signature, tostring(route.approx or 0), tostring(route.created_at or 1000),
+    tostring(route.uses or 1),
+    route.directions[1].dir, "3000.0", "200",
+    KE.bus.encodeStops(scaledStops(route.directions[1].stops, 3000)),
+    route.directions[2].dir, "3000.0", "200",
+    KE.bus.encodeStops(scaledStops(route.directions[2].stops, 3000)),
+  }, "|")
+  local kept = {}
+  for l in read_file(routesPath):gmatch("[^\n]+") do
+    local rid = l:match("^r|([^|]+)")
+    if rid and tonumber(rid) == routeId then kept[#kept + 1] = newLine
+    else kept[#kept + 1] = l end
+  end
+  write_file(routesPath, table.concat(kept, "\n") .. "\n")
+  events = {}
+  local loaded = KE.bus.loadRoutes()
+  local newRoute = st.bus_routes[routeId]
+  local newOffers0 = parse_bus_offers(last_event_for(0, "bus_offers|"))
+  local newOffer = newOffers0[1]
+  local p0m = st.bus_missions[0]
+  local refreshOk = loaded and newRoute ~= nil and newRoute.version == 2
+    and newRoute.directions[1].distance == 3000
+    and newOffer ~= nil and newOffer.offer_id ~= offer0.offer_id
+    and newOffer.distance == 3000 and newOffer.eta == 200
+    and p0m ~= nil and p0m.stage == "browsing"
+    and p0m.offers[1].offer_id == newOffer.offer_id
+    and p0m.offers[1].route_version == 2
+  local p1after = st.bus_missions[1]
+  local contRevoked = hadCont and p1after ~= nil and p1after.stage == "result"
+    and p1after.continuation == nil
+    and last_event_for(1, "bus_continuation|none") ~= nil
+  events = {}
+  ke_onBusAccept(0, offer0.offer_id .. "|0")
+  local oldErr = bus_error_parts(0)
+  local oldRejected = last_event_for(0, "bus_start|") == nil
+    and oldErr[2] == "offer_invalid"
+    and (oldErr[3] == "not_found" or oldErr[3] == "stale")
+    and p0m.stage == "browsing"
+  events = {}
+  local sp0 = accept_offer(0, newOffers0, 1, 0)
+  local accepted = sp0 ~= nil and sp0.distance == 3000
+    and p0m.stage == "active" and p0m.distance == 3000
+  report("bus_reload_changed_line_bumps_version_and_refreshes",
+    hadCont and refreshOk and contRevoked and oldRejected and accepted,
+    "cont=" .. tostring(hadCont) .. " refresh=" .. tostring(refreshOk)
+      .. " revoked=" .. tostring(contRevoked) .. " old=" .. tostring(oldRejected)
+      .. " accepted=" .. tostring(accepted)
+      .. " err=" .. table.concat(oldErr, ","))
+end
+
+-- Failed reloads must keep versions, offers and continuations untouched.
+do
+  local function lineRoute(dist, eta)
+    return {
+      kind = "linear", approx = 0,
+      dirA = "Shared-Out", distA = dist, etaA = eta,
+      stopsA = stopRec(0, 0, 5, "s", 0, "A") .. ";" .. stopRec(1000, 0, 5, "f", dist, "B"),
+      dirB = "Shared-Back", distB = dist, etaB = eta,
+      stopsB = stopRec(1000, 0, 5, "s", 0, "B") .. ";" .. stopRec(0, 0, 5, "f", dist, "A"),
+    }
+  end
+  reset_state(true)
+  set_vehicle(0, 0, 0, 5)
+  set_vehicle(1, 0, 0, 5)
+  start_bus(0, "bus", 20)
+  start_bus(1, "bus", 20)
+  local offers0 = submit_route(0, lineRoute(1000, 100))
+  local offer0 = offers0[1]
+  local routeId = offer0 and offer0.line_id
+  events = {}
+  local offers1 = submit_route(1, lineRoute(3000, 200))
+  local st = state_ref()
+  local offer0v2 = parse_bus_offers(last_event_for(0, "bus_offers|"))[1]
+  events = {}
+  local sp1 = accept_offer(1, offers1, 1, 0)
+  events = {}
+  local res1 = complete_trip(1, sp1, 21)
+  local p0m = st.bus_missions[0]
+  local p1m = st.bus_missions[1]
+  local cont1 = p1m and p1m.continuation
+  local setupOk = routeId ~= nil and st.bus_routes[routeId] ~= nil
+    and st.bus_routes[routeId].version == 2
+    and offer0v2 ~= nil and offer0v2.distance == 3000
+    and p0m ~= nil and p0m.offers[1].route_version == 2
+    and res1 ~= nil and res1.reason == "completed"
+    and cont1 ~= nil and cont1.route_version == 2
+
+  os.remove(routesPath)
+  events = {}
+  local loadedMissing = ke_module().bus.loadRoutes()
+  local missingOk = loadedMissing == false
+    and st.bus_routes[routeId] ~= nil and st.bus_routes[routeId].version == 2
+    and p0m.offers[1].offer_id == offer0v2.offer_id
+    and p0m.offers[1].route_version == 2
+    and p1m.continuation == cont1 and cont1.route_version == 2
+    and last_event_for(0, "bus_offers|") == nil
+    and last_event_for(1, "bus_continuation|none") == nil
+
+  local KE = ke_module()
+  KE.bus.persistRoutes()
+  local route = st.bus_routes[routeId]
+  local function scaledStops(stops, leg)
+    local out = {}
+    for i = 1, #stops do
+      local s = stops[i]
+      out[i] = { x = s.x, y = s.y, z = s.z, flags = s.flags, label = s.label,
+        leg_m = (i == 1) and 0 or leg }
+    end
+    return out
+  end
+  local newLine = table.concat({
+    "r", tostring(route.id), route.map_key, tostring(route.line_no), route.kind,
+    route.signature, tostring(route.approx or 0), tostring(route.created_at or 1000),
+    tostring(route.uses or 1),
+    route.directions[1].dir, "2000.0", "150",
+    KE.bus.encodeStops(scaledStops(route.directions[1].stops, 2000)),
+    route.directions[2].dir, "2000.0", "150",
+    KE.bus.encodeStops(scaledStops(route.directions[2].stops, 2000)),
+  }, "|")
+  local kept = {}
+  for l in read_file(routesPath):gmatch("[^\n]+") do
+    local rid = l:match("^r|([^|]+)")
+    if rid and tonumber(rid) == routeId then kept[#kept + 1] = newLine
+    else kept[#kept + 1] = l end
+  end
+  write_file(routesPath, table.concat(kept, "\n") .. "\n")
+  st.bus_line_next[KE.bus.mapKey()] = 99
+  events = {}
+  local realPersist = KE.bus.persistRoutes
+  KE.bus.persistRoutes = function() return false end
+  local loadedFail = KE.bus.loadRoutes()
+  KE.bus.persistRoutes = realPersist
+  local failOk = loadedFail == false
+    and st.bus_routes[routeId] ~= nil and st.bus_routes[routeId].version == 2
+    and st.bus_routes[routeId].directions[1].distance == 3000
+    and p0m.offers[1].offer_id == offer0v2.offer_id
+    and p0m.offers[1].route_version == 2
+    and p1m.continuation == cont1 and cont1.route_version == 2
+    and last_event_for(0, "bus_offers|") == nil
+    and last_event_for(1, "bus_continuation|none") == nil
+  report("bus_reload_failure_keeps_versions_and_offers",
+    setupOk and missingOk and failOk,
+    "setup=" .. tostring(setupOk) .. " missing=" .. tostring(missingOk)
+      .. " fail=" .. tostring(failOk))
+end
+
+do
+  reset_state(true)
   write_file(configPath, "bus_route_max_km=1\n")
   local KE = ke_module()
   KE.mission.loadConfig()
@@ -2456,7 +3582,8 @@ do
   local capOk = accepted == 4 and offersBefore == 4 and #(m.offers or {}) == 4
     and fifthErr[2] == "route_limit" and (tonumber(m.routes_accepted) or 0) == 4
   report("bus_route_rate_limit_and_limits",
-    req[4] == "1000" and tooLongRejected and approxPaid and firstOk and capOk,
+    req[4] == "1000" and req[5] ~= nil and req[5] ~= ""
+      and tooLongRejected and approxPaid and firstOk and capOk,
     "maxDist=" .. tostring(req[4]) .. " long=" .. tostring(tooLongRejected)
       .. " approx=" .. tostring(approxPaid) .. " first=" .. tostring(firstOk)
       .. " cap=" .. tostring(capOk)
