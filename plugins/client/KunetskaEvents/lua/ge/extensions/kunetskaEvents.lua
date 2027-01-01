@@ -10665,6 +10665,7 @@ function M.onMission(raw)
         m.doorOpenSent = false
         m.doorCloseSent = false
         m.doorRetries = 0
+        m.doorRetryAt = nil
         if m.format == "taxi" and M._missionDummySet then M._missionDummySet() end
         if M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
         M._emitMissionHud()
@@ -10732,10 +10733,13 @@ function M.onMission(raw)
                 m.stage = "unloading"
                 if m.loadLimit > 0 then m.loadDeadline = os.clock() + m.loadLimit end
                 if M._missionDummyClear then M._missionDummyClear() end
-            elseif (m.stage == "loading" or m.stage == "unloading") and m.doorCloseSent then
-                -- The server rejected the close (too far, early or rate-limited).
-                -- Retry immediately only when already at the target; the periodic
-                -- retry in _missionTick picks it up after returning to the zone.
+            elseif (m.stage == "loading" or m.stage == "unloading")
+                and m.doorStartedAt and (m.doorCloseSent or not m.doorOpenSent) then
+                -- The server rejected the close (too far, early, rate-limited or
+                -- the open was lost) or the open never left the client. Re-open
+                -- (idempotent on the server: an existing door_open_at just replies
+                -- with the prompt again) and schedule the close after the normal
+                -- delay. Only retry while near the target and up to five times.
                 local target = m.stage == "loading" and m.pickup or m.dropoff
                 local veh = be and be:getPlayerVehicle(0)
                 local p = veh and veh.getPosition and veh:getPosition()
@@ -10744,12 +10748,15 @@ function M.onMission(raw)
                     local dx, dy = p.x - target.x, p.y - target.y
                     near = (dx * dx + dy * dy) <= 25 * 25
                 end
-                if near then
+                if near and (m.doorRetries or 0) < 5 then
                     m.doorRetries = (m.doorRetries or 0) + 1
-                    if m.doorRetries <= 5 then
-                        m.doorCloseSent = false
-                        m.doorStartedAt = os.clock() - 1.6
-                        m.doorRetryAt = nil
+                    m.doorCloseSent = false
+                    m.doorRetryAt = nil
+                    m.doorStartedAt = os.clock()
+                    m.doorOpenSent = true
+                    M._missionDoorsAction(veh, m.format, "open")
+                    if not pcall(TriggerServerEvent, "ke_mission_door", "open") then
+                        m.doorOpenSent = false
                     end
                 end
             end
@@ -11125,11 +11132,14 @@ M._missionTick = function(dt)
     if m.stage == "loading" or m.stage == "unloading" then
         if not m.doorStartedAt then
             m.doorStartedAt = now
-            m.doorOpenSent = false
+            m.doorRetries = 0
+            m.doorOpenSent = true
             m.doorCloseSent = false
             m.doorRetryAt = nil
             M._missionDoorsAction(veh, m.format, "open")
-            pcall(TriggerServerEvent, "ke_mission_door", "open")
+            if not pcall(TriggerServerEvent, "ke_mission_door", "open") then
+                m.doorOpenSent = false
+            end
         end
         local elapsed = now - m.doorStartedAt
         if not m.doorCloseSent and elapsed >= 1.8 then
@@ -11146,10 +11156,19 @@ M._missionTick = function(dt)
                 near = (dx * dx + dy * dy) <= 25 * 25
             end
             if near then
-                m.doorRetryAt = now + 2.5
-                if m.stage == "unloading" then M._missionFlushDamage(m, veh, now) end
-                M._missionDoorsAction(veh, m.format, "close")
-                pcall(TriggerServerEvent, "ke_mission_door", "close")
+                if (m.doorRetries or 0) < 5 then
+                    m.doorRetries = (m.doorRetries or 0) + 1
+                    m.doorCloseSent = false
+                    m.doorRetryAt = nil
+                    m.doorStartedAt = now
+                    m.doorOpenSent = true
+                    M._missionDoorsAction(veh, m.format, "open")
+                    if not pcall(TriggerServerEvent, "ke_mission_door", "open") then
+                        m.doorOpenSent = false
+                    end
+                else
+                    m.doorRetryAt = nil
+                end
             end
         end
     end

@@ -15231,6 +15231,12 @@ function ke_onMissionDamage(playerID, data)
     local amount = math.min(30, raw)
     local applyDamage = amount >= 1
     if not harsh and not applyDamage then return end
+    -- An expired deadline owns the outcome: a late damage packet must not
+    -- turn a timeout into passenger_left. Check before the damage rate-limit
+    -- gate so a throttled packet cannot hide the timeout and an expired
+    -- packet does not consume the throttle window.
+    local now = os.time()
+    if KE.mission.checkExpired(playerID, m, now) then return end
     if not final then
         local rateKey = harsh and "ke_mission_damage_harsh" or "ke_mission_damage"
         if not KE.io.allowAt(playerID, rateKey, 1) then return end
@@ -15247,7 +15253,6 @@ function ke_onMissionDamage(playerID, data)
         end
     end
     if harsh then
-        local now = os.time()
         local harshCooldown = tonumber(cfg.harsh_cooldown) or 2
         if not m.last_harsh_at or now - m.last_harsh_at >= harshCooldown then
             m.last_harsh_at = now

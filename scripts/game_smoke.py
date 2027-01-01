@@ -323,17 +323,33 @@ def _base64_write_command(remote_path: str, payload: bytes) -> str:
     )
 
 
+def _secret_write_command(remote_path: str, payload: bytes) -> str:
+    """Atomic private write: temp file under umask 077, chmod 600, then mv."""
+    encoded = base64.b64encode(payload).decode("ascii")
+    temp = f"{remote_path}.tmp.$$"
+    return (
+        f"mkdir -p \"$(dirname {remote_path})\"\n"
+        f"tmp={temp}\n"
+        "trap 'rm -f \"$tmp\"' EXIT\n"
+        f"(umask 077; printf '%s' '{encoded}' | base64 -d > \"$tmp\")\n"
+        "chmod 600 \"$tmp\"\n"
+        f"mv -f \"$tmp\" {remote_path}\n"
+        "trap - EXIT\n"
+    )
+
+
 class SshServer:
     """Remote disposable BeamMP server driven over SSH."""
 
     def __init__(self, ssh_target: str, remote_dir: str = REMOTE_DIR_DEFAULT,
                  port: int = PORT_DEFAULT, map_path: str = MAP_PATH_DEFAULT,
-                 ssh_timeout: int = 20):
+                 ssh_timeout: int = 20, write_timeout: int = 120):
         self.ssh_target = ssh_target
         self.remote_dir = remote_dir
         self.port = port
         self.map_path = map_path
         self.ssh_timeout = ssh_timeout
+        self.write_timeout = write_timeout
 
     def _dir_expr(self) -> str:
         directory = self.remote_dir
@@ -346,12 +362,22 @@ class SshServer:
     def _path_expr(self, relative: str) -> str:
         return f'{self._dir_expr()}/{shlex.quote(relative)}'
 
-    def run(self, body: str, check: bool = True) -> subprocess.CompletedProcess:
+    def run(self, body: str, check: bool = True,
+            timeout: float | None = None) -> subprocess.CompletedProcess:
         script = "set -euo pipefail\nD=" + self._dir_expr() + "\n" + body
-        proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", self.ssh_target, "bash -s"],
-            input=script.encode("utf-8"), capture_output=True,
-        )
+        effective_timeout = self.ssh_timeout if timeout is None else timeout
+        try:
+            proc = subprocess.run(
+                ["ssh", "-o", "BatchMode=yes", self.ssh_target, "bash -s"],
+                input=script.encode("utf-8"), capture_output=True,
+                timeout=effective_timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SmokeError(
+                f"remote SSH command timed out after {effective_timeout}s"
+            ) from exc
+        except FileNotFoundError as exc:
+            raise SmokeError("ssh executable not found") from exc
         if check and proc.returncode != 0:
             stderr = proc.stderr.decode("utf-8", "replace").strip()
             stdout = proc.stdout.decode("utf-8", "replace").strip()
@@ -359,10 +385,16 @@ class SshServer:
         return proc
 
     def write_bytes(self, relative: str, payload: bytes) -> None:
-        self.run(_base64_write_command(self._path_expr(relative), payload))
+        self.run(_base64_write_command(self._path_expr(relative), payload),
+                 timeout=self.write_timeout)
 
     def write_text(self, relative: str, text: str) -> None:
         self.write_bytes(relative, text.encode("utf-8"))
+
+    def write_private_text(self, relative: str, text: str) -> None:
+        payload = text.encode("utf-8")
+        self.run(_secret_write_command(self._path_expr(relative), payload),
+                 timeout=self.write_timeout)
 
     def read_text(self, relative: str) -> str:
         proc = self.run(f"cat {self._path_expr(relative)}")
@@ -385,10 +417,21 @@ class SshServer:
         return self.read_json("Resources/Server/KunetskaEvents/runtime/players.json", {}) or {}
 
     def events(self) -> list[dict]:
-        try:
-            text = self.read_text("Resources/Server/KunetskaEvents/runtime/events.ndjson")
-        except SmokeError:
+        rel = "Resources/Server/KunetskaEvents/runtime/events.ndjson"
+        path = self._path_expr(rel)
+        proc = self.run(
+            f"if [ ! -f {path} ]; then exit 44; fi\ncat {path}\n",
+            check=False,
+        )
+        if proc.returncode == 44:
             return []
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", "replace").strip()
+            stdout = proc.stdout.decode("utf-8", "replace").strip()
+            raise SmokeError(
+                f"failed to read events.ndjson ({proc.returncode}): {stderr or stdout}"
+            )
+        text = proc.stdout.decode("utf-8", "replace")
         out = []
         for line in text.splitlines():
             line = line.strip()
@@ -504,10 +547,12 @@ class SshServer:
             'fi\n'
         )
         if auth_key:
-            self.write_text("ServerConfig.toml", render_server_config(
+            self.write_private_text("ServerConfig.toml", render_server_config(
                 auth_key, self.port, self.map_path))
         elif not self.exists("ServerConfig.toml"):
             raise SmokeError("ServerConfig.toml is missing; pass an AuthKey")
+        else:
+            self.run(f"chmod 600 {self._path_expr('ServerConfig.toml')}")
         self.stop()
         self.run(
             'rm -rf "$D/Resources/Server/KunetskaEvents/runtime"\n'
@@ -543,6 +588,25 @@ def wait_for(description: str, predicate, timeout: float = 30.0,
                 raise SmokeError(f"timeout waiting for {description}: {last_error}")
             raise SmokeError(f"timeout waiting for {description}")
         sleep(poll)
+
+
+def read_events_retry(server, *, timeout: float = 10.0,
+                      clock=time.monotonic, sleep=time.sleep,
+                      poll: float = 0.25) -> list[dict]:
+    """Read the events journal, retrying transient SSH/read errors.
+
+    An absent journal is a valid empty list; a persistent read failure raises
+    SmokeError instead of silently acting like an empty baseline.
+    """
+    holder = {}
+
+    def loaded():
+        holder["events"] = server.events()
+        return True
+
+    wait_for("server events journal", loaded, timeout=timeout,
+             clock=clock, sleep=sleep, poll=poll)
+    return holder["events"]
 
 
 def resolve_agent_desktop(binary: str = "agent-desktop") -> str:
@@ -1080,7 +1144,11 @@ def run_smoke(server, game, *, race_format: str = DEFAULT_FORMAT,
 
     game.ensure_ready()
 
-    old_ids = {str((e.get("data") or {}).get("race_id")) for e in race_start_events(server.events())}
+    old_ids = {
+        str((e.get("data") or {}).get("race_id"))
+        for e in race_start_events(read_events_retry(
+            server, timeout=min(10.0, timeout), clock=clock, sleep=sleep, poll=poll))
+    }
     server.append_cmd("START_RACE|1|15|1")
 
     def find_new_start():

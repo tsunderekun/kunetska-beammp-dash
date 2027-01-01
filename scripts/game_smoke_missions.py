@@ -113,20 +113,27 @@ LUA_MISSION_TELEPORT = (
     "'mission target is missing'); "
     "local p=vec3(t.x,t.y,t.z+0.8); "
     "local rot=quatFromDir(vec3(0,1,0), vec3(0,0,1)); "
-    "local called=pcall(spawn.safeTeleport, v, p, rot, nil,nil,nil,nil,false); "
-    "local pp=v:getPosition(); "
-    "if (not called) or (not pp) or "
-    "((pp.x-t.x)*(pp.x-t.x)+(pp.y-t.y)*(pp.y-t.y)) > 9 then "
-    "pcall(function() v:setPositionRotation(p.x,p.y,p.z,rot.x,rot.y,rot.z,rot.w) end) end; "
+    "local function check() "
+    "local pos=v:getPosition(); "
+    "if not pos then return false, 'no position' end; "
+    "local text=string.format('%.2f|%.2f|%.2f', pos.x, pos.y, pos.z); "
+    "local dx=pos.x-t.x; local dy=pos.y-t.y; local dz=pos.z-(t.z+0.8); "
+    "if dx*dx+dy*dy > 9 or dz*dz > 9 then return false, text end; "
+    "return true, text end; "
+    "local ok, res=pcall(spawn.safeTeleport, v, p, rot, nil,nil,nil,nil,false); "
+    "local at, info=check(); "
+    "if not (ok and res ~= false and res ~= nil and at) then "
+    "pcall(function() v:setPositionRotation(p.x,p.y,p.z,rot.x,rot.y,rot.z,rot.w) end); "
+    "at, info=check(); "
+    "end; "
+    "if not at then error('teleport failed: '..tostring(info)) end; "
     "pcall(function() if v.queueLuaCommand then "
     "v:queueLuaCommand(\"if v and v.setVelocity then v:setVelocity(vec3(0,0,0)) end\") "
     "end end); "
     "pcall(function() local ref=v.getRefNodeId and v:getRefNodeId() or 0; "
     "if v.applyClusterVelocityScaleAdd then "
     "v:applyClusterVelocityScaleAdd(ref,0,0,0,0) end end); "
-    "local pos=v:getPosition(); "
-    "if pos then return string.format('%.2f|%.2f|%.2f', pos.x, pos.y, pos.z) end; "
-    "return 'ok'"
+    "return info"
 )
 
 
@@ -331,6 +338,15 @@ def _valid_point(point) -> bool:
     return all(_finite_number(point.get(axis)) is not None for axis in ("x", "y", "z"))
 
 
+def _points_match(left, right, tolerance: float = 0.1) -> bool:
+    if not _valid_point(left) or not _valid_point(right):
+        return False
+    for axis in ("x", "y", "z"):
+        if abs(_finite_number(left.get(axis)) - _finite_number(right.get(axis))) > tolerance:
+            return False
+    return True
+
+
 def validate_active_mission(state: dict | None, offer: dict | None = None) -> dict:
     """Check the accepted mission has identity, tariff, fare and coordinates."""
     if not isinstance(state, dict) or not state.get("active"):
@@ -358,6 +374,29 @@ def validate_active_mission(state: dict | None, offer: dict | None = None) -> di
         raise base.SmokeError("mission pickup is missing: %s" % _state_summary(state))
     if not _valid_point(state.get("dropoff")):
         raise base.SmokeError("mission dropoff is missing: %s" % _state_summary(state))
+    for field in ("wait_limit", "trip_limit", "load_limit"):
+        limit = _finite_number(state.get(field))
+        if limit is None or limit <= 0:
+            raise base.SmokeError(
+                "mission %s is not positive: %s" % (field, _state_summary(state))
+            )
+    if offer is not None:
+        if str(state.get("tariff") or "") != str(offer.get("tariff") or ""):
+            raise base.SmokeError(
+                "mission tariff differs from offer: state=%r offer=%r"
+                % (state.get("tariff"), offer.get("tariff"))
+            )
+        if str(state.get("passenger") or "") != str(offer.get("passenger") or ""):
+            raise base.SmokeError(
+                "mission passenger differs from offer: state=%r offer=%r"
+                % (state.get("passenger"), offer.get("passenger"))
+            )
+        for key in ("pickup", "dropoff"):
+            if not _points_match(state.get(key), offer.get(key)):
+                raise base.SmokeError(
+                    "mission %s differs from offer: state=%s offer=%s"
+                    % (key, state.get(key), offer.get(key))
+                )
     return state
 
 
@@ -413,22 +452,50 @@ def validate_mission_complete(data: dict | None, *,
     }
 
 
-def count_mission_complete(events: list[dict] | None) -> int:
-    return sum(
-        1 for event in (events or [])
-        if isinstance(event, dict) and event.get("type") == "mission_complete"
-    )
-
-
-def find_new_mission_complete(events: list[dict] | None,
-                              previous_count: int) -> dict | None:
-    completes = [
+def _mission_complete_events(events: list[dict] | None) -> list[dict]:
+    return [
         event for event in (events or [])
         if isinstance(event, dict) and event.get("type") == "mission_complete"
     ]
-    if len(completes) <= int(previous_count):
-        return None
-    return completes[-1]
+
+
+def mission_complete_signature(event: dict) -> str:
+    """Identity of one journal event, stable across journal rotation."""
+    return json.dumps(event, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def mission_complete_baseline(events: list[dict] | None) -> list[str]:
+    return [mission_complete_signature(event) for event in _mission_complete_events(events)]
+
+
+def count_mission_complete(events: list[dict] | None) -> int:
+    return len(_mission_complete_events(events))
+
+
+def find_new_mission_complete(events: list[dict] | None,
+                              baseline: list[str] | list[dict] | int) -> dict | None:
+    """Find a mission_complete event not present in the pre-run baseline.
+
+    The baseline is a list of event signatures (or events), so a rotated
+    journal that only contains a fresh completion still matches, while a
+    leftover old completion is never mistaken for a new one.
+    """
+    completes = _mission_complete_events(events)
+    if isinstance(baseline, int):
+        return completes[-1] if len(completes) > baseline else None
+    remaining = {}
+    for item in baseline or []:
+        signature = (item if isinstance(item, str)
+                     else mission_complete_signature(item))
+        remaining[signature] = remaining.get(signature, 0) + 1
+    newest = None
+    for event in completes:
+        signature = mission_complete_signature(event)
+        if remaining.get(signature, 0) > 0:
+            remaining[signature] -= 1
+            continue
+        newest = event
+    return newest
 
 
 def _state_summary(state: dict | None) -> str:
@@ -485,8 +552,28 @@ def _wait_mission_offers(game, *, timeout: float, clock, sleep, poll: float) -> 
         sleep(min(poll, max(0.0, remaining)))
 
 
+STAGE_ORDER = {"to_pickup": 0, "loading": 1, "to_dropoff": 2, "unloading": 3}
+_STAGE_TELEPORT_SOURCE = {"loading": "to_pickup", "unloading": "to_dropoff"}
+
+
+def _stage_rank(stage) -> int | None:
+    return STAGE_ORDER.get(str(stage or ""))
+
+
 def _wait_mission_stage(game, stage: str, *, timeout: float, clock, sleep, poll: float,
                         teleport_every: float = 0.0) -> dict:
+    """Wait until `stage` or any later stage is reached.
+
+    Short stages (`loading`, `unloading`) can elapse between polls; a state
+    at a later stage or an already finished/reset mission is accepted instead
+    of timing out or failing. Teleports only nudge the current transition
+    (`to_pickup` -> `loading`, `to_dropoff` -> `unloading`) so a missed stage
+    never triggers an extra teleport to the wrong target.
+    """
+    target_rank = _stage_rank(stage)
+    if target_rank is None:
+        raise base.SmokeError("unknown mission stage %r" % (stage,))
+    teleport_source = _STAGE_TELEPORT_SOURCE.get(stage)
     deadline = clock() + timeout
     last_teleport = None
     last_state = None
@@ -499,18 +586,20 @@ def _wait_mission_stage(game, stage: str, *, timeout: float, clock, sleep, poll:
         else:
             state = parse_mission_state(raw)
             if state is not None:
-                if state.get("active"):
-                    if state.get("stage") == stage:
-                        return state
-                    last_state = state
-                else:
-                    raise base.SmokeError(
-                        "mission ended before reaching stage %s (last state: %s)"
-                        % (stage, _state_summary(state))
-                    )
+                last_state = state
+                if not state.get("active"):
+                    return state
+                current_rank = _stage_rank(state.get("stage"))
+                if current_rank is not None and current_rank >= target_rank:
+                    return state
         now = clock()
-        if teleport_every > 0 and (
-            last_teleport is None or (now - last_teleport) >= teleport_every
+        if (
+            teleport_every > 0
+            and teleport_source is not None
+            and last_state is not None
+            and last_state.get("active")
+            and last_state.get("stage") == teleport_source
+            and (last_teleport is None or (now - last_teleport) >= teleport_every)
         ):
             try:
                 game.lua(LUA_MISSION_TELEPORT)
@@ -544,7 +633,8 @@ def run_mission_smoke(server, game, *, timeout: float = 60.0,
         str(game.lua(LUA_MISSION_READY)).strip() == "ready"
     ), timeout=min(20.0, timeout), clock=clock, sleep=sleep, poll=poll)
 
-    old_complete_count = count_mission_complete(server.events())
+    baseline_completes = mission_complete_baseline(base.read_events_retry(
+        server, timeout=min(10.0, timeout), clock=clock, sleep=sleep, poll=poll))
 
     # The smoke fixture has no car in free roam: start a short sprint race so
     # the standard prepare path spawns the Covet, then stop the race again.
@@ -603,14 +693,17 @@ def run_mission_smoke(server, game, *, timeout: float = 60.0,
         game, "loading", timeout=timeout, clock=clock, sleep=sleep, poll=poll,
         teleport_every=6.0,
     )
-    loaded = _wait_mission_stage(
+    loaded_state = _wait_mission_stage(
         game, "to_dropoff", timeout=timeout, clock=clock, sleep=sleep, poll=poll,
     )
-    validate_active_mission(loaded, offer)
-    if not _valid_point(loaded.get("dropoff")):
-        raise base.SmokeError(
-            "mission loaded state has no dropoff: %s" % _state_summary(loaded)
-        )
+    loaded = None
+    if loaded_state.get("active"):
+        validate_active_mission(loaded_state, offer)
+        if not _valid_point(loaded_state.get("dropoff")):
+            raise base.SmokeError(
+                "mission loaded state has no dropoff: %s" % _state_summary(loaded_state)
+            )
+        loaded = loaded_state
 
     _wait_mission_stage(
         game, "unloading", timeout=timeout, clock=clock, sleep=sleep, poll=poll,
@@ -619,7 +712,7 @@ def run_mission_smoke(server, game, *, timeout: float = 60.0,
 
     complete_event = base.wait_for(
         "mission_complete event",
-        lambda: find_new_mission_complete(server.events(), old_complete_count),
+        lambda: find_new_mission_complete(server.events(), baseline_completes),
         timeout=timeout, clock=clock, sleep=sleep, poll=poll,
     )
     complete_data = complete_event.get("data") or {}
@@ -639,9 +732,10 @@ def run_mission_smoke(server, game, *, timeout: float = 60.0,
         "tariff": active.get("tariff") or offer.get("tariff") or "",
         "passenger": active.get("passenger") or offer.get("passenger") or "",
         "pickup_label": offer.get("pickup_label") or "",
-        "destination": loaded.get("destination") or offer.get("destination") or "",
+        "destination": ((loaded or active).get("destination")
+                        or offer.get("destination") or ""),
         "pickup": active.get("pickup"),
-        "dropoff": loaded.get("dropoff"),
+        "dropoff": (loaded or active).get("dropoff"),
         "distance": complete["distance"],
         "offer_distance": offer.get("distance"),
         "eta": offer.get("eta"),

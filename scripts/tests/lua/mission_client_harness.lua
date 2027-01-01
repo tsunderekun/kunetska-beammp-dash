@@ -1532,11 +1532,18 @@ do
   local closeBeforeRetry = countSent("ke_mission_door")
   M.onMission("prompt|wait_loading")
   local retryFlag = M._mission.doorCloseSent == false and M._mission.doorRetries == 1
-  fakeClock = 52.2
+    and M._mission.doorOpenSent == true
+  local afterPromptData = sentData("ke_mission_door")
+  fakeClock = 53.8
   M._missionTick(0.1)
+  local afterRetryData = sentData("ke_mission_door")
   report("door_close_retried_on_wait_loading",
-    closeBeforeRetry == 2 and retryFlag and countSent("ke_mission_door") == 3,
-    "before=" .. tostring(closeBeforeRetry) .. " after=" .. tostring(countSent("ke_mission_door")))
+    closeBeforeRetry == 2 and retryFlag
+      and afterPromptData[3] == "open"
+      and countSent("ke_mission_door") == 4
+      and afterRetryData[4] == "close",
+    "before=" .. tostring(closeBeforeRetry) .. " after=" .. tostring(countSent("ke_mission_door"))
+      .. " third=" .. tostring(afterPromptData[3]) .. " fourth=" .. tostring(afterRetryData[4]))
 
   resetState()
   vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
@@ -1559,6 +1566,129 @@ do
     doorInit == 2 and doorAway == 2 and doorBack == 3,
     "init=" .. tostring(doorInit) .. " away=" .. tostring(doorAway)
       .. " back=" .. tostring(doorBack))
+
+  local defaultTrigger = _G.TriggerServerEvent
+  local function attachDoorServer(sim)
+    _G.TriggerServerEvent = function(name, data, ...)
+      defaultTrigger(name, data, ...)
+      if name ~= "ke_mission_door" then return end
+      local m = M._mission
+      if not m or (m.stage ~= "loading" and m.stage ~= "unloading") then return end
+      local action = tostring(data or "")
+      sim.log[#sim.log + 1] = action
+      if action == "open" then
+        if sim.dropOpen then
+          sim.dropOpen = false
+          return
+        end
+        if sim.acceptOpen and not sim.openedAt then sim.openedAt = fakeClock end
+        if sim.promptOnOpen ~= false then M.onMission("prompt|wait_loading") end
+      elseif action == "close" then
+        local target = m.stage == "loading" and m.pickup or m.dropoff
+        local pos = vehicle and vehicle:getPosition()
+        local near = true
+        if target and pos then
+          local dx, dy = pos.x - target.x, pos.y - target.y
+          near = (dx * dx + dy * dy) <= 25 * 25
+        end
+        if sim.rejectClose or not sim.openedAt or not near
+          or (fakeClock - sim.openedAt) < 1 then
+          M.onMission("prompt|wait_loading")
+        else
+          sim.openedAt = nil
+          sim.loaded = sim.loaded + 1
+          M.onMission("loaded|300|400|6|Dest")
+        end
+      end
+    end
+  end
+
+  -- (a) first open lost: a rejected close prompt re-opens and later closes.
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  local lostSim = { log = {}, dropOpen = true, acceptOpen = true, loaded = 0 }
+  attachDoorServer(lostSim)
+  fakeClock = 40
+  M._missionTick(0.1)
+  fakeClock = 41.9
+  M._missionTick(0.1)
+  local lostRetryState = M._mission.doorRetries == 1
+    and M._mission.doorOpenSent == true and M._mission.doorCloseSent == false
+    and M._mission.stage == "loading"
+  local lostAfterRetry = table.concat(lostSim.log, ",")
+  fakeClock = 43.8
+  M._missionTick(0.1)
+  local lostOk = lostRetryState
+    and lostAfterRetry == "open,close,open"
+    and table.concat(lostSim.log, ",") == "open,close,open,close"
+    and M._mission.active == true and M._mission.stage == "to_dropoff"
+    and M._mission.doorStartedAt == nil and lostSim.loaded == 1
+  _G.TriggerServerEvent = defaultTrigger
+  report("door_lost_open_recovers_via_prompt_then_loaded",
+    lostOk,
+    "retry=" .. tostring(lostRetryState) .. " log=" .. table.concat(lostSim.log, ",")
+      .. " stage=" .. tostring(M._mission.stage) .. " loaded=" .. tostring(lostSim.loaded))
+
+  -- (b) normal cycle sends exactly one open and one close, no extra open.
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  startTaxi(100, 200, 5)
+  M.onMission("prompt|wait_loading")
+  local normalSim = { log = {}, acceptOpen = true, loaded = 0 }
+  attachDoorServer(normalSim)
+  fakeClock = 50
+  M._missionTick(0.1)
+  fakeClock = 51.9
+  M._missionTick(0.1)
+  local normalOk = table.concat(normalSim.log, ",") == "open,close"
+    and table.concat(sentData("ke_mission_door"), ",") == "open,close"
+    and M._mission.doorRetries == 0
+    and M._mission.active == true and M._mission.stage == "to_dropoff"
+    and normalSim.loaded == 1
+  _G.TriggerServerEvent = defaultTrigger
+  report("door_normal_cycle_no_extra_open",
+    normalOk,
+    "log=" .. table.concat(normalSim.log, ",") .. " retries="
+      .. tostring(M._mission.doorRetries) .. " stage=" .. tostring(M._mission.stage))
+
+  -- (c) repeated prompt/retries are capped and keep the load timer intact.
+  resetState()
+  vehicle = makeVehicle({ x = 100, y = 200, z = 5 })
+  M.onMission("start|taxi|econom|Anna|100|200|5|300|400|6|Dest|1000|90|500|0|0|0|30")
+  fakeClock = 100
+  M.onMission("prompt|wait_loading")
+  local loadDeadlineBefore = M._mission.loadDeadline
+  local retrySim = { log = {}, acceptOpen = false, rejectClose = true, loaded = 0 }
+  attachDoorServer(retrySim)
+  fakeClock = 110
+  M._missionTick(0.1)
+  for i = 1, 6 do
+    fakeClock = 110 + i * 1.9
+    M._missionTick(0.1)
+  end
+  local sendsAtCap = countSent("ke_mission_door")
+  local capState = M._mission.doorRetries == 5 and M._mission.doorOpenSent == true
+    and M._mission.doorCloseSent == true
+  fakeClock = 122.0
+  M._missionTick(0.1)
+  fakeClock = 124.5
+  M._missionTick(0.1)
+  for i = 1, 10 do M.onMission("prompt|wait_loading") end
+  local sendsAfterPrompts = countSent("ke_mission_door")
+  local retryOk = capState and sendsAtCap == 12 and sendsAfterPrompts == 12
+    and M._mission.doorRetries == 5
+    and M._mission.active == true and M._mission.stage == "loading"
+    and approx(M._mission.loadDeadline, loadDeadlineBefore)
+    and approx(loadDeadlineBefore, 130)
+  _G.TriggerServerEvent = defaultTrigger
+  report("door_retries_capped_and_load_timer_kept",
+    retryOk,
+    "cap=" .. tostring(capState) .. " sends=" .. tostring(sendsAtCap)
+      .. "/" .. tostring(sendsAfterPrompts) .. " retries=" .. tostring(M._mission.doorRetries)
+      .. " deadline=" .. tostring(M._mission.loadDeadline) .. " stage="
+      .. tostring(M._mission.stage))
 
   resetState()
   vehicle = makeVehicle({ x = 0, y = 0, z = 0, vx = 10, vy = 0, vz = 0 })

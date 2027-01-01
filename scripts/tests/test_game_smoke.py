@@ -1,6 +1,7 @@
 """Tests for scripts/game_smoke.py (no Windows game or SSH needed)."""
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -143,6 +144,119 @@ class FixtureTests(unittest.TestCase):
         self.assertNotIn("8bd7c173", source)
         self.assertNotIn("ladmin@", source)
         self.assertEqual(game_smoke.AUTH_KEY_ENV, "KUNETSKA_SMOKE_AUTH_KEY")
+
+
+class SshServerTests(unittest.TestCase):
+    @staticmethod
+    def _server_with_result(returncode, stdout=b"", stderr=b""):
+        server = game_smoke.SshServer("user@example")
+        calls = {}
+
+        def fake_run(body, check=True, timeout=None):
+            calls["body"] = body
+            calls["check"] = check
+            calls["timeout"] = timeout
+            return subprocess.CompletedProcess(["ssh"], returncode, stdout, stderr)
+
+        server.run = fake_run
+        return server, calls
+
+    def test_events_missing_journal_is_empty(self):
+        server, calls = self._server_with_result(44)
+        self.assertEqual([], server.events())
+        self.assertIn("events.ndjson", calls["body"])
+        self.assertIn("exit 44", calls["body"])
+        self.assertFalse(calls["check"])
+
+    def test_events_read_error_raises_instead_of_empty(self):
+        server, _ = self._server_with_result(255, stderr=b"ssh: connection refused")
+        with self.assertRaises(game_smoke.SmokeError) as ctx:
+            server.events()
+        self.assertIn("events.ndjson", str(ctx.exception))
+        self.assertIn("connection refused", str(ctx.exception))
+
+    def test_events_parses_lines_and_skips_garbage(self):
+        blob = (b'{"ts":1,"type":"a","data":{}}\n'
+                b'not-json\n'
+                b'\n'
+                b'{"ts":2,"type":"b","data":{}}\n')
+        server, _ = self._server_with_result(0, stdout=blob)
+        self.assertEqual(["a", "b"], [e["type"] for e in server.events()])
+
+    def test_run_passes_timeout_and_converts_timeout_to_smoke_error(self):
+        server = game_smoke.SshServer("user@example", ssh_timeout=7)
+        with mock.patch.object(
+            game_smoke.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired(["ssh"], 7),
+        ) as run_mock:
+            with self.assertRaises(game_smoke.SmokeError) as ctx:
+                server.run("echo ok")
+        self.assertEqual(7, run_mock.call_args.kwargs["timeout"])
+        self.assertIn("timed out", str(ctx.exception))
+        self.assertIn("7", str(ctx.exception))
+
+    def test_write_uses_longer_write_timeout(self):
+        server = game_smoke.SshServer("user@example", ssh_timeout=5, write_timeout=90)
+        with mock.patch.object(
+            game_smoke.subprocess, "run",
+            return_value=subprocess.CompletedProcess(["ssh"], 0, b"", b""),
+        ) as run_mock:
+            server.write_text("Resources/client.zip", "data")
+        self.assertEqual(90, run_mock.call_args.kwargs["timeout"])
+
+    def test_secret_write_command_is_atomic_and_private(self):
+        command = game_smoke._secret_write_command(
+            "/srv/server/ServerConfig.toml",
+            b'[General]\nAuthKey = "plain-secret-key"\n',
+        )
+        self.assertNotIn("plain-secret-key", command)
+        self.assertIn("umask 077", command)
+        self.assertIn("chmod 600", command)
+        self.assertIn("mv -f", command)
+        self.assertIn(".tmp.$$", command)
+        self.assertIn("trap", command)
+
+    def _recording_setup_server(self):
+        server = game_smoke.SshServer("user@example")
+        recorded = []
+
+        def fake_run(body, check=True, timeout=None):
+            recorded.append(("run", body))
+            return subprocess.CompletedProcess(["ssh"], 0, b"", b"")
+
+        server.run = fake_run
+        server.write_bytes = lambda rel, payload: recorded.append(
+            ("bytes", rel, len(payload)))
+        server.write_private_text = lambda rel, text: recorded.append(
+            ("private", rel, text))
+        server.exists = lambda rel: True
+        server.stop = lambda: None
+        server.start = lambda: None
+        server.wait_plugin_ready = lambda: None
+        return server, recorded
+
+    def test_setup_writes_server_config_with_private_atomic_write(self):
+        server, recorded = self._recording_setup_server()
+        server.setup("plain-secret-key")
+        private = [entry for entry in recorded
+                   if entry[0] == "private" and entry[1] == "ServerConfig.toml"]
+        self.assertEqual(1, len(private))
+        self.assertIn('AuthKey = "plain-secret-key"', private[0][2])
+        self.assertFalse(any(entry[0] == "bytes" and entry[1] == "ServerConfig.toml"
+                             for entry in recorded))
+        for entry in recorded:
+            if entry[0] == "run":
+                self.assertNotIn("plain-secret-key", entry[1])
+
+    def test_setup_without_auth_key_restricts_existing_config(self):
+        server, recorded = self._recording_setup_server()
+        server.setup(None)
+        self.assertTrue(any(
+            entry[0] == "run" and "chmod 600" in entry[1]
+            and "ServerConfig.toml" in entry[1]
+            for entry in recorded
+        ))
+        self.assertFalse(any(entry[0] == "private" for entry in recorded))
 
 
 def make_events(race_id="smoke-1", race_format="sprint", stage=None, **overrides):

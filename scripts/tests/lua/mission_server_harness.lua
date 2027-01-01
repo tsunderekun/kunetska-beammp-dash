@@ -1351,6 +1351,119 @@ do
   KE.mission.loadConfig()
 end
 
+-- A late damage packet must not rewrite an expired timeout as passenger_left.
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("taxi_damage_limit=90\nloading_timeout=20\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "10") -- 70% accumulated, below the 90% limit
+  local beforeM = state_ref().missions[0]
+  local accumulatedOk = beforeM ~= nil and tonumber(beforeM.damage_pct) == 70
+  advance(21) -- load_deadline expired
+  events = {}
+  ke_onMissionDamage(0, "30") -- 100% would cross the taxi limit
+  local timeoutEv = last_event_for(0, "abandoned|load_timeout")
+  local passengerEv = last_event_for(0, "abandoned|passenger_left")
+  local stateEv = last_event_for(0, "state|")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("damage_after_load_timeout_keeps_timeout",
+    sp ~= nil and accumulatedOk and timeoutEv ~= nil and passengerEv == nil
+      and stateEv == nil and endEv ~= nil and ep[1] == "end"
+      and ep[2] == "0" and ep[3] == "0" and ep[6] == "load_timeout"
+      and state_ref().missions[0] == nil,
+    "acc=" .. tostring(accumulatedOk) .. " timeout=" .. tostring(timeoutEv ~= nil)
+      .. " passenger=" .. tostring(passengerEv ~= nil)
+      .. " state=" .. tostring(stateEv ~= nil)
+      .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+-- Active timeout also outranks a late damage packet during the trip.
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("taxi_damage_limit=90\nactive_timeout=60\nloading_timeout=120\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open"); advance(1); ke_onMissionDoor(0, "close")
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "10")
+  local beforeM = state_ref().missions[0]
+  local tripOk = beforeM ~= nil and beforeM.stage == "to_dropoff"
+    and tonumber(beforeM.damage_pct) == 70
+  advance(61) -- active_timeout expired
+  events = {}
+  ke_onMissionDamage(0, "30")
+  local passengerEv = last_event_for(0, "abandoned|passenger_left")
+  local stateEv = last_event_for(0, "state|")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("damage_after_active_timeout_keeps_timeout",
+    sp ~= nil and tripOk and passengerEv == nil and stateEv == nil
+      and endEv ~= nil and ep[1] == "end" and ep[2] == "0"
+      and ep[3] == "0" and ep[6] == "timeout"
+      and ep[7] == "damage:70" and state_ref().missions[0] == nil,
+    "trip=" .. tostring(tripOk) .. " passenger=" .. tostring(passengerEv ~= nil)
+      .. " state=" .. tostring(stateEv ~= nil)
+      .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+-- Control: before the deadline the same damage still gives passenger_left.
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("taxi_damage_limit=90\nloading_timeout=20\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "30"); advance(1)
+  ke_onMissionDamage(0, "10"); advance(1)
+  ke_onMissionDamage(0, "30") -- 100% crosses the taxi limit before deadline
+  local passengerEv = last_event_for(0, "abandoned|passenger_left")
+  local timeoutEv = last_event_for(0, "abandoned|load_timeout")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("damage_before_deadline_still_passenger_left",
+    sp ~= nil and passengerEv ~= nil and timeoutEv == nil
+      and endEv ~= nil and ep[1] == "end" and ep[2] == "0"
+      and ep[6] == "passenger_left" and state_ref().missions[0] == nil,
+    "passenger=" .. tostring(passengerEv ~= nil)
+      .. " timeout=" .. tostring(timeoutEv ~= nil)
+      .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
 -- Cancel before accept is quiet (no stats), cancel active counts once.
 setup_world()
 reset_market()
