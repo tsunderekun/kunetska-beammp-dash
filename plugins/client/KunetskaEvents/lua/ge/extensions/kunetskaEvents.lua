@@ -10612,6 +10612,12 @@ function M.onMission(raw)
         end
     elseif kind == "start" then
         M._resetMission()
+        -- A confirmed solo start replaces any stale inactive bus error.
+        local b = M._bus
+        if type(b) == "table" and b.active ~= true and b.error ~= nil then
+            b.error = nil
+            if M._emitBusHud then M._emitBusHud() end
+        end
         local m = M._mission
         m.active = true
         m.format = p[2] or ""
@@ -10785,12 +10791,18 @@ function M.onMission(raw)
     elseif kind == "abandoned" then
         local m = M._mission
         local reason = p[2] or ""
+        -- A late/repeated client_cancel must not clear a fresh search/offers
+        -- or repaint an old result when no solo mission is active.
+        if reason == "client_cancel" and not (m and m.active == true) then
+            return
+        end
         if reason == "idle" then
             local wasActive = m and m.active == true
+            local fmt = m and m.format or nil
             M._resetMission()
             pcall(function()
                 if guihooks and guihooks.trigger then
-                    guihooks.trigger("KunetskaMission", { active = false, cleared = true })
+                    guihooks.trigger("KunetskaMission", { active = false, cleared = true, format = fmt })
                 end
             end)
             if wasActive and M._updateActiveGpsTarget then M._updateActiveGpsTarget() end
@@ -10825,11 +10837,12 @@ function M.onMission(raw)
                 local ts = tonumber(fields[4])
                 if stars and score and ts and stars == stars and score == score and ts == ts
                     and stars ~= math.huge and score ~= math.huge and ts ~= math.huge
-                    and stars ~= -math.huge and score ~= -math.huge and ts ~= -math.huge then
+                    and stars ~= -math.huge and score ~= -math.huge and ts ~= -math.huge
+                    and stars >= 1 then
                     if #history < 10 then
                         history[#history + 1] = {
                             reason = fields[1],
-                            stars = math.max(0, math.min(5, math.floor(stars))),
+                            stars = math.max(1, math.min(5, math.floor(stars))),
                             score = score,
                             ts = ts,
                         }

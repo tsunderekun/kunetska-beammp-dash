@@ -1341,6 +1341,112 @@ do
   local offers = submit_route(0, LINEAR)
   events = {}
   local sp = accept_offer(0, offers, 1, 0)
+  local okRes = complete_trip(0, sp, 21)
+  local KE = ke_module()
+  local key = KE.mission.playerKey(0)
+  local stAfter = state_ref().mission_stats[key]
+  local afterOk = okRes ~= nil and okRes.reason == "completed"
+    and stAfter ~= nil and stAfter.total == 1 and stAfter.failures == 0
+    and #((stAfter and stAfter.recent) or {}) == 1
+  set_vehicle(0, 100, 200, 5)
+  start_bus(0, "bus", 20)
+  local offers2 = submit_route(0, LINEAR)
+  events = {}
+  accept_offer(0, offers2, 1, 0)
+  advance(61)
+  events = {}
+  ke_onTick()
+  local resFail = parse_bus_result(last_event_for(0, "bus_result|"))
+  local st = state_ref().mission_stats[key]
+  local recent = (st and st.recent) or {}
+  local avg = KE.mission.avgStarsFor(0)
+  ke_onMissionProfileRequest(0, "")
+  local prof = split_payload(last_event_for(0, "profile|"))
+  local expectedAvg = okRes and string.format("%.1f", okRes.stars) or ""
+  report("bus_failed_trip_keeps_rating_average",
+    afterOk and resFail ~= nil and resFail.reason == "wait_timeout"
+      and resFail.stars == 0
+      and st ~= nil and st.total == 2 and st.failures == 1
+      and st.stars_sum == (okRes and okRes.stars or -1)
+      and #recent == 1 and recent[1].stars == okRes.stars
+      and avg == (okRes and okRes.stars or -1)
+      and prof[2] == "2" and prof[4] == expectedAvg and prof[6] == "1"
+      and prof[9] ~= "" and prof[9]:find(",0,", 1, true) == nil,
+    "ok=" .. tostring(afterOk) .. " fail=" .. tostring(resFail and resFail.reason)
+      .. " total=" .. tostring(st and st.total) .. " failures=" .. tostring(st and st.failures)
+      .. " recent=" .. tostring(#recent) .. " avg=" .. tostring(avg)
+      .. " prof=" .. table.concat(prof, ","))
+end
+
+do
+  reset_state(true)
+  local KE = ke_module()
+  local key = KE.mission.playerKey(0)
+  state_ref().mission_stats[key] = {
+    name = "Driver0", total = 3, score = 0, stars_sum = 7, best_streak = 0,
+    streak = 0, failures = 1, tariff = "bus", recent = {},
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  local avgBefore = KE.mission.avgStarsFor(0)
+  ke_onMissionProfileRequest(0, "")
+  local profBefore = split_payload(last_event_for(0, "profile|"))
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  events = {}
+  accept_offer(0, offers, 1, 0)
+  advance(61)
+  events = {}
+  ke_onTick()
+  local resFail = parse_bus_result(last_event_for(0, "bus_result|"))
+  local stFail = state_ref().mission_stats[key]
+  local avgAfterFail = KE.mission.avgStarsFor(0)
+  ke_onMissionProfileRequest(0, "")
+  local profAfterFail = split_payload(last_event_for(0, "profile|"))
+  local failOk = avgBefore == 3.5 and profBefore[4] == "3.5"
+    and resFail ~= nil and resFail.reason == "wait_timeout" and resFail.stars == 0
+    and stFail ~= nil and stFail.total == 4 and stFail.failures == 2
+    and stFail.stars_sum == 7 and #(stFail.recent or {}) == 0
+    and avgAfterFail == 3.5 and profAfterFail[4] == "3.5"
+  set_vehicle(0, 100, 200, 5)
+  start_bus(0, "bus", 20)
+  local offers2 = submit_route(0, LINEAR)
+  events = {}
+  local sp2 = accept_offer(0, offers2, 1, 0)
+  local okRes = complete_trip(0, sp2, 21)
+  local stOk = state_ref().mission_stats[key]
+  local recent = (stOk and stOk.recent) or {}
+  local legacySeeds = 0
+  for _, e in ipairs(recent) do
+    if e.reason == "legacy" and e.stars == 4 and e.ts == 0 then
+      legacySeeds = legacySeeds + 1
+    end
+  end
+  local newStars = okRes and okRes.stars or 0
+  local expectedAvg = (8 + newStars) / 3
+  local expectedProf = string.format("%.1f", math.floor(expectedAvg * 10 + 0.5) / 10)
+  local avgAfterOk = KE.mission.avgStarsFor(0)
+  ke_onMissionProfileRequest(0, "")
+  local profAfterOk = split_payload(last_event_for(0, "profile|"))
+  report("bus_failed_trip_does_not_seed_recent",
+    failOk and okRes ~= nil and okRes.reason == "completed"
+      and legacySeeds == 2 and #recent == 3
+      and recent[3].reason == "completed" and recent[3].stars == newStars
+      and stOk.total == 5 and stOk.failures == 2
+      and stOk.stars_sum == 7 + newStars
+      and math.abs(avgAfterOk - expectedAvg) < 1e-9
+      and profAfterOk[4] == expectedProf,
+    "fail=" .. tostring(failOk) .. " avgFail=" .. tostring(avgAfterFail)
+      .. " seeds=" .. tostring(legacySeeds) .. " recent=" .. tostring(#recent)
+      .. " avgOk=" .. tostring(avgAfterOk) .. " exp=" .. tostring(expectedAvg)
+      .. " profOk=" .. tostring(profAfterOk[4]))
+end
+
+do
+  reset_state(true)
+  start_bus(0, "bus", 20)
+  local offers = submit_route(0, LINEAR)
+  events = {}
+  local sp = accept_offer(0, offers, 1, 0)
   drive_stop(0, sp, 1, 21)
   advance(400)
   events = {}

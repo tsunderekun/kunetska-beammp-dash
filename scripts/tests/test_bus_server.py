@@ -53,6 +53,8 @@ REQUIRED_PASSES = (
     'bus_service_time_total_matches_actual_short_small',
     'bus_dwell_timer_limit_uses_ceil',
     'bus_wait_timeout_zero_result',
+    'bus_failed_trip_keeps_rating_average',
+    'bus_failed_trip_does_not_seed_recent',
     'bus_trip_timeout_zero_result',
     'bus_arrive_after_wait_deadline_times_out',
     'bus_arrival_limit_keeps_wait_before_service',

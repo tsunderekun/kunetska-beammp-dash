@@ -563,6 +563,83 @@ do
     abHud and tostring(abHud.abandoned) .. "/" .. tostring(abHud.reason))
 
   resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("loaded|300|400|6|Магазин")
+  local cancelMarker = M._markerState.mission
+  local hadDummy = M._mission.passengerDummy ~= nil
+  local gpsCleared = false
+  local realCancelSetPath = core_groundMarkers.setPath
+  core_groundMarkers.setPath = function(path)
+    if path == nil then gpsCleared = true end
+    return realCancelSetPath(path)
+  end
+  guiEvents = {}
+  M.onMission("abandoned|client_cancel")
+  core_groundMarkers.setPath = realCancelSetPath
+  local cancelHud = lastGui("KunetskaMission")
+  local cancelMarkerCleared = false
+  for _, item in ipairs(markerLogs.cleared) do
+    if item == cancelMarker then cancelMarkerCleared = true end
+  end
+  report("abandoned_client_cancel_clears_mission_gps_marker",
+    cancelMarker ~= nil and cancelMarkerCleared and hadDummy
+      and M._mission.active == false and M._mission.stage == nil
+      and M._mission.passengerDummy == nil and #seatLogs.clearCalls == 1
+      and M._markerState.mission == nil and M._markerState.missionKey == nil
+      and gpsCleared
+      and cancelHud ~= nil and cancelHud.active == false
+      and cancelHud.abandoned == true and cancelHud.browsing == false
+      and cancelHud.reason == "client_cancel",
+    cancelHud and (tostring(cancelHud.abandoned) .. "/" .. tostring(cancelHud.reason)
+      .. "/browse=" .. tostring(cancelHud.browsing) .. "/gps=" .. tostring(gpsCleared)
+      .. "/marker=" .. tostring(cancelMarkerCleared)))
+
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  M.onMission("abandoned|client_cancel")
+  local firstCancelHud = lastGui("KunetskaMission")
+  local firstCancelOk = firstCancelHud ~= nil
+    and firstCancelHud.reason == "client_cancel"
+    and M._mission.active == false
+  guiEvents = {}
+  setPathCalls = {}
+  M.onMission("abandoned|client_cancel")
+  local repeatedOk = countGui("KunetskaMission") == 0
+    and #setPathCalls == 0 and M._mission.active == false
+
+  -- Late cancel after fresh offers keeps the offers card list intact.
+  M.onMission("offers|taxi|econom|Anna|120|10|20|5|Boris|300|30|40|6|Cid|600|50|60|7")
+  local offersHudCount = #((lastGui("KunetskaMissionOffers") or {}).offers or {})
+  guiEvents = {}
+  setPathCalls = {}
+  M.onMission("abandoned|client_cancel")
+  local lateOffersOk = offersHudCount == 3
+    and M._mission.offers ~= nil and #M._mission.offers == 3
+    and countGui("KunetskaMission") == 0
+    and countGui("KunetskaMissionOffers") == 0
+    and #setPathCalls == 0
+
+  -- Late cancel during a fresh browsing/route search is ignored too.
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("request_route|200|3000|100|200|5|r12")
+  local browseHudCount = countGui("KunetskaMission")
+  guiEvents = {}
+  setPathCalls = {}
+  M.onMission("abandoned|client_cancel")
+  local lateBrowseOk = browseHudCount >= 1
+    and countGui("KunetskaMission") == 0
+    and #setPathCalls == 0
+    and M._mission.active == false
+    and M._mission.routeSearchId == "r12"
+  report("client_cancel_ignored_when_inactive_or_late",
+    firstCancelOk and repeatedOk and lateOffersOk and lateBrowseOk,
+    "first=" .. tostring(firstCancelOk) .. " repeated=" .. tostring(repeatedOk)
+      .. " offers=" .. tostring(lateOffersOk) .. " browse=" .. tostring(lateBrowseOk))
+
+  resetState()
   M.onMission("profile|10|250|4.5|3|1|econom")
   local prof = lastGui("KunetskaMissionProfile")
   report("profile_parses_avg_stars_and_streak",
@@ -583,6 +660,21 @@ do
       and profHist.history[2].score == 30 and profHist.history[2].ts == 1700000100
       and profHist.history[3].reason == "completed" and profHist.history[3].ts == 1700000200,
     profHist and (tostring(profHist.window) .. "/" .. tostring(#profHist.history)))
+
+  resetState()
+  M.onMission("profile|12|300|4.2|4|2|comfort|25|completed,5,100,1;abandoned,0,0,2;completed,4,80,3;legacy,0,0,4")
+  local profNoZero = lastGui("KunetskaMissionProfile")
+  report("profile_history_filters_zero_stars",
+    profNoZero and approx(profNoZero.avg_stars, 4.2)
+      and profNoZero.failures == 2 and type(profNoZero.history) == "table"
+      and #profNoZero.history == 2
+      and profNoZero.history[1].reason == "completed"
+      and profNoZero.history[1].stars == 5 and profNoZero.history[1].score == 100
+      and profNoZero.history[2].reason == "completed"
+      and profNoZero.history[2].stars == 4 and profNoZero.history[2].score == 80,
+    profNoZero and (tostring(#profNoZero.history) .. "/"
+      .. tostring(profNoZero.history[1] and profNoZero.history[1].stars) .. "/"
+      .. tostring(profNoZero.history[2] and profNoZero.history[2].stars)))
 
   resetState()
   M.onMission("profile|1|10|4.0|0|0|econom")
@@ -2442,7 +2534,7 @@ do
   local idleActiveReset = M._mission.active == false
     and M._markerState.mission == nil
     and idleHud3 ~= nil and idleHud3.cleared == true
-    and idleHud3.abandoned == nil
+    and idleHud3.abandoned == nil and idleHud3.format == "taxi"
   report("abandoned_idle_clears_without_result",
     idleOffersOk and idleNoMissionOk and idleActiveReset,
     "offers=" .. tostring(idleOffersOk)
@@ -5445,6 +5537,54 @@ do
     "stale=" .. tostring(staleOk) .. " cleared=" .. tostring(clearedOk)
       .. " active=" .. tostring(activeOk) .. " plain=" .. tostring(plainOk)
       .. " nil=" .. tostring(nilOk))
+  end
+
+  do
+  -- 9.45 confirmed solo start clears stale bus error; client_cancel is not masked
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("bus_error|wrong_class|no_bus")
+  local errSnap = lastGui("KunetskaMissionBus")
+  local errSetOk = errSnap and errSnap.active == false
+    and errSnap.error and errSnap.error.code == "wrong_class"
+    and M._bus and M._bus.active ~= true and M._bus.error ~= nil
+  M.onMission("offers|taxi|econom|101|Anna|Start|End|100|200|5|300|400|6|1200|90|500|0|0")
+  local soloOfferHud = lastGui("KunetskaMissionOffers")
+  guiEvents = {}
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local startHud = lastGui("KunetskaMission")
+  local clearedSnap = lastGui("KunetskaMissionBus")
+  local startOk = soloOfferHud and #(soloOfferHud.offers or {}) == 1
+    and startHud and startHud.active == true
+    and M._mission.active == true
+    and M._bus and M._bus.error == nil
+    and clearedSnap and clearedSnap.active == false and clearedSnap.error == nil
+  guiEvents = {}
+  M.onMission("abandoned|client_cancel")
+  local cancelHud = lastGui("KunetskaMission")
+  local cancelSnap = lastGui("KunetskaMissionBus")
+  local cancelOk = cancelHud and cancelHud.abandoned == true
+    and cancelHud.reason == "client_cancel"
+    and cancelHud.active == false and cancelHud.browsing == false
+    and M._mission.active == false
+    and M._bus and M._bus.error == nil
+    and (cancelSnap == nil or cancelSnap.error == nil)
+
+  -- Active bus trip/error stay intact when a solo start event arrives.
+  resetState()
+  vehicle = makeVehicle({ id = "veh-taxi", x = 0, y = 0, z = 0 })
+  M.onMission("bus_start|T2|L2|12|ring|1|B → A|A|2|1000|100|100|0|0,0,0,s,0,A;500,0,0,f,500,B")
+  M.onMission("bus_error|busy|locked")
+  guiEvents = {}
+  M.onMission("start|taxi|econom|Anna|100|200|5")
+  local activeBusOk = M._bus.active == true and M._bus.tripId == "T2"
+    and M._bus.lineId == "L2" and #(M._bus.stops or {}) == 2
+    and M._bus.error and M._bus.error.code == "busy"
+    and M._mission.active == true
+  report("bus_error_cleared_on_solo_start_and_client_cancel_label",
+    errSetOk and startOk and cancelOk and activeBusOk,
+    "err=" .. tostring(errSetOk) .. " start=" .. tostring(startOk)
+      .. " cancel=" .. tostring(cancelOk) .. " active=" .. tostring(activeBusOk))
   end
   end
   runBusNewTests()

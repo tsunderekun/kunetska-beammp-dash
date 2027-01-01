@@ -708,7 +708,7 @@ def _mission_stats(rows):
             completed += 1
         earned += core._number(row.get('score'), 0) or 0
         stars = core._number(row.get('stars'), None)
-        if stars is not None:
+        if stars is not None and stars > 0:
             stars_values.append(stars)
         distance = core._number(row.get('distance'), None)
         if distance is not None:
@@ -930,7 +930,8 @@ def register_history_routes(app, runtime):
                     "COALESCE(SUM(CASE WHEN COALESCE(reason, '')='completed' "
                     'THEN 1 ELSE 0 END), 0) AS completed, '
                     'COALESCE(SUM(score), 0) AS score, '
-                    'AVG(stars) AS avg_stars, AVG(distance) AS avg_distance, '
+                    'AVG(CASE WHEN stars > 0 THEN stars END) AS avg_stars, '
+                    'AVG(distance) AS avg_distance, '
                     'COUNT(DISTINCT driver_key) AS drivers FROM keyed',
                     params).fetchone()
                 total = int(summary_row['total'] or 0)
@@ -952,7 +953,8 @@ def register_history_routes(app, runtime):
                         'keyed AS (SELECT id, ts, pid, name, score, stars, uid, '
                         + key_sql + ' AS driver_key FROM base), '
                         'agg AS (SELECT driver_key, COUNT(*) AS missions, '
-                        'SUM(score) AS score, AVG(stars) AS avg_stars, '
+                        'SUM(score) AS score, '
+                        'AVG(CASE WHEN stars > 0 THEN stars END) AS avg_stars, '
                         'MAX(pid) AS max_pid, MAX(uid) AS uid '
                         'FROM keyed GROUP BY driver_key), '
                         'lname AS (SELECT driver_key, TRIM(name) AS name FROM ('
@@ -1252,7 +1254,7 @@ def register_history_routes(app, runtime):
                            COALESCE(SUM(CASE WHEN COALESCE(reason,'')='completed'
                                 THEN 1 ELSE 0 END), 0) AS completed,
                            COALESCE(SUM(COALESCE(score, 0)), 0) AS score,
-                           AVG(stars) AS avg_stars,
+                           AVG(CASE WHEN stars > 0 THEN stars END) AS avg_stars,
                            AVG(distance) AS avg_distance
                       FROM mission_results WHERE driver_uid=?''',
                     (clean_uid,)).fetchone()

@@ -13112,6 +13112,31 @@ function KE.mission.addRoute(route)
     return stored, true
 end
 
+-- Rating history stores only rated (positive-star) entries, capped to the
+-- newest `window`; zero-star failures are tracked via `failures` instead.
+function KE.mission.ratingRecent(st, window)
+    local list = {}
+    if type(st) ~= "table" or type(st.recent) ~= "table" then return list end
+    for i = 1, #st.recent do
+        local e = st.recent[i]
+        if type(e) == "table" and (tonumber(e.stars) or 0) > 0 then
+            list[#list + 1] = e
+        end
+    end
+    local w = math.max(1, math.floor(tonumber(window) or 100))
+    while #list > w do table.remove(list, 1) end
+    return list
+end
+
+function KE.mission.ratedStarsFallback(st)
+    if type(st) ~= "table" then return nil end
+    local total = tonumber(st.total) or 0
+    local failures = tonumber(st.failures) or 0
+    local rated = total - failures
+    if rated <= 0 then return nil end
+    return (tonumber(st.stars_sum) or 0) / rated
+end
+
 function KE.mission.avgStarsFor(pid)
     if pid == nil then return 0 end
     local key = KE.mission.statsKey(pid)
@@ -13123,17 +13148,13 @@ function KE.mission.avgStarsFor(pid)
     if type(st) ~= "table" then return 0 end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local window = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
-    local recent = type(st.recent) == "table" and st.recent or {}
-    local count = math.min(#recent, window)
-    if count > 0 then
+    local recent = KE.mission.ratingRecent(st, window)
+    if #recent > 0 then
         local sum = 0
-        local first = #recent - count + 1
-        for i = first, #recent do sum = sum + (tonumber(recent[i].stars) or 0) end
-        return sum / count
+        for i = 1, #recent do sum = sum + (tonumber(recent[i].stars) or 0) end
+        return sum / #recent
     end
-    local total = tonumber(st.total) or 0
-    if total > 0 then return (tonumber(st.stars_sum) or 0) / total end
-    return 0
+    return KE.mission.ratedStarsFallback(st) or 0
 end
 
 function KE.mission.fareBaseFor(tariffKey, order, pid)
@@ -13534,11 +13555,14 @@ function KE.mission.encodeRecent(list)
         for i = 1, #list do
             local e = list[i]
             if type(e) == "table" then
-                out[#out + 1] = string.format("%s,%d,%d,%d",
-                    KE.mission.sanitizeReason(e.reason),
-                    math.max(0, math.min(5, math.floor(tonumber(e.stars) or 0))),
-                    math.max(0, math.min(5000, math.floor(tonumber(e.score) or 0))),
-                    math.max(0, math.floor(tonumber(e.ts) or 0)))
+                local stars = math.max(0, math.min(5, math.floor(tonumber(e.stars) or 0)))
+                if stars > 0 then
+                    out[#out + 1] = string.format("%s,%d,%d,%d",
+                        KE.mission.sanitizeReason(e.reason),
+                        stars,
+                        math.max(0, math.min(5000, math.floor(tonumber(e.score) or 0))),
+                        math.max(0, math.floor(tonumber(e.ts) or 0)))
+                end
             end
         end
     end
@@ -13552,12 +13576,15 @@ function KE.mission.decodeRecent(encoded, window)
         for token in text:gmatch("[^;]+") do
             local reason, stars, score, ts = token:match("^([%a_]+),(-?%d+),(-?%d+),(-?%d+)$")
             if reason and KE.mission.knownReasons[reason] then
-                list[#list + 1] = {
-                    reason = reason,
-                    stars = math.max(0, math.min(5, math.floor(tonumber(stars) or 0))),
-                    score = math.max(0, math.min(5000, math.floor(tonumber(score) or 0))),
-                    ts = math.max(0, math.floor(tonumber(ts) or 0)),
-                }
+                local starCount = math.max(0, math.min(5, math.floor(tonumber(stars) or 0)))
+                if starCount > 0 then
+                    list[#list + 1] = {
+                        reason = reason,
+                        stars = starCount,
+                        score = math.max(0, math.min(5000, math.floor(tonumber(score) or 0))),
+                        ts = math.max(0, math.floor(tonumber(ts) or 0)),
+                    }
+                end
             end
         end
     end
@@ -13628,10 +13655,13 @@ function KE.mission.seedRecentFromTotals(st, window)
     if type(st.recent) ~= "table" then st.recent = {} end
     if #st.recent > 0 then return end
     local total = tonumber(st.total) or 0
+    local failures = tonumber(st.failures) or 0
+    local rated = math.max(0, math.floor(total - failures))
+    if rated <= 0 then return end
     local starsSum = tonumber(st.stars_sum) or 0
-    if total <= 0 then return end
-    local avgStars = math.max(0, math.min(5, math.floor((starsSum / total) + 0.5)))
-    local seedCount = math.min(math.floor(total), math.max(1, math.floor(tonumber(window) or 100)))
+    local avgStars = math.max(0, math.min(5, math.floor((starsSum / rated) + 0.5)))
+    if avgStars <= 0 then return end
+    local seedCount = math.min(rated, math.max(1, math.floor(tonumber(window) or 100)))
     for _ = 1, seedCount do
         st.recent[#st.recent + 1] = { reason = "legacy", stars = avgStars, score = 0, ts = 0 }
     end
@@ -13719,7 +13749,7 @@ function KE.mission.migrateLegacyStats(pid, uid)
         if type(list) ~= "table" then return end
         for i = 1, #list do
             local e = list[i]
-            if type(e) == "table" then
+            if type(e) == "table" and (tonumber(e.stars) or 0) > 0 then
                 seq = seq + 1
                 entries[#entries + 1] = { e = e, seq = seq }
             end
@@ -14308,13 +14338,17 @@ function KE.mission.finish(pid, reason, zero)
     local ratingWindow = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
     local totalBefore = tonumber(st.total) or 0
     local starsSumBefore = tonumber(st.stars_sum) or 0
-    -- Old/summed stats without `recent`: seed the window with the rounded
-    -- historical average so the next finish blends instead of discarding it.
-    KE.mission.seedRecentFromTotals(st, ratingWindow)
+    local ratedStars = math.max(0, math.min(5, math.floor(tonumber(stars) or 0)))
+    local failed = zero == true or (reason or "") ~= "completed"
+    -- Old/summed stats without `recent`: seed only when this result is a
+    -- positive completed rating, using the counters before this result, so a
+    -- failure/timeout never changes the historical rating window/average.
+    if not failed and ratedStars > 0 then
+        KE.mission.seedRecentFromTotals(st, ratingWindow)
+    end
     st.total = totalBefore + 1
     st.score = (st.score or 0) + score
-    st.stars_sum = starsSumBefore + stars
-    local failed = zero == true or (reason or "") ~= "completed"
+    st.stars_sum = starsSumBefore + (ratedStars > 0 and ratedStars or 0)
     if failed then
         st.failures = (st.failures or 0) + 1
         st.streak = 0
@@ -14323,15 +14357,12 @@ function KE.mission.finish(pid, reason, zero)
         if st.streak > (st.best_streak or 0) then st.best_streak = st.streak end
     end
     st.tariff = m.tariff
-    if failed then
-        st.recent[#st.recent + 1] = {
-            reason = KE.mission.sanitizeReason(reason),
-            stars = 0, score = 0, ts = now,
-        }
-    else
+    -- Zero-star/failed results count in total/failures but never enter the
+    -- rating history window or lower the driver's average.
+    if not failed and ratedStars > 0 then
         st.recent[#st.recent + 1] = {
             reason = "completed",
-            stars = math.max(0, math.min(5, math.floor(tonumber(stars) or 0))),
+            stars = ratedStars,
             score = math.max(0, math.min(5000, math.floor(tonumber(score) or 0))),
             ts = now,
         }
@@ -14412,7 +14443,7 @@ function KE.mission.tick()
     local now = os.time()
     if next(state.mission_routes or {}) then KE.mission.ensureMarket() end
     local offerTimeouts, activeTimeouts, waitTimeouts, loadTimeouts, browsing = {}, {}, {}, {}, {}
-    local pendingRouteTimeouts = {}
+    local pendingRouteTimeouts, clientCancels = {}, {}
     for pid, m in pairs(state.missions or {}) do
         if type(m) == "table" then
             local startedAt = tonumber(m.started_at) or now
@@ -14435,6 +14466,9 @@ function KE.mission.tick()
                 loadTimeouts[#loadTimeouts + 1] = pid
             elseif now > KE.mission.activeDeadline(m, now) then
                 activeTimeouts[#activeTimeouts + 1] = pid
+            elseif m.stage == "to_pickup" and not m.client_cancel_checked
+                and m.client_cancel_at and now >= (tonumber(m.client_cancel_at) or 0) then
+                clientCancels[#clientCancels + 1] = pid
             end
         end
     end
@@ -14470,6 +14504,49 @@ function KE.mission.tick()
     for _, pid in ipairs(activeTimeouts) do
         if state.missions[pid] then
             KE.mission.finish(pid, "timeout", true)
+        end
+    end
+    -- Client/passenger may cancel a solo order while the driver is still on the
+    -- way to pickup. One chance per order, halfway to the pickup wait limit;
+    -- never after arrival/loading and never after the wait/active timeout.
+    for _, pid in ipairs(clientCancels) do
+        local m = state.missions[pid]
+        if m and m.stage == "to_pickup" and not m.client_cancel_checked then
+            if tonumber(cfg.events_enabled) ~= 1 then
+                m.client_cancel_checked = true
+            else
+                -- Use one position snapshot: an empty/invalid snapshot (missing
+                -- vehicle, swap or lost position) must not count as "far away".
+                -- Retry on the next tick until a valid position is known.
+                local positions = KE.mission.playerPositions(pid)
+                local hasPos, near = false, false
+                if type(m.pickup) == "table" then
+                    for i = 1, #positions do
+                        local pos = positions[i]
+                        if type(pos) == "table" then
+                            local px = finiteNum(pos.x, -1e6, 1e6)
+                            local py = finiteNum(pos.y, -1e6, 1e6)
+                            if px and py then
+                                hasPos = true
+                                if KE.mission.distance2D({ x = px, y = py }, m.pickup) <= 30 then
+                                    near = true
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+                if hasPos then
+                    m.client_cancel_checked = true
+                    if not near
+                        and math.random() * 100 < (tonumber(cfg.no_show_chance) or 10) then
+                        KE.mission.releaseReservation(pid, m)
+                        KE.mission.send(pid, "abandoned|client_cancel")
+                        KE.mission.addStatCounter(KE.mission.ensureStatsFor(pid), "cancel_client", 1)
+                        state.missions[pid] = nil
+                    end
+                end
+            end
         end
     end
     for _, pid in ipairs(browsing) do
@@ -14753,6 +14830,8 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
     m.wait_limit = waitLimit
     m.wait_soft_deadline = now + waitLimit
     m.wait_deadline = now + waitLimit + grace
+    m.client_cancel_at = now + math.max(5, math.floor(waitLimit * 0.5))
+    m.client_cancel_checked = false
     m.trip_limit = tripLimit
     m.trip_deadline = nil
     KE.mission.send(pid, string.format(
@@ -15331,20 +15410,19 @@ function ke_onMissionProfileRequest(playerID, data)
     local failures = st and tonumber(st.failures) or 0
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local window = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
-    local recent = (st and type(st.recent) == "table") and st.recent or {}
-    local count = math.min(#recent, window)
-    local first = #recent - count + 1
+    local recent = KE.mission.ratingRecent(st, window)
     local avg = 0
-    if count > 0 then
+    if #recent > 0 then
         local sum = 0
-        for i = first, #recent do sum = sum + (tonumber(recent[i].stars) or 0) end
-        avg = math.floor((sum / count) * 10 + 0.5) / 10
-    elseif total > 0 then
-        -- Old stats without `recent`: fall back to the historical average.
-        avg = math.floor((starsSum / total) * 10 + 0.5) / 10
+        for i = 1, #recent do sum = sum + (tonumber(recent[i].stars) or 0) end
+        avg = math.floor((sum / #recent) * 10 + 0.5) / 10
+    else
+        -- Old stats without rated `recent`: fall back to rated stars_sum only.
+        local fallback = KE.mission.ratedStarsFallback(st)
+        if fallback then avg = math.floor(fallback * 10 + 0.5) / 10 end
     end
     local history = {}
-    for i = #recent, first, -1 do
+    for i = #recent, 1, -1 do
         if #history >= 10 then break end
         local e = recent[i]
         history[#history + 1] = string.format("%s,%d,%d,%d",
@@ -16802,11 +16880,16 @@ function KE.bus.finish(pid, reason, zero, at)
     local ratingWindow = math.max(1, math.floor(tonumber(cfg.rating_window) or 100))
     local totalBefore = tonumber(st.total) or 0
     local starsSumBefore = tonumber(st.stars_sum) or 0
-    KE.mission.seedRecentFromTotals(st, ratingWindow)
+    local ratedStars = math.max(0, math.min(5, math.floor(tonumber(stars) or 0)))
+    local failed = (not completed) or zero == true or reason ~= "completed"
+    -- Defer legacy recent seeding until a positive completed bus rating so a
+    -- failed/zero trip never changes the rating window or average.
+    if not failed and ratedStars > 0 then
+        KE.mission.seedRecentFromTotals(st, ratingWindow)
+    end
     st.total = totalBefore + 1
     st.score = (tonumber(st.score) or 0) + score
-    st.stars_sum = starsSumBefore + stars
-    local failed = (not completed) or zero == true or reason ~= "completed"
+    st.stars_sum = starsSumBefore + (ratedStars > 0 and ratedStars or 0)
     if failed then
         st.failures = (tonumber(st.failures) or 0) + 1
         st.streak = 0
@@ -16815,13 +16898,9 @@ function KE.bus.finish(pid, reason, zero, at)
         if st.streak > (tonumber(st.best_streak) or 0) then st.best_streak = st.streak end
     end
     st.tariff = "bus"
-    if failed then
+    if not failed and ratedStars > 0 then
         st.recent[#st.recent + 1] = {
-            reason = KE.mission.sanitizeReason(reason), stars = 0, score = 0, ts = completedAt,
-        }
-    else
-        st.recent[#st.recent + 1] = {
-            reason = "completed", stars = math.max(0, math.min(5, math.floor(stars))),
+            reason = "completed", stars = ratedStars,
             score = math.max(0, math.min(5000, math.floor(score))), ts = completedAt,
         }
     end

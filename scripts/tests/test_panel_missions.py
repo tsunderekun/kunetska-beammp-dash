@@ -495,6 +495,72 @@ class MissionsApiTests(unittest.TestCase):
             'avg_stars': 4.0, 'avg_distance': 800.0, 'drivers': 1,
         }, payload['summary'])
 
+    def test_zero_star_failures_do_not_lower_summary_or_driver_avg(self):
+        self._write_runtime(True)
+        with p0_core._connect(self.db) as conn:
+            conn.executemany(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    (1, 'Alice', 'taxi', 'econom', 100, 5, 1000, 60, 'completed', 1000, 1),
+                    (1, 'Alice', 'taxi', 'econom', 80, 4, 1200, 70, 'completed', 2000, 1),
+                    (1, 'Alice', 'taxi', 'econom', 0, 0, 300, 200, 'timeout', 3000, 1),
+                    (2, 'Bob', 'taxi', 'econom', 0, 0, 500, 240, 'timeout', 4000, 1),
+                    (2, 'Bob', 'taxi', 'econom', 0, 0, 500, 240, 'timeout', 5000, 1),
+                ))
+        payload = self._missions('?season_id=1')
+        self.assertEqual({
+            'total': 5, 'completed': 2, 'failed': 3, 'earned': 180,
+            'avg_stars': 4.5, 'avg_distance': 700.0, 'drivers': 2,
+        }, payload['summary'])
+        top = {row['name']: row for row in payload['top_drivers']}
+        self.assertEqual((3, 180, 4.5),
+                         (top['Alice']['missions'], top['Alice']['score'],
+                          top['Alice']['avg_stars']))
+        self.assertEqual((2, 0, 0.0),
+                         (top['Bob']['missions'], top['Bob']['score'],
+                          top['Bob']['avg_stars']))
+
+    def test_all_zero_star_missions_report_zero_avg_stars(self):
+        self._write_runtime(True)
+        with p0_core._connect(self.db) as conn:
+            conn.executemany(
+                'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                'distance,time,reason,ts,season_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    (1, 'Fail1', 'taxi', 'econom', 0, 0, 300, 200, 'timeout', 1000, 1),
+                    (2, 'Fail2', 'taxi', 'econom', 0, 0, 300, 200, 'timeout', 2000, 1),
+                    (3, 'Legacy', 'taxi', 'econom', 0, None, 300, 200, 'timeout', 3000, 1),
+                ))
+        payload = self._missions('?season_id=1')
+        self.assertEqual({
+            'total': 3, 'completed': 0, 'failed': 3, 'earned': 0,
+            'avg_stars': 0, 'avg_distance': 300.0, 'drivers': 3,
+        }, payload['summary'])
+        self.assertEqual([0.0, 0.0, 0.0],
+                         [row['avg_stars'] for row in payload['top_drivers']])
+        self.assertEqual([1, 1, 1],
+                         [row['missions'] for row in payload['top_drivers']])
+
+    def test_mission_stats_excludes_zero_stars_from_average(self):
+        stats = p0_history._mission_stats([
+            {'reason': 'completed', 'score': 100, 'stars': 5, 'distance': 1000},
+            {'reason': 'completed', 'score': 80, 'stars': 4, 'distance': 2000},
+            {'reason': 'timeout', 'score': 0, 'stars': 0, 'distance': 500},
+            {'reason': 'timeout', 'score': 0, 'stars': None, 'distance': 500},
+        ])
+        self.assertEqual({
+            'total': 4, 'completed': 2, 'failed': 2, 'earned': 180,
+            'avg_stars': 4.5, 'avg_distance': 1000.0,
+        }, stats)
+        failed = p0_history._mission_stats([
+            {'reason': 'timeout', 'score': 0, 'stars': 0, 'distance': 300},
+        ])
+        self.assertEqual({
+            'total': 1, 'completed': 0, 'failed': 1, 'earned': 0,
+            'avg_stars': 0, 'avg_distance': 300.0,
+        }, failed)
+
     def test_top_drivers_group_by_name_when_pid_is_reused(self):
         self._write_runtime(True)
         with p0_core._connect(self.db) as conn:
@@ -583,12 +649,14 @@ class MissionsApiTests(unittest.TestCase):
         payload = self._missions()
         self.assertEqual({
             'total': 5, 'completed': 4, 'failed': 1, 'earned': 1062,
-            'avg_stars': 3.2, 'avg_distance': 1340.0, 'drivers': 3,
+            'avg_stars': 4.0, 'avg_distance': 1340.0, 'drivers': 3,
         }, payload['summary'])
         self.assertEqual([1, 2, 3], [row['pid'] for row in payload['top_drivers']])
         self.assertEqual(762, payload['top_drivers'][0]['score'])
         self.assertEqual(2, payload['top_drivers'][0]['missions'])
         self.assertEqual(4.5, payload['top_drivers'][0]['avg_stars'])
+        self.assertEqual([4.5, 3.5, 0.0],
+                         [row['avg_stars'] for row in payload['top_drivers']])
         self.assertEqual(5, len(payload['missions']))
         self.assertEqual(5000, payload['missions'][0]['ts'])
         self.assertEqual('other', payload['missions'][0]['name'])
@@ -676,9 +744,11 @@ class MissionsApiTests(unittest.TestCase):
         self.assertEqual(1, payload['season_id'])
         self.assertEqual({
             'total': 4, 'completed': 3, 'failed': 1, 'earned': 862,
-            'avg_stars': 2.8, 'avg_distance': 1300.0, 'drivers': 3,
+            'avg_stars': 3.7, 'avg_distance': 1300.0, 'drivers': 3,
         }, payload['summary'])
         self.assertEqual({1, 2, 3}, {row['pid'] for row in payload['top_drivers']})
+        self.assertEqual({1: 4.5, 2: 2.0, 3: 0.0},
+                         {row['pid']: row['avg_stars'] for row in payload['top_drivers']})
         self.assertTrue(all(row['season_id'] == 1 for row in payload['missions']))
 
         empty = self._missions('?season_id=99')
@@ -1091,6 +1161,85 @@ class DriverUidTests(unittest.TestCase):
                     self.assertIs(False, response.get_json()['success'])
             missing = client.get('/api/p0/players/uid/n:' + 'f' * 16)
             self.assertEqual(404, missing.status_code, missing.get_json())
+
+    def test_zero_star_excluded_per_driver_with_uid_and_legacy_groups(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'uid_zero_stars.db')
+            p0_core._init_db(db)
+            uid_a = 'b:aaaaaaaaaaaaaaaa'
+            uid_b = 'b:bbbbbbbbbbbbbbbb'
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,driver_uid) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        (1, 'Alice', 'taxi', 'econom', 100, 5, 1000, 60,
+                         'completed', 1000, 1, uid_a),
+                        (1, 'Alice', 'taxi', 'econom', 0, 0, 400, 200,
+                         'timeout', 2000, 1, uid_a),
+                        (2, 'Legacy', 'taxi', 'econom', 90, 4, 1000, 60,
+                         'completed', 3000, 1, ''),
+                        (3, 'legacy', 'taxi', 'econom', 0, 0, 400, 200,
+                         'timeout', 4000, 1, ''),
+                        (4, 'Bob', 'taxi', 'econom', 0, 0, 400, 200,
+                         'timeout', 5000, 1, uid_b),
+                    ))
+            payload = self._flask(db).get('/api/p0/missions?season_id=1').get_json()
+            self.assertEqual({
+                'total': 5, 'completed': 2, 'failed': 3, 'earned': 190,
+                'avg_stars': 4.5, 'avg_distance': 640.0, 'drivers': 3,
+            }, payload['summary'])
+            top = {row['uid'] or row['name']: row for row in payload['top_drivers']}
+            self.assertEqual((2, 100, 5.0),
+                             (top[uid_a]['missions'], top[uid_a]['score'],
+                              top[uid_a]['avg_stars']))
+            self.assertEqual((2, 90, 4.0),
+                             (top['legacy']['missions'], top['legacy']['score'],
+                              top['legacy']['avg_stars']))
+            self.assertEqual((1, 0, 0.0),
+                             (top[uid_b]['missions'], top[uid_b]['score'],
+                              top[uid_b]['avg_stars']))
+
+    def test_uid_endpoint_excludes_zero_stars_from_avg(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = os.path.join(temp, 'uid_zero_stars_profile.db')
+            p0_core._init_db(db)
+            with p0_core._connect(db) as conn:
+                conn.executemany(
+                    'INSERT INTO mission_results(pid,name,format,tariff,score,stars,'
+                    'distance,time,reason,ts,season_id,driver_uid) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (
+                        (1, 'Mixed', 'taxi', 'econom', 100, 5, 1000, 60,
+                         'completed', 1000, 1, self.VALID_B),
+                        (1, 'Mixed', 'taxi', 'econom', 80, 4, 1200, 70,
+                         'completed', 2000, 1, self.VALID_B),
+                        (1, 'Mixed', 'taxi', 'econom', 0, 0, 400, 200,
+                         'timeout', 3000, 1, self.VALID_B),
+                        (2, 'Failed', 'taxi', 'econom', 0, 0, 400, 200,
+                         'timeout', 1000, 1, self.VALID_N),
+                        (2, 'Failed', 'taxi', 'econom', 0, 0, 400, 200,
+                         'timeout', 2000, 1, self.VALID_N),
+                    ))
+            client = self._flask(db)
+            mixed = client.get('/api/p0/players/uid/' + self.VALID_B).get_json()
+            player = mixed['player']
+            self.assertEqual(3, player['missions'])
+            self.assertEqual(2, player['completed'])
+            self.assertEqual(1, player['failures'])
+            self.assertEqual(180, player['score'])
+            self.assertEqual(4.5, player['avg_stars'])
+            self.assertEqual(3, len(mixed['missions']))
+            self.assertIn(0, [mission['stars'] for mission in mixed['missions']])
+
+            failed = client.get('/api/p0/players/uid/' + self.VALID_N).get_json()
+            player = failed['player']
+            self.assertEqual(2, player['missions'])
+            self.assertEqual(2, player['failures'])
+            self.assertEqual(0, player['score'])
+            self.assertEqual(0.0, player['avg_stars'])
+            self.assertEqual(2, len(failed['missions']))
 
     def test_uid_endpoint_requires_login(self):
         anonymous = dashboard.app.test_client()

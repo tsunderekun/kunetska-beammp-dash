@@ -235,6 +235,26 @@ m.applyMission({ active: false, abandoned: true, reason: 'weird' })
 assert.equal(m.missionResultLabel.value, 'Order failed')
 m.applyMission({ active: false, abandoned: true })
 assert.equal(m.missionResultLabel.value, 'Order failed')
+// Client cancellation during pickup: localized by tax/delivery format, reason only.
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup', score: 12, stars: 3 })
+m.applyMission({ active: false, abandoned: true, reason: 'client_cancel', browsing: false, format: 'taxi' })
+assert.equal(m.missionActive.value, false)
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionResultLabel.value, 'Passenger cancelled the order')
+assert.equal(m.missionResultSummary.value, '')
+assert.equal(m.missionResultRecorded.value, false)
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Пассажир отменил заказ')
+lang = 'en'
+m.applyMission({ active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup' })
+m.applyMission({ active: false, abandoned: true, reason: 'client_cancel', format: 'delivery' })
+assert.equal(m.missionActive.value, false)
+assert.equal(m.missionBrowsing.value, false)
+assert.equal(m.missionResultLabel.value, 'Client cancelled the order')
+assert.equal(m.missionResultSummary.value, '')
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Клиент отменил заказ')
+lang = 'en'
 m.applyMissionOffers({ format: 'taxi', tariff: 'econom', offers: [{ passenger: 'A', distance: 10 }] })
 assert.equal(m.missionResultLabel.value, '')
 
@@ -579,6 +599,30 @@ m.applyMissionProfile({
 assert.equal(m.profileData.value.window, 10)
 assert.equal(m.profileHistory.value.length, 5)
 assert.deepEqual(m.profileHistory.value.map(h => h.score), [1, 2, 3, 4, 5])
+// Zero-star records are filtered from profile history; server avg stays as is.
+m.applyMissionProfile({
+  total: 12, score: 300, avg_stars: 4.2, best_streak: 4, failures: 2, tariff: 'econom',
+  window: 25,
+  history: [
+    { reason: 'completed', stars: 5, score: 100, ts: 1 },
+    { reason: 'abandoned', stars: 0, score: 0, ts: 2 },
+    { reason: 'completed', stars: 4, score: 80, ts: 3 },
+    { reason: 'legacy', stars: '0', score: 0, ts: 4 },
+    { reason: 'completed', stars: -1, score: 5, ts: 5 },
+  ],
+})
+assert.equal(m.profileData.value.avgStars, 4.2)
+assert.equal(m.profileData.value.failures, 2)
+assert.equal(m.profileData.value.history.length, 2)
+assert.deepEqual(m.profileData.value.history.map(h => [h.stars, h.score]), [[5, 100], [4, 80]])
+assert.equal(m.profileHistory.value.length, 2)
+assert.equal(m.profileHistory.value[0].label, 'Completed')
+assert.equal(m.profileHistory.value[0].stars, 5)
+assert.equal(m.profileHistory.value[1].stars, 4)
+assert.equal(m.profileHistory.value.some(h => h.stars <= 0), false)
+m.profileData.value.history.unshift({ reason: 'completed', stars: 0, score: 50, ts: 0 })
+assert.equal(m.profileHistory.value.length, 2)
+assert.equal(m.profileHistory.value[0].stars, 5)
 m.applyMissionProfile({ total: 2 })
 assert.equal(m.profileData.value.window, 0)
 assert.deepEqual(m.profileData.value.history, [])
@@ -1064,6 +1108,43 @@ assert.equal(m.missionBrowsing.value, true)
 m.applyMission({ active: false, abandoned: true, reason: 'browse_timeout', browsing: true })
 assert.equal(m.missionBrowsing.value, false)
 assert.equal(m.missionResultLabel.value, 'Search timed out \u2014 no order chosen')
+
+// client_cancel followed by idle clear keeps the saved format and label.
+m.clearMissionUi()
+lang = 'en'
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+m.applyMission({ active: false, abandoned: true, reason: 'client_cancel', format: 'taxi' })
+assert.equal(m.missionFormat.value, 'taxi')
+assert.equal(m.missionResultLabel.value, 'Passenger cancelled the order')
+m.applyMission({ active: false, cleared: true })
+assert.equal(m.missionFormat.value, 'taxi')
+assert.equal(m.missionResultLabel.value, 'Passenger cancelled the order')
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Пассажир отменил заказ')
+lang = 'en'
+m.applyMission({ active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup' })
+m.applyMission({ active: false, abandoned: true, reason: 'client_cancel', format: 'delivery' })
+m.applyMission({ active: false, cleared: true })
+assert.equal(m.missionFormat.value, 'delivery')
+assert.equal(m.missionResultLabel.value, 'Client cancelled the order')
+lang = 'ru'
+assert.equal(m.missionResultLabel.value, 'Клиент отменил заказ')
+lang = 'en'
+// A new search/order clears the old result and updates the format.
+m.applyMission({ active: false, browsing: true, format: 'taxi' })
+assert.equal(m.missionFormat.value, 'taxi')
+assert.equal(m.missionResultLabel.value, '')
+assert.equal(m.missionResultSummary.value, '')
+m.applyMission({ active: false, cleared: true })
+assert.equal(m.missionFormat.value, '')
+m.applyMissionOffers({ format: 'delivery', tariff: 'cargo', offers: [{ order_id: '8', passenger: 'A', distance: 10 }] })
+assert.equal(m.missionFormat.value, 'delivery')
+m.applyMission({ active: true, format: 'delivery', tariff: 'cargo', stage: 'to_pickup' })
+assert.equal(m.missionFormat.value, 'delivery')
+m.applyMission({ active: true, format: 'taxi', tariff: 'econom', stage: 'to_pickup' })
+assert.equal(m.missionFormat.value, 'taxi')
+m.clearMissionUi()
+assert.equal(m.missionFormat.value, '')
 """, encoding='utf-8')
             result = subprocess.run(['node', str(root / 'run.js')], capture_output=True,
                                     encoding='utf-8', timeout=15)
@@ -1103,6 +1184,13 @@ assert.equal(m.missionResultLabel.value, 'Search timed out \u2014 no order chose
         for marker in ('.km-offer-weight', '.km-wait-bonus'):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.style)
+
+    def test_stale_bus_error_does_not_hide_solo_mission_result(self):
+        self.assertIn('<p v-if="busError && !missionActive && !missionBrowsing && !missionResultLabel && !missionResultSummary" class="km-action-error" role="status">{{ busErrorLabel }}</p>', self.template)
+        self.assertIn("const busPriority = computed(() => busActive.value || busOffers.value.length > 0 || !!busResult.value || !!busContinuation.value || (!!busError.value && !missionActive.value && !missionBrowsing.value && !missionResultLabel.value && !missionResultSummary.value) || busBrowsing.value || (busBusy.value && !busActive.value))", self.script)
+        for marker in ('busOffers.value.length > 0', '!!busResult.value', '!!busContinuation.value', 'busActive.value'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.script)
 
     def test_mission_penalties_and_profile_history_markup(self):
         for marker in (

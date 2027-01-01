@@ -129,7 +129,7 @@
         <span class="km-radio-label">{{ radioPlaying ? t('Радио', 'Radio') : t('Радио выкл', 'Radio off') }}</span>
       </div>
       <p v-if="missionActionError" class="km-action-error" role="status">{{ missionActionError }}</p>
-      <p v-if="busError && !missionActive && !missionBrowsing" class="km-action-error" role="status">{{ busErrorLabel }}</p>
+      <p v-if="busError && !missionActive && !missionBrowsing && !missionResultLabel && !missionResultSummary" class="km-action-error" role="status">{{ busErrorLabel }}</p>
       <div class="kl-work-content">
         <template v-if="modulesMissions && offersOpen && offersList.length > 0">
           <section class="km-active km-offers-wrap" role="region" :aria-label="t('Выберите заказ', 'Choose an order')">
@@ -1196,7 +1196,7 @@ watch(missionActive, (val) => {
 watch(offersOpen, (val) => {
   if (val) setScreen('work')
 })
-const busPriority = computed(() => busActive.value || busOffers.value.length > 0 || !!busResult.value || !!busContinuation.value || !!busError.value || busBrowsing.value || (busBusy.value && !busActive.value))
+const busPriority = computed(() => busActive.value || busOffers.value.length > 0 || !!busResult.value || !!busContinuation.value || (!!busError.value && !missionActive.value && !missionBrowsing.value && !missionResultLabel.value && !missionResultSummary.value) || busBrowsing.value || (busBusy.value && !busActive.value))
 // Taxi/delivery results keep the format tiles visible so a new order can start;
 // active missions/trips, bus results and the profile panel hide them.
 const workActionsVisible = computed(() => {

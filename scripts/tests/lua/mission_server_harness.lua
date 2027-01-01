@@ -1895,7 +1895,7 @@ local statsContent = read_file(statsFile)
 local hasDriver0Record = statsContent:find('"name":"Driver0"', 1, true) ~= nil
   and statsContent:find('"records"', 1, true) ~= nil
 local crafted = '{"records":[\n'
-  .. '{"name":"Driver0","total":7,"score":777,"stars_sum":28,"best_streak":3,"streak":1,"failures":2,"tariff":"business"}\n'
+  .. '{"name":"Driver0","total":7,"score":777,"stars_sum":20,"best_streak":3,"streak":1,"failures":2,"tariff":"business"}\n'
   .. ']}\n'
 local wf = io.open(statsFile, "w")
 if wf then wf:write(crafted); wf:close() end
@@ -2025,7 +2025,7 @@ do
   events = {}
   KE.mission.loadConfig()
   local craftedOld = '{"records":[\n'
-    .. '{"name":"Driver0","total":7,"score":777,"stars_sum":28,"best_streak":3,"streak":1,"failures":2,"tariff":"business"}\n'
+    .. '{"name":"Driver0","total":7,"score":777,"stars_sum":20,"best_streak":3,"streak":1,"failures":2,"tariff":"business"}\n'
     .. ']}\n'
   local f = io.open(statsFile, "w")
   if f then f:write(craftedOld); f:close() end
@@ -2048,11 +2048,11 @@ do
   end
   local stSeed = state_ref().mission_stats[uid_of(0)]
   report("rating_old_stats_fallback_and_seed",
-    fallbackOk and profSeed[2] == "8" and profSeed[4] == "4.1"
-      and #hSeed == 8 and legacyCount == 7
+    fallbackOk and profSeed[2] == "8" and profSeed[4] == "4.2"
+      and #hSeed == 6 and legacyCount == 5
       and hSeed[1] ~= nil and hSeed[1].reason == "completed"
       and hSeed[1].stars == 5
-      and stSeed ~= nil and #stSeed.recent == 8
+      and stSeed ~= nil and #stSeed.recent == 6
       and state_ref().mission_stats_legacy["Driver0"] == nil,
     "fallback=" .. tostring(fallbackOk) .. " avg=" .. tostring(profSeed[4])
       .. " hist=" .. tostring(#hSeed) .. " legacy=" .. tostring(legacyCount)
@@ -2085,6 +2085,186 @@ do
       and hCap[10].stars == 3 and hCap[10].ts == 1003,
     "fields=" .. tostring(#profCap) .. " avg=" .. tostring(profCap[4])
       .. " hist=" .. tostring(#hCap) .. " first=" .. tostring(hCap[1] and hCap[1].ts))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  local endEv = drive_accepted_to_end(0, sp)
+  local ep = split_payload(endEv)
+  local key = KE.mission.playerKey(0)
+  local avgAfterFive = KE.mission.avgStarsFor(0)
+  local sp2 = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  advance((sp2 and sp2.wait_limit or 90) + 1)
+  ke_onTick()
+  local failEnd = split_payload(last_event_for(0, "end|"))
+  local avgAfterFail = KE.mission.avgStarsFor(0)
+  local st = state_ref().mission_stats[key]
+  local recent = (st and st.recent) or {}
+  local prof = profile_parts(0)
+  local hist = history_entries(prof[9])
+  report("rating_zero_star_failure_excluded",
+    sp ~= nil and ep[1] == "end" and ep[3] == "5" and avgAfterFive == 5
+      and failEnd[1] == "end" and failEnd[3] == "0" and failEnd[6] == "wait_timeout"
+      and avgAfterFail == 5
+      and st ~= nil and st.total == 2 and st.failures == 1
+      and st.stars_sum == 5 and #recent == 1 and recent[1].stars == 5
+      and prof[2] == "2" and prof[4] == "5.0" and prof[6] == "1"
+      and #hist == 1 and hist[1].reason == "completed" and hist[1].stars == 5,
+    "avg5=" .. tostring(avgAfterFive) .. " avgFail=" .. tostring(avgAfterFail)
+      .. " total=" .. tostring(st and st.total) .. " failures=" .. tostring(st and st.failures)
+      .. " recent=" .. tostring(#recent) .. " prof=" .. table.concat(prof, ","))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  local key = KE.mission.playerKey(0)
+  state_ref().mission_stats[key] = {
+    name = "Driver0", total = 3, score = 0, stars_sum = 7, best_streak = 0,
+    streak = 0, failures = 1, tariff = "econom", recent = {},
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  local avgBefore = KE.mission.avgStarsFor(0)
+  local profBefore = profile_parts(0)
+  local spFail = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  advance((spFail and spFail.wait_limit or 90) + 1)
+  ke_onTick()
+  local failEnd = split_payload(last_event_for(0, "end|"))
+  local stFail = state_ref().mission_stats[key]
+  local avgAfterFail = KE.mission.avgStarsFor(0)
+  local profAfterFail = profile_parts(0)
+  local failOk = avgBefore == 3.5 and profBefore[4] == "3.5"
+    and failEnd[1] == "end" and failEnd[6] == "wait_timeout"
+    and stFail ~= nil and stFail.total == 4 and stFail.failures == 2
+    and stFail.stars_sum == 7 and #(stFail.recent or {}) == 0
+    and avgAfterFail == 3.5 and profAfterFail[4] == "3.5"
+  local spOk = start_and_accept(0, "taxi", 150, "covet", { eta = 300 })
+  local endEv = drive_accepted_to_end(0, spOk)
+  local ep = split_payload(endEv)
+  local stOk = state_ref().mission_stats[key]
+  local recent = (stOk and stOk.recent) or {}
+  local legacySeeds = 0
+  for _, e in ipairs(recent) do
+    if e.reason == "legacy" and e.stars == 4 and e.ts == 0 then
+      legacySeeds = legacySeeds + 1
+    end
+  end
+  local newStars = tonumber(ep[3]) or 0
+  local expectedAvg = (4 * 2 + newStars) / 3
+  local expectedProf = string.format("%.1f", math.floor(expectedAvg * 10 + 0.5) / 10)
+  local avgAfterOk = KE.mission.avgStarsFor(0)
+  local profAfterOk = profile_parts(0)
+  report("rating_seed_deferred_until_success",
+    failOk and spOk ~= nil and ep[1] == "end" and ep[6] == "completed"
+      and legacySeeds == 2 and #recent == 3
+      and recent[3].reason == "completed" and recent[3].stars == newStars
+      and stOk.total == 5 and stOk.failures == 2
+      and stOk.stars_sum == 7 + newStars
+      and math.abs(avgAfterOk - expectedAvg) < 1e-9
+      and profAfterOk[4] == expectedProf,
+    "fail=" .. tostring(failOk) .. " avgFail=" .. tostring(avgAfterFail)
+      .. " seeds=" .. tostring(legacySeeds) .. " recent=" .. tostring(#recent)
+      .. " avgOk=" .. tostring(avgAfterOk) .. " exp=" .. tostring(expectedAvg)
+      .. " profOk=" .. tostring(profAfterOk[4]))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  KE.mission.config.rating_window = 2
+  local key = KE.mission.playerKey(0)
+  state_ref().mission_stats[key] = {
+    name = "Driver0", total = 4, score = 500, stars_sum = 11, best_streak = 2,
+    streak = 0, failures = 1, tariff = "econom",
+    recent = {
+      { reason = "completed", stars = 2, score = 50, ts = 10 },
+      { reason = "completed", stars = 5, score = 100, ts = 20 },
+      { reason = "abandoned", stars = 0, score = 0, ts = 30 },
+      { reason = "completed", stars = 4, score = 80, ts = 40 },
+    },
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  local avg = KE.mission.avgStarsFor(0)
+  local prof = profile_parts(0)
+  local hist = history_entries(prof[9])
+  report("rating_old_recent_zero_entries_filtered",
+    avg == 4.5 and prof[4] == "4.5"
+      and prof[2] == "4" and prof[6] == "1"
+      and #hist == 2 and hist[1].stars == 4 and hist[2].stars == 5
+      and hist[1].reason == "completed" and hist[2].reason == "completed",
+    "avg=" .. tostring(avg) .. " profAvg=" .. tostring(prof[4])
+      .. " hist=" .. tostring(prof[9]))
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  local key = KE.mission.playerKey(0)
+  local st = {
+    name = "Driver0", total = 5, score = 100, stars_sum = 4, best_streak = 0,
+    streak = 0, failures = 4, tariff = "econom", recent = {},
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  state_ref().mission_stats[key] = st
+  local avg = KE.mission.avgStarsFor(0)
+  local prof = profile_parts(0)
+  KE.mission.seedRecentFromTotals(st, 100)
+  local seededOk = #st.recent == 1 and st.recent[1].reason == "legacy"
+    and st.recent[1].stars == 4
+  report("rating_legacy_fallback_rated_only",
+    avg == 4 and prof[4] == "4.0" and prof[2] == "5" and prof[6] == "4"
+      and prof[9] == "" and seededOk,
+    "avg=" .. tostring(avg) .. " profAvg=" .. tostring(prof[4])
+      .. " hist=" .. tostring(prof[9]) .. " seeded=" .. tostring(seededOk))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  local key = KE.mission.playerKey(0)
+  local st = {
+    name = "Driver0", total = 3, score = 0, stars_sum = 0, best_streak = 0,
+    streak = 0, failures = 3, tariff = "econom", recent = {},
+    offers_shown = 0, offers_accepted = 0, cancel_driver = 0, cancel_client = 0,
+  }
+  state_ref().mission_stats[key] = st
+  local avgEmpty = KE.mission.avgStarsFor(0)
+  KE.mission.seedRecentFromTotals(st, 100)
+  local noSeed = #st.recent == 0
+  st.recent = {
+    { reason = "abandoned", stars = 0, score = 0, ts = 10 },
+    { reason = "wait_timeout", stars = 0, score = 0, ts = 20 },
+  }
+  local avgZeroOnly = KE.mission.avgStarsFor(0)
+  local prof = profile_parts(0)
+  report("rating_all_failures_zero_average",
+    avgEmpty == 0 and noSeed and avgZeroOnly == 0
+      and prof[2] == "3" and prof[4] == "0.0" and prof[6] == "3" and prof[9] == "",
+    "avgEmpty=" .. tostring(avgEmpty) .. " avgZero=" .. tostring(avgZeroOnly)
+      .. " noSeed=" .. tostring(noSeed) .. " prof=" .. table.concat(prof, ","))
 end
 
 do
@@ -3077,6 +3257,305 @@ do
       .. " total=" .. tostring(st and st.total) .. " failures=" .. tostring(st and st.failures))
   os.remove(configPath)
   KE.mission.loadConfig()
+end
+
+-- Client/passenger cancels a solo order while the driver is still on the way
+-- to pickup (halfway through the pickup wait limit), without a failure.
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local completedLogged = 0
+  local realLog = KE.io.logEvent
+  KE.io.logEvent = function(eventType, dataJson)
+    if eventType == "mission_complete" then completedLogged = completedLogged + 1 end
+    return realLog(eventType, dataJson)
+  end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  local m = state_ref().missions[0]
+  local scheduledOk = m ~= nil and m.client_cancel_checked == false
+    and m.client_cancel_at == os.time() + math.max(5, math.floor((m.wait_limit or 30) * 0.5))
+  state_ref().mission_orders[9999] = {
+    id = 9999, reserved_by = 0, format = "taxi",
+    map_key = KE.mission.currentMapKey(), expires_at = os.time() + 300,
+  }
+  if m then m.chained_order_id = 9999 end
+  set_vehicle(0, 900, 900, 5)
+  local cancelAt = m and m.client_cancel_at or 0
+  advance(math.max(0, cancelAt - os.time() - 1))
+  events = {}
+  ke_onTick()
+  local beforeTimeOk = state_ref().missions[0] ~= nil
+    and last_event_for(0, "abandoned|") == nil
+  advance(1)
+  ke_onTick()
+  math.random = realR
+  local abandoned = last_event_for(0, "abandoned|client_cancel")
+  local cancelled = abandoned ~= nil and tostring(abandoned.data) == "abandoned|client_cancel"
+  local cleared = state_ref().missions[0] == nil
+  local noEnd = last_event_for(0, "end|") == nil
+  local noComplete = completedLogged == 0
+  local released = state_ref().mission_orders[9999] ~= nil
+    and state_ref().mission_orders[9999].reserved_by == nil
+    and m ~= nil and m.chained_order_id == nil
+  local st = state_ref().mission_stats[uid_of(0)]
+  local statsOk = st ~= nil and st.cancel_client == 1 and (st.total or 0) == 0
+    and (st.failures or 0) == 0 and #(st.recent or {}) == 0
+    and (st.stars_sum or 0) == 0
+  local prof = profile_parts(0)
+  local profOk = prof[2] == "0" and prof[6] == "0" and prof[4] == "0.0"
+  advance(5)
+  ke_onTick()
+  local abandonCount = 0
+  for _, ev in ipairs(mission_events()) do
+    if ev == "abandoned|client_cancel" then abandonCount = abandonCount + 1 end
+  end
+  local singleOk = abandonCount == 1 and st ~= nil and st.cancel_client == 1
+  report("client_cancel_during_to_pickup",
+    sp ~= nil and scheduledOk and beforeTimeOk and cancelled and cleared and noEnd
+      and noComplete and released and statsOk and profOk and singleOk,
+    "scheduled=" .. tostring(scheduledOk) .. " before=" .. tostring(beforeTimeOk)
+      .. " abandoned=" .. tostring(abandoned and abandoned.data)
+      .. " cleared=" .. tostring(cleared) .. " end=" .. tostring(not noEnd)
+      .. " complete=" .. tostring(completedLogged) .. " released=" .. tostring(released)
+      .. " cancel_client=" .. tostring(st and st.cancel_client)
+      .. " total=" .. tostring(st and st.total) .. " failures=" .. tostring(st and st.failures)
+      .. " count=" .. tostring(abandonCount) .. " prof=" .. table.concat(prof, ","))
+  KE.io.logEvent = realLog
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  local function check_no_cancel(cfgText)
+    setup_world()
+    reset_market()
+    events = {}
+    state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+    write_mission_config(cfgText)
+    local realR = math.random
+    math.random = function(a, b) if a then return a end return 0 end
+    local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+    local m = state_ref().missions[0]
+    set_vehicle(0, 900, 900, 5)
+    local cancelAt = m and m.client_cancel_at or 0
+    advance(math.max(1, cancelAt - os.time()))
+    ke_onTick()
+    math.random = realR
+    local cur = state_ref().missions[0]
+    local st = state_ref().mission_stats[uid_of(0)]
+    local ok = sp ~= nil and cur ~= nil and cur.stage == "to_pickup"
+      and cur.client_cancel_checked == true
+      and last_event_for(0, "abandoned|") == nil
+      and last_event_for(0, "end|") == nil
+      and (st == nil or (st.cancel_client or 0) == 0)
+    return ok
+  end
+  local offOk = check_no_cancel("events_enabled=0\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  local zeroOk = check_no_cancel("events_enabled=1\nno_show_chance=0\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  report("client_cancel_disabled_or_zero_chance", offOk and zeroOk,
+    "off=" .. tostring(offOk) .. " zero=" .. tostring(zeroOk))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  advance(20)
+  ke_onTick()
+  local nearOk = state_ref().missions[0] ~= nil
+    and state_ref().missions[0].client_cancel_checked == true
+    and last_event_for(0, "abandoned|") == nil
+    and last_event_for(0, "end|") == nil
+
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  local sp2 = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  set_vehicle(0, sp2.px, sp2.py, sp2.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp2.px, sp2.py, sp2.pz))
+  local m2 = state_ref().missions[0]
+  local stageLoading = m2 ~= nil and m2.stage == "loading"
+  set_vehicle(0, 900, 900, 5)
+  advance(20)
+  ke_onTick()
+  math.random = realR
+  local loadingOk = stageLoading and state_ref().missions[0] ~= nil
+    and state_ref().missions[0].stage == "loading"
+    and last_event_for(0, "abandoned|") == nil
+    and last_event_for(0, "end|") == nil
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  report("client_cancel_skipped_near_pickup_or_loading",
+    nearOk and loadingOk,
+    "near=" .. tostring(nearOk) .. " loading=" .. tostring(loadingOk)
+      .. " stage=" .. tostring(state_ref().missions[0] and state_ref().missions[0].stage))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  events = {}
+  local realR = math.random
+  local roll = 0.99
+  math.random = function(a, b) if a then return a end return roll end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  local m = state_ref().missions[0]
+  set_vehicle(0, 900, 900, 5)
+  advance(20)
+  ke_onTick()
+  local afterFirstChecked = m ~= nil and m.client_cancel_checked == true
+    and state_ref().missions[0] ~= nil
+    and last_event_for(0, "abandoned|") == nil
+  roll = 0
+  advance(10)
+  ke_onTick()
+  advance(10)
+  ke_onTick()
+  math.random = realR
+  local st = state_ref().mission_stats[uid_of(0)]
+  local ok = sp ~= nil and afterFirstChecked and state_ref().missions[0] ~= nil
+    and last_event_for(0, "abandoned|") == nil
+    and last_event_for(0, "end|") == nil
+    and (st == nil or (st.cancel_client or 0) == 0)
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  report("client_cancel_single_attempt", ok,
+    "checked=" .. tostring(m and m.client_cancel_checked)
+      .. " alive=" .. tostring(state_ref().missions[0] ~= nil)
+      .. " cancel_client=" .. tostring(st and st.cancel_client))
+end
+
+do
+  setup_world()
+  reset_market()
+  local KE = ke_module()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  set_vehicle(0, 900, 900, 5)
+  advance(20)
+  ke_onTick()
+  math.random = realR
+  local cancelled = last_event_for(0, "abandoned|client_cancel") ~= nil
+    and state_ref().missions[0] == nil
+  events = {}
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  ke_onMissionDamage(0, "30")
+  ke_onMissionDamage(0, "30|harsh")
+  ke_onTick()
+  local staysCleared = state_ref().missions[0] == nil
+    and last_event_for(0, "start|") == nil
+    and last_event_for(0, "end|") == nil
+    and last_event_for(0, "prompt|") == nil
+    and last_event_for(0, "loaded|") == nil
+  local st = state_ref().mission_stats[uid_of(0)]
+  local statsOk = st ~= nil and (st.cancel_client or 0) == 1
+    and (st.total or 0) == 0 and (st.failures or 0) == 0
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  report("client_cancel_ignores_late_events",
+    cancelled and staysCleared and statsOk,
+    "cancelled=" .. tostring(cancelled) .. " cleared=" .. tostring(staysCleared)
+      .. " cancel_client=" .. tostring(st and st.cancel_client)
+      .. " total=" .. tostring(st and st.total) .. " failures=" .. tostring(st and st.failures))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("events_enabled=1\nno_show_chance=50\naddress_change_chance=0\nmulti_stop_enabled=0\n")
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  local m = state_ref().missions[0]
+  local cancelAt = m and m.client_cancel_at or 0
+  advance(math.max(1, cancelAt - os.time()))
+  events = {}
+  vehicles[0] = nil
+  ke_onTick()
+  local missingOk = state_ref().missions[0] ~= nil and m.client_cancel_checked == false
+    and last_event_for(0, "abandoned|") == nil
+  vehicles[0] = { multi = { [1] = false } }
+  ke_onTick()
+  local invalidOk = state_ref().missions[0] ~= nil and m.client_cancel_checked == false
+    and last_event_for(0, "abandoned|") == nil
+  local realGetVehicles = MP.GetPlayerVehicles
+  MP.GetPlayerVehicles = nil
+  ke_onTick()
+  MP.GetPlayerVehicles = realGetVehicles
+  local noApiOk = state_ref().missions[0] ~= nil and m.client_cancel_checked == false
+    and last_event_for(0, "abandoned|") == nil
+  set_vehicle(0, 900, 900, 5)
+  events = {}
+  ke_onTick()
+  local farCancelOk = last_event_for(0, "abandoned|client_cancel") ~= nil
+    and state_ref().missions[0] == nil and m.client_cancel_checked == true
+  local stFar = state_ref().mission_stats[uid_of(0)]
+  farCancelOk = farCancelOk and stFar ~= nil and stFar.cancel_client == 1
+
+  setup_world()
+  reset_market()
+  events = {}
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  KE.mission.loadConfig()
+  local sp2 = start_and_accept(0, "taxi", 150, "covet", { eta = 200 })
+  local m2 = state_ref().missions[0]
+  local cancelAt2 = m2 and m2.client_cancel_at or 0
+  advance(math.max(1, cancelAt2 - os.time()))
+  vehicles[0] = nil
+  events = {}
+  ke_onTick()
+  local unknownNearOk = state_ref().missions[0] ~= nil and m2.client_cancel_checked == false
+    and last_event_for(0, "abandoned|") == nil
+  set_vehicle(0, sp2.px, sp2.py, sp2.pz)
+  ke_onTick()
+  local nearOk = unknownNearOk and state_ref().missions[0] ~= nil
+    and m2.client_cancel_checked == true
+    and last_event_for(0, "abandoned|") == nil
+  set_vehicle(0, 900, 900, 5)
+  ke_onTick()
+  local checkedBlocksOk = state_ref().missions[0] ~= nil
+    and last_event_for(0, "abandoned|") == nil
+  math.random = realR
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  report("client_cancel_unknown_position_skips_and_retries",
+    sp ~= nil and missingOk and invalidOk and noApiOk and farCancelOk
+      and nearOk and checkedBlocksOk,
+    "missing=" .. tostring(missingOk) .. " invalid=" .. tostring(invalidOk)
+      .. " noApi=" .. tostring(noApiOk) .. " far=" .. tostring(farCancelOk)
+      .. " near=" .. tostring(nearOk) .. " blocked=" .. tostring(checkedBlocksOk))
 end
 
 do
@@ -5085,7 +5564,7 @@ end
 do
   local KE = uid_scene()
   local uid0 = KE.mission.playerKey(0)
-  local legacyRecord = '{"name":"Driver0","total":5,"score":500,"stars_sum":20,"best_streak":4,"streak":2,"failures":1,"tariff":"business","recent":"","offers_shown":10,"offers_accepted":4,"cancel_driver":1,"cancel_client":2}'
+  local legacyRecord = '{"name":"Driver0","total":5,"score":500,"stars_sum":16,"best_streak":4,"streak":2,"failures":1,"tariff":"business","recent":"","offers_shown":10,"offers_accepted":4,"cancel_driver":1,"cancel_client":2}'
   write_stats_file('{"records":[\n' .. legacyRecord .. '\n]}\n')
   ke_onInit()
   local loadedLegacy = state_ref().mission_stats_legacy["Driver0"] ~= nil
@@ -5143,7 +5622,7 @@ do
       and st.failures == 3 and st.offers_shown == 14 and st.offers_accepted == 6
       and st.cancel_driver == 2 and st.cancel_client == 1
       and st.best_streak == 7 and st.streak == 1 and st.tariff == "comfort"
-      and #recent == 4 and table.concat(ts, ",") == "200,300,400,500"
+      and #recent == 4 and table.concat(ts, ",") == "100,200,300,400"
       and state_ref().mission_stats_legacy["Driver0"] == nil
       and prof[2] == "7" and prof[3] == "350" and prof[6] == "3" and prof[7] == "comfort"
       and mergedFile:find('"total":7', 1, true) ~= nil

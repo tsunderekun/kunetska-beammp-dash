@@ -194,13 +194,15 @@ export function createMissions(core) {
     timeout: ['Время вышло — заказ отменён', 'Time is up — order cancelled'],
     load_timeout: ['Время на погрузку/выгрузку истекло', 'Loading time expired'],
     no_show: ['Пассажир не явился', 'Passenger no-show'],
+    client_cancel: ['Клиент отменил заказ', 'Client cancelled the order'],
     abandoned: ['Заказ отменён', 'Order cancelled'],
     failed: ['Заказ завершён неудачно', 'Order failed'],
   }
-
+  const CLIENT_CANCEL_LABELS = { taxi: ['Пассажир отменил заказ', 'Passenger cancelled the order'], delivery: ['Клиент отменил заказ', 'Client cancelled the order'] }
   const missionResultLabel = computed(() => {
     const code = missionResult.value
     if (!code) return ''
+    if (code === 'client_cancel') { const c = CLIENT_CANCEL_LABELS[missionFormat.value] || CLIENT_CANCEL_LABELS.delivery; return t(c[0], c[1]) }
     const e = MISSION_RESULT_LABELS[code] || MISSION_RESULT_LABELS.failed
     return t(e[0], e[1])
   })
@@ -322,11 +324,12 @@ export function createMissions(core) {
       if (!item || typeof item !== 'object') continue
       const reason = String(item.reason || '').trim()
       if (!reason) continue
+      const stars = Math.max(0, Math.min(5, Math.round(toNumber(item.stars, 0)))); if (stars < 1) continue
       const entry = PROFILE_REASON_LABELS[reason]
       out.push({
         reason,
         label: entry ? t(entry[0], entry[1]) : reason,
-        stars: Math.max(0, Math.min(5, Math.round(toNumber(item.stars, 0)))),
+        stars,
         score: Math.max(0, Math.round(toNumber(item.score, 0))),
       })
       if (out.length >= 5) break
@@ -382,12 +385,12 @@ export function createMissions(core) {
       missionResult.value = reason === 'completed'
         ? ''
         : (MISSION_RESULT_LABELS[reason] ? reason : 'failed')
-      missionResultRecorded.value = !(payload.abandoned && payload.browsing === true)
+      missionResultRecorded.value = !(payload.abandoned && (payload.browsing === true || reason === 'client_cancel'))
       missionResultScore.value = Math.max(0, Math.round(toNumber(payload.score, 0)))
       missionResultStars.value = Math.max(0, Math.min(5, Math.round(toNumber(payload.stars, 0))))
       missionResultPenalties.value = parsePenaltyTokens(payload.penalties ?? payload.penalties_list)
     }
-    missionFormat.value = String(payload.format || '')
+    const incomingFormat = String(payload.format || ''), hasResult = !!(missionResult.value || missionResultLabel.value || missionResultSummary.value); if (!(payload.cleared === true && incomingFormat === '' && hasResult)) missionFormat.value = incomingFormat
     missionTariff.value = String(payload.tariff || '')
     missionStage.value = String(payload.stage || '')
     missionPassenger.value = String(payload.passenger || '')
@@ -488,10 +491,8 @@ export function createMissions(core) {
       if (!item || typeof item !== 'object') continue
       const reason = String(item.reason || '').trim()
       if (!reason) continue
-      const stars = Number(item.stars)
-      const score = Number(item.score)
-      const ts = Number(item.ts)
-      if (!Number.isFinite(stars) || !Number.isFinite(score)) continue
+      const stars = Number(item.stars), score = Number(item.score), ts = Number(item.ts)
+      if (!Number.isFinite(stars) || !Number.isFinite(score) || stars < 1) continue
       out.push({
         reason,
         stars: Math.max(0, Math.min(5, Math.round(stars))),
@@ -568,7 +569,7 @@ export function createMissions(core) {
     releaseBusy()
     pendingAcceptId.value = ''
     missionActive.value = false
-    missionBrowsing.value = false
+    missionBrowsing.value = false; missionFormat.value = ''
     clearMissionError()
     missionPrompt.value = ''
     missionFare.value = null
@@ -588,7 +589,7 @@ export function createMissions(core) {
     missionPassenger, missionDestination, missionStars, missionScore,
     missionPrompt, missionDistance, offersOpen, offersList, profileOpen, profileData,
     missionBusy, acceptBusy, cancelBusy, profileBusy, profileError, pendingFormat, pendingAcceptId,
-    missionActionError, missionBrowsing, missionResultScore, missionResultStars, missionResultPenalties,
+    missionActionError, missionBrowsing, missionResultScore, missionResultStars, missionResultPenalties, missionResultRecorded,
     missionUrgent, missionTimerKind, missionTimeLeft, missionWeightKg, missionWaitBonus, missionPenalties,
     missionTariffLabel, missionHeading, passengerLabel, stageLabel, starsDisplay, promptLabel,
     missionResultLabel, missionResultSummary, missionPenaltyItems, profileHistory, profileRatesLabel, formatPenaltyToken, aggregatePenaltyTokens,

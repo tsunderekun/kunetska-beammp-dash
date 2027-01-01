@@ -25,7 +25,10 @@ EXPECTED = [
     'PASS prompt_wait_loading_stages_and_dummy_clear',
     'PASS end_resets_dummy',
     'PASS abandoned_resets_dummy',
+    'PASS abandoned_client_cancel_clears_mission_gps_marker',
+    'PASS client_cancel_ignored_when_inactive_or_late',
     'PASS profile_parses_avg_stars_and_streak',
+    'PASS profile_history_filters_zero_stars',
     'PASS request_point_pickup_three_calls',
     'PASS request_point_dropoff_one_call',
     'PASS poi_name_substituted_and_pipe_cleaned',
@@ -149,6 +152,7 @@ EXPECTED = [
     'PASS bus_route_short_distance_rejected_or_replaced',
     'PASS bus_tick_hud_distance_beyond_15km',
     'PASS bus_error_cleared_on_mission_start',
+    'PASS bus_error_cleared_on_solo_start_and_client_cancel_label',
 ]
 
 

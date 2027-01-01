@@ -997,7 +997,7 @@ globalThis.clearTimeout = savedClearTimeout
             "t('Следующая', 'Next stop')", "t('В салоне', 'Onboard')",
             'role="timer"', 'role="list"', 'role="listitem"',
             'class="km-action-error" role="status">{{ busErrorLabel }}',
-            'v-if="busError && !missionActive && !missionBrowsing"',
+            'v-if="busError && !missionActive && !missionBrowsing && !missionResultLabel && !missionResultSummary"',
             'class="kl-work-tile kl-work-tile--bus" :disabled="busBusy"',
             '@click="startBusWork"', '@click="cancelBus"', '@click="acceptBusOffer(offer)"',
             '@click="declineBusOffer()"', '@click="continueShift"', '@click="endShift"',
@@ -1013,7 +1013,7 @@ globalThis.clearTimeout = savedClearTimeout
         bus_branch = self.template[self.template.index('<template v-else-if="modulesMissions && (busResult || busContinuation'):]
         bus_branch = bus_branch[:bus_branch.index('<template v-else>')]
         self.assertNotIn('missionResultLabel', bus_branch)
-        self.assertNotIn('!missionResultLabel', self.template)
+        self.assertIn('!!busError.value && !missionActive.value && !missionBrowsing.value && !missionResultLabel.value && !missionResultSummary.value', self.script)
         self.assertIn('<template v-if="!busPriority">', self.template)
         priority_pos = self.template.index('<template v-if="!busPriority">')
         result_pos = self.template.index('<p v-if="missionResultLabel || missionResultSummary"')
@@ -1021,10 +1021,9 @@ globalThis.clearTimeout = savedClearTimeout
         self.assertLess(priority_pos, result_pos)
         self.assertLess(result_pos, hint_pos)
         self.assertIn('<template v-if="!busPriority">', self.template[:self.template.index('<p v-if="missionResultLabel || missionResultSummary"')])
-        # Bus error paragraph is outside content branches and not gated by stale taxi result or offers.
-        err_line = 'v-if="busError && !missionActive && !missionBrowsing"'
+        # Bus error paragraph is outside content branches and yields to a solo result/offers.
+        err_line = 'v-if="busError && !missionActive && !missionBrowsing && !missionResultLabel && !missionResultSummary"'
         self.assertIn(err_line, self.template)
-        self.assertNotIn('missionResultLabel', err_line)
         self.assertNotIn('offersOpen', err_line)
         self.assertNotIn('offersList', err_line)
         self.assertNotIn('busOffers', err_line)
