@@ -183,7 +183,8 @@ KE.const.MISSION_URGENT_CHANCE = 0.25
 KE.const.MISSION_URGENT_MIN = 1.1
 KE.const.MISSION_URGENT_MAX = 2.0
 KE.const.MISSION_URGENT_WAIT_FACTOR = 0.65
-KE.const.MISSION_URGENT_TIME_FACTOR = 0.7
+KE.const.MISSION_URGENT_TIME_FACTOR = 0.8
+KE.const.MISSION_TRIP_TIME_FACTOR = 2.0
 KE.const.MISSION_WAIT_MIN = 30
 KE.const.MISSION_WAIT_SPEED = 12
 KE.const.MISSION_TRIP_SPEED = 12
@@ -14215,6 +14216,18 @@ function KE.mission.sendState(pid, m, now)
         math.floor(tonumber(m.wait_bonus) or 0)))
 end
 
+function KE.mission.activeDeadline(m, now)
+    now = tonumber(now) or os.time()
+    if type(m) ~= "table" then return now end
+    local explicit = tonumber(m.active_deadline)
+    if explicit then return explicit end
+    local startedAt = tonumber(m.accepted_at) or tonumber(m.started_at) or now
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local activeTimeout = tonumber(m.active_timeout) or tonumber(cfg.active_timeout)
+        or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
+    return startedAt + activeTimeout
+end
+
 function KE.mission.checkExpired(pid, m, now)
     if type(m) ~= "table" then return false end
     now = tonumber(now) or os.time()
@@ -14242,10 +14255,7 @@ function KE.mission.checkExpired(pid, m, now)
         KE.mission.finish(pid, "load_timeout", true)
         return true
     end
-    local startedAt = tonumber(m.accepted_at) or tonumber(m.started_at) or now
-    local activeTimeout = tonumber(m.active_timeout) or tonumber(cfg.active_timeout)
-        or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
-    if now - startedAt > activeTimeout then
+    if now > KE.mission.activeDeadline(m, now) then
         KE.mission.finish(pid, "timeout", true)
         return true
     end
@@ -14399,7 +14409,6 @@ function KE.mission.tick()
     end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local defaultOfferTimeout = tonumber(cfg.offer_timeout) or KE.const.MISSION_OFFER_TIMEOUT or 90
-    local defaultActiveTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
     local now = os.time()
     if next(state.mission_routes or {}) then KE.mission.ensureMarket() end
     local offerTimeouts, activeTimeouts, waitTimeouts, loadTimeouts, browsing = {}, {}, {}, {}, {}
@@ -14409,7 +14418,6 @@ function KE.mission.tick()
             local startedAt = tonumber(m.started_at) or now
             local elapsed = now - startedAt
             local offerTimeout = tonumber(m.offer_timeout) or defaultOfferTimeout
-            local activeTimeout = tonumber(m.active_timeout) or defaultActiveTimeout
             if m.stage == "loading" and m.pending_route_event then
                 if now > (tonumber(m.pending_route_event.expires_at) or 0) then
                     pendingRouteTimeouts[#pendingRouteTimeouts + 1] = pid
@@ -14425,7 +14433,7 @@ function KE.mission.tick()
             elseif (m.stage == "loading" or m.stage == "unloading")
                 and m.load_deadline and now > m.load_deadline then
                 loadTimeouts[#loadTimeouts + 1] = pid
-            elseif elapsed > activeTimeout then
+            elseif now > KE.mission.activeDeadline(m, now) then
                 activeTimeouts[#activeTimeouts + 1] = pid
             end
         end
@@ -14666,6 +14674,13 @@ function ke_onMissionPoint(playerID, data)
     if not moduleFlags.missions then return end
 end
 
+function KE.mission.tripLimitFor(eta, urgent, tripExtra)
+    local urgentFactor = urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.8) or 1
+    local tripFactor = KE.const.MISSION_TRIP_TIME_FACTOR or 2.0
+    return math.max(20, math.ceil((tonumber(eta) or 60) * urgentFactor * tripFactor))
+        + (tonumber(tripExtra) or 0)
+end
+
 function KE.mission.beginOrder(pid, m, order, now, approachDist)
     if type(m) ~= "table" then m = {} end
     now = tonumber(now) or os.time()
@@ -14703,6 +14718,7 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
     m.last_harsh_at = nil
     local activeTimeout = tonumber(cfg.active_timeout) or KE.const.MISSION_ACTIVE_TIMEOUT or 1200
     m.active_timeout = activeTimeout
+    m.active_deadline = now + activeTimeout
     local pickupDist = KE.mission.minDistanceToPlayer(pid, m.pickup)
     if not pickupDist then
         pickupDist = KE.mission.distance(m.origin or m.pickup, m.pickup)
@@ -14731,8 +14747,7 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
         grace = math.min(grace, math.max(0, activeTimeout - waitLimit))
     end
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
-    local tripLimit = math.max(20, math.ceil((tonumber(order.eta) or 60)
-        * (m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1))) + tripExtra
+    local tripLimit = KE.mission.tripLimitFor(order.eta, m.urgent, tripExtra)
     local loadingTimeout = tonumber(m.loading_timeout) or tonumber(cfg.loading_timeout) or 45
     m.loading_timeout = loadingTimeout
     m.wait_limit = waitLimit
@@ -14914,8 +14929,7 @@ function KE.mission.applyAddressChange(pid, m, cand, dist, now)
     local newDist = tonumber(dist) or cand.straight or 0
     local newEta = KE.mission.clampRouteEta(math.floor(newDist / 12 + 0.5), newDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
-    local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
-    local newTripLimit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    local newTripLimit = KE.mission.tripLimitFor(newEta, m.urgent, tripExtra)
     m.distance = newDist
     m.eta = newEta
     m.trip_limit = newTripLimit
@@ -14971,10 +14985,9 @@ function KE.mission.applyMultiStop(m, via, dist, now)
     local totalDist = tonumber(dist) or via.path or 0
     local newEta = KE.mission.clampRouteEta(math.floor(totalDist / 12 + 0.5), totalDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
-    local urgentFactor = m.urgent and (KE.const.MISSION_URGENT_TIME_FACTOR or 0.7) or 1
     m.distance = totalDist
     m.eta = newEta
-    m.trip_limit = math.max(20, math.ceil(newEta * urgentFactor)) + tripExtra
+    m.trip_limit = KE.mission.tripLimitFor(newEta, m.urgent, tripExtra)
     m.transport_finished_at = nil
     m.legs = {
         { x = via.x, y = via.y, z = via.z, label = via.label },
@@ -15006,6 +15019,15 @@ function KE.mission.completeLoading(pid, m, now)
     m.load_deadline = nil
     m.transport_finished_at = nil
     m.trip_deadline = now + (tonumber(m.trip_limit) or 0)
+    local cfg = KE.mission.config or KE.mission.defaultConfig()
+    local loadingTimeout = tonumber(m.loading_timeout) or tonumber(cfg.loading_timeout) or 45
+    local previousDeadline = KE.mission.activeDeadline(m, now)
+    local tripActiveDeadline = m.trip_deadline + loadingTimeout
+    if tripActiveDeadline > previousDeadline then
+        m.active_deadline = tripActiveDeadline
+    else
+        m.active_deadline = previousDeadline
+    end
     m.arrived_at = nil
     m.door_open_at = nil
     m.pending_route_event = nil

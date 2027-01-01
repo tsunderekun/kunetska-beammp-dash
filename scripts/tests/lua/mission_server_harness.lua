@@ -506,10 +506,57 @@ report("urgent_order_badge_coefficient_and_shorter_timers",
   urgentOffer ~= nil and urgentOffer.urgent and urgentStart ~= nil and urgentStart.urgent
     and urgentStart.fare == urgentExpectedFare
     and urgentStart.wait_limit == urgentBaseWait + 30
-    and urgentStart.trip_limit <= math.ceil(100 * 0.7),
+    and urgentStart.trip_limit == math.max(20, math.ceil(urgentStart.eta * 0.8 * 2.0))
+    and urgentStart.trip_limit < math.max(20, math.ceil(urgentStart.eta * 2.0)),
   urgentStart and ("fare=" .. tostring(urgentStart.fare) .. " exp=" .. tostring(urgentExpectedFare)
     .. " wait=" .. tostring(urgentStart.wait_limit) .. " exp_wait=" .. tostring(urgentBaseWait + 30)
     .. " trip=" .. tostring(urgentStart.trip_limit)))
+
+-- Long 8.1 km route (eta 675): trip budget scales with the configured factor
+-- for regular and urgent orders and reaches the client via start/loaded.
+do
+  local function longTrip(urgent)
+    setup_world()
+    reset_market()
+    events = {}
+    local realR = math.random
+    math.random = function(a) if a then return a end return urgent and 0 or 0.5 end
+    local sp = start_and_accept(0, "taxi", 150, "covet",
+      { px = 100, py = 200, pz = 5, dx = 1000, dy = 200, dz = 5, dist = 8100, eta = 675 })
+    math.random = realR
+    if not sp then return nil end
+    set_vehicle(0, sp.px, sp.py, sp.pz)
+    ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+    ke_onMissionDoor(0, "open")
+    advance(1)
+    ke_onMissionDoor(0, "close")
+    local lp = split_payload(last_event_for(0, "loaded|"))
+    local m = state_ref().missions[0]
+    return sp, tonumber(lp[6]), m
+  end
+  local normalSp, normalLoaded, normalM = longTrip(false)
+  local urgentSp, urgentLoaded, urgentM = longTrip(true)
+  local eta = 675
+  local oldUrgent = math.max(20, math.ceil(eta * 0.7))
+  report("trip_limit_long_route_scales_and_survives_loaded",
+    normalSp ~= nil and normalSp.eta == eta and normalSp.urgent == false
+      and normalSp.trip_limit == math.max(20, math.ceil(eta * 2.0))
+      and normalSp.trip_limit >= 2.0 * eta
+      and normalLoaded == normalSp.trip_limit
+      and normalM ~= nil and normalM.eta == eta and normalM.trip_limit == normalSp.trip_limit,
+    normalSp and ("eta=" .. tostring(normalSp.eta) .. " trip=" .. tostring(normalSp.trip_limit)
+      .. " loaded=" .. tostring(normalLoaded)) or "no start")
+  report("urgent_trip_limit_long_route_scales_and_survives_loaded",
+    urgentSp ~= nil and urgentSp.eta == eta and urgentSp.urgent == true
+      and urgentSp.trip_limit == math.max(20, math.ceil(eta * 0.8 * 2.0))
+      and urgentSp.trip_limit >= 1.6 * eta
+      and urgentSp.trip_limit > oldUrgent
+      and normalSp ~= nil and urgentSp.trip_limit < normalSp.trip_limit
+      and urgentLoaded == urgentSp.trip_limit
+      and urgentM ~= nil and urgentM.eta == eta and urgentM.trip_limit == urgentSp.trip_limit,
+    urgentSp and ("eta=" .. tostring(urgentSp.eta) .. " trip=" .. tostring(urgentSp.trip_limit)
+      .. " old=" .. tostring(oldUrgent) .. " loaded=" .. tostring(urgentLoaded)) or "no start")
+end
 
 -- Pickup loading sends loaded directly (dropoff was already in the offer) and
 -- starts the trip timer; the wait timer stops on arrival.
@@ -1289,7 +1336,7 @@ do
   local extraStart = accept_first(0)
   math.random = realRandomExtra
   report("trip_extra_time_and_start_loading_field",
-    extraStart ~= nil and extraStart.trip_limit == 100 + 60
+    extraStart ~= nil and extraStart.trip_limit == 200 + 60
       and extraStart.loading_timeout == 25 and extraStart.raw[18] == "25",
     extraStart and ("trip=" .. tostring(extraStart.trip_limit)
       .. " loading=" .. tostring(extraStart.loading_timeout)
@@ -1412,7 +1459,7 @@ do
   local beforeM = state_ref().missions[0]
   local tripOk = beforeM ~= nil and beforeM.stage == "to_dropoff"
     and tonumber(beforeM.damage_pct) == 70
-  advance(61) -- active_timeout expired
+  advance(((beforeM and beforeM.active_deadline) or 0) - os.time() + 1) -- extended active deadline expired
   events = {}
   ke_onMissionDamage(0, "30")
   local passengerEv = last_event_for(0, "abandoned|passenger_left")
@@ -1460,6 +1507,291 @@ do
     "passenger=" .. tostring(passengerEv ~= nil)
       .. " timeout=" .. tostring(timeoutEv ~= nil)
       .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+-- Extended active deadline: long trips stay alive past the old active_timeout
+-- window until trip_deadline + loading_timeout.
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("active_timeout=1200\nloading_timeout=45\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet",
+    { px = 100, py = 200, pz = 5, dx = 1000, dy = 200, dz = 5, dist = 8100, eta = 675 })
+  math.random = realR
+  local acceptedAt = state_ref().missions[0] and state_ref().missions[0].accepted_at or os.time()
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local loadedM = state_ref().missions[0]
+  local loadedAt = os.time()
+  local loadedEv = last_event_for(0, "loaded|")
+  local lp = split_payload(loadedEv)
+  local beforeOldTimeout = loadedM ~= nil and loadedM.stage == "to_dropoff"
+    and loadedM.trip_limit == 1350
+    and loadedM.trip_deadline == loadedAt + 1350
+    and tonumber(lp[6]) == 1350
+  local target = acceptedAt + 1201
+  advance(math.max(0, target - os.time()))
+  events = {}
+  ke_onTick()
+  local activeAfterOld = state_ref().missions[0] ~= nil
+    and last_event_for(0, "end|") == nil
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local arrivedM = state_ref().missions[0]
+  local arrivalOk = arrivedM ~= nil and arrivedM.stage == "unloading"
+    and arrivedM.transport_finished_at == target
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("active_deadline_extends_past_old_timeout_for_long_trip",
+    sp ~= nil and sp.trip_limit == 1350 and beforeOldTimeout and activeAfterOld and arrivalOk
+      and endEv ~= nil and ep[1] == "end" and ep[6] == "completed" and tonumber(ep[2]) > 0,
+    "loaded=" .. tostring(beforeOldTimeout) .. " active=" .. tostring(activeAfterOld)
+      .. " arrival=" .. tostring(arrivalOk) .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("active_timeout=60\nloading_timeout=45\nwaiting_pay_per_sec=0\npickup_late_fee=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet",
+    { px = 100, py = 200, pz = 5, dx = 1000, dy = 200, dz = 5, dist = 8100, eta = 675 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local loadedM = state_ref().missions[0]
+  local acceptedAt = loadedM and loadedM.accepted_at or os.time()
+  local tripDeadline = loadedM and loadedM.trip_deadline or 0
+  advance(math.max(0, tripDeadline - os.time() + 5))
+  local lateAt = os.time()
+  local beyondOldActive = lateAt > acceptedAt + 60
+  set_vehicle(0, sp.dx, sp.dy, sp.dz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
+  local lateM = state_ref().missions[0]
+  local arrivedOk = lateM ~= nil and lateM.stage == "unloading"
+    and lateM.transport_finished_at == lateAt
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("active_deadline_allows_late_arrival_within_loading_window",
+    sp ~= nil and loadedM ~= nil and loadedM.trip_limit == 1350 and beyondOldActive
+      and arrivedOk and endEv ~= nil and ep[1] == "end" and ep[6] == "completed",
+    "trip=" .. tostring(loadedM and loadedM.trip_limit) .. " old=" .. tostring(beyondOldActive)
+      .. " arrival=" .. tostring(arrivedOk) .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("active_timeout=60\nloading_timeout=20\nwaiting_pay_per_sec=0\npickup_late_fee=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local loadedM = state_ref().missions[0]
+  local activeDeadline = loadedM and tonumber(loadedM.active_deadline) or 0
+  local extendedOk = loadedM ~= nil and loadedM.trip_limit == 200
+    and activeDeadline == loadedM.trip_deadline + 20
+  advance(math.max(0, activeDeadline - os.time() + 1))
+  events = {}
+  ke_onTick()
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("active_deadline_timeout_after_trip_and_loading_window",
+    sp ~= nil and extendedOk and endEv ~= nil and ep[1] == "end"
+      and ep[2] == "0" and ep[3] == "0" and ep[6] == "timeout"
+      and state_ref().missions[0] == nil,
+    "ext=" .. tostring(extendedOk) .. " end=" .. tostring(endEv and endEv.data)
+      .. " cleared=" .. tostring(state_ref().missions[0] == nil))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("active_timeout=60\nloading_timeout=120\nwaiting_pay_per_sec=0\npickup_late_fee=0\n")
+  events = {}
+  local realR = math.random
+  math.random = function(a) if a then return a end return 0.5 end
+  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 100 })
+  math.random = realR
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  local loadingM = state_ref().missions[0]
+  local beforeLoadedOk = loadingM ~= nil and loadingM.stage == "loading"
+    and loadingM.trip_deadline == nil
+    and loadingM.active_deadline == loadingM.accepted_at + 60
+  local beforeLoadDeadline = loadingM ~= nil and os.time() <= (tonumber(loadingM.load_deadline) or 0)
+  if loadingM then
+    advance(math.max(0, loadingM.active_deadline - os.time() + 1))
+  end
+  events = {}
+  ke_onTick()
+  local endEv = last_event_for(0, "end|")
+  local ep = split_payload(endEv)
+  report("active_timeout_still_applies_before_loading_completes",
+    sp ~= nil and beforeLoadedOk and beforeLoadDeadline and endEv ~= nil
+      and ep[1] == "end" and ep[2] == "0" and ep[3] == "0"
+      and ep[6] == "timeout" and state_ref().missions[0] == nil,
+    "pre=" .. tostring(beforeLoadedOk) .. " load=" .. tostring(beforeLoadDeadline)
+      .. " end=" .. tostring(endEv and endEv.data))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+-- Retarget and multi-stop update trip_limit before completeLoading; the
+-- extended active deadline must use that updated limit.
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("events_enabled=1\nno_show_chance=0\naddress_change_chance=15\n"
+    .. "multi_stop_enabled=0\nactive_timeout=60\nloading_timeout=30\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  KE.mission.addRoute({
+    pickup = { x = 100, y = 250, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 900, y = 300, z = 5 }, destination = "D2",
+    distance = 1500, eta = 120, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  local acceptedAt = state_ref().missions[0] and state_ref().missions[0].accepted_at or os.time()
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local qp = split_payload(last_event_for(0, "route_query|"))
+  math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|3000|0|1")
+  end
+  local m = state_ref().missions[0]
+  local lp = split_payload(last_event_for(0, "loaded|"))
+  local tripFactor = m and (m.urgent and 0.8 * 2.0 or 2.0) or 2.0
+  local loadedOk = m ~= nil and m.stage == "to_dropoff"
+    and m.trip_limit == math.max(20, math.ceil(m.eta * tripFactor))
+    and m.trip_limit > (sp and sp.trip_limit or 0)
+    and tonumber(lp[6]) == m.trip_limit
+    and m.active_deadline == m.trip_deadline + (m.loading_timeout or 30)
+    and m.active_deadline > acceptedAt + 60
+  advance(math.max(0, acceptedAt + 61 - os.time()))
+  events = {}
+  ke_onTick()
+  local liveAfterOld = os.time() > acceptedAt + 60
+    and state_ref().missions[0] ~= nil and last_event_for(0, "end|") == nil
+  report("retarget_extends_active_deadline_after_loading",
+    sp ~= nil and loadedOk and liveAfterOld,
+    "loaded=" .. tostring(loadedOk) .. " live=" .. tostring(liveAfterOld)
+      .. " trip=" .. tostring(m and m.trip_limit) .. " active=" .. tostring(m and m.active_deadline))
+  os.remove(configPath)
+  KE.mission.loadConfig()
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
+  write_mission_config("multi_stop_enabled=1\nmulti_stop_chance=50\nevents_enabled=0\n"
+    .. "active_timeout=60\nloading_timeout=30\n")
+  events = {}
+  local mapKey = KE.mission.currentMapKey()
+  local r1 = KE.mission.addRoute({
+    pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 100, map_key = mapKey,
+  })
+  KE.mission.addRoute({
+    pickup = { x = 500, y = 200, z = 5 }, pickup_label = "ViaP",
+    dropoff = { x = 700, y = 200, z = 5 }, destination = "D1",
+    distance = 200, eta = 60, map_key = mapKey,
+  })
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  local o1 = KE.mission.makeOrder(r1, "taxi", mapKey)
+  ke_onMissionStart(0, "taxi|150|covet")
+  KE.mission.refreshOffers(0, state_ref().missions[0])
+  ke_onMissionAccept(0, tostring(o1.id))
+  local sp = parse_start(last_event_for(0, "start|"))
+  local acceptedAt = state_ref().missions[0] and state_ref().missions[0].accepted_at or os.time()
+  set_vehicle(0, sp.px, sp.py, sp.pz)
+  ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.px, sp.py, sp.pz))
+  ke_onMissionDoor(0, "open")
+  advance(1)
+  ke_onMissionDoor(0, "close")
+  local qp = split_payload(last_event_for(0, "route_query|"))
+  math.random = realR
+  if qp[2] ~= nil then
+    ke_onMissionRouteQuery(0, tostring(qp[2]) .. "|3000|1800|1")
+  end
+  local m = state_ref().missions[0]
+  local lp = split_payload(last_event_for(0, "loaded|"))
+  local tripFactor = m and (m.urgent and 0.8 * 2.0 or 2.0) or 2.0
+  local loadedOk = m ~= nil and m.stage == "to_dropoff"
+    and m.trip_limit == math.max(20, math.ceil(m.eta * tripFactor))
+    and m.trip_limit > (sp and sp.trip_limit or 0)
+    and tonumber(lp[6]) == m.trip_limit
+    and m.active_deadline == m.trip_deadline + (m.loading_timeout or 30)
+    and m.active_deadline > acceptedAt + 60
+  advance(math.max(0, acceptedAt + 61 - os.time()))
+  events = {}
+  ke_onTick()
+  local liveAfterOld = os.time() > acceptedAt + 60
+    and state_ref().missions[0] ~= nil and last_event_for(0, "end|") == nil
+  report("multi_stop_extends_active_deadline_after_loading",
+    sp ~= nil and loadedOk and liveAfterOld,
+    "loaded=" .. tostring(loadedOk) .. " live=" .. tostring(liveAfterOld)
+      .. " trip=" .. tostring(m and m.trip_limit) .. " active=" .. tostring(m and m.active_deadline))
   os.remove(configPath)
   KE.mission.loadConfig()
 end
@@ -2797,7 +3129,7 @@ do
   local straight = math.sqrt((900 - 100) * (900 - 100) + (300 - 200) * (300 - 200))
   local expDist = KE.mission.clampRouteDistance(3000, straight)
   local expEta = KE.mission.clampRouteEta(math.floor(expDist / 12 + 0.5), expDist)
-  local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.7 or 1)))
+  local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.8 * 2.0 or 2.0)))
   report("address_change_retargets_destination_and_fare",
     sp ~= nil and beforeReply and queryEv ~= nil
       and qp[1] == "route_query" and qp[2] ~= nil and qp[3] == "retarget"
@@ -2868,7 +3200,7 @@ do
   local m = state_ref().missions[0]
   local msTotalDist = KE.mission.clampRouteDistance(3000 + 1800, 600)
   local msEta = KE.mission.clampRouteEta(math.floor(msTotalDist / 12 + 0.5), msTotalDist)
-  local msTrip = math.max(20, math.ceil(msEta * (m and m.urgent and 0.7 or 1)))
+  local msTrip = math.max(20, math.ceil(msEta * (m and m.urgent and 0.8 * 2.0 or 2.0)))
   local viaOk = beforeReply and queryEv ~= nil
     and qp[1] == "route_query" and qp[3] == "multi"
     and qp[4] == "100.0" and qp[5] == "200.0" and qp[6] == "5.0"
@@ -3261,7 +3593,7 @@ do
   local straight = math.sqrt((2500 - 100) * (2500 - 100))
   local expDist = KE.mission.clampRouteDistance(6000, straight)
   local expEta = KE.mission.clampRouteEta(math.floor(expDist / 12 + 0.5), expDist)
-  local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.7 or 1)))
+  local expTrip = math.max(20, math.ceil(expEta * ((m and m.urgent) and 0.8 * 2.0 or 2.0)))
   local noLegEv = last_event_for(0, "leg|") == nil
   report("address_change_long_retarget_updates_eta_trip_and_cancels_multistop",
     sp ~= nil and beforeReply and queryEv ~= nil
@@ -3452,7 +3784,7 @@ do
   setup_world()
   reset_market()
   state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
-  write_mission_config("chaining_enabled=1\nactive_timeout=60\nloading_timeout=120\n")
+  write_mission_config("chaining_enabled=1\nactive_timeout=60\nloading_timeout=30\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
   local r1 = KE.mission.addRoute({
@@ -3478,13 +3810,16 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
+  local loadedB = state_ref().missions[0]
+  local activeDeadlineB = loadedB and tonumber(loadedB.active_deadline) or 0
+  advance(math.max(0, activeDeadlineB - os.time() - 5))
   set_vehicle(0, sp2.dx, sp2.dy, sp2.dz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp2.dx, sp2.dy, sp2.dz))
   math.random = realR
   local m0b = state_ref().missions[0]
   local reservedB = m0b ~= nil and m0b.chained_order_id == o2b.id
     and state_ref().mission_orders[o2b.id].reserved_by == 0
-  advance(61)
+  advance(6)
   events = {}
   ke_onTick()
   local endEv2 = last_event_for(0, "end|")
@@ -3599,7 +3934,7 @@ do
   local viaSum = m and (KE.mission.distance(m.pickup, viaPt) + KE.mission.distance(viaPt, m.dropoff)) or 0
   local expectedDist = KE.mission.clampRouteDistance(2500 + 1800, viaSum)
   local expectedEta = KE.mission.clampRouteEta(math.floor(expectedDist / 12 + 0.5), expectedDist)
-  local expectedTrip = math.max(20, math.ceil(expectedEta * ((m and m.urgent) and 0.7 or 1)))
+  local expectedTrip = math.max(20, math.ceil(expectedEta * ((m and m.urgent) and 0.8 * 2.0 or 2.0)))
   report("multi_stop_minimal_detour_and_trip_limit",
     sp ~= nil and beforeReply and queryEv ~= nil
       and qp[1] == "route_query" and qp[3] == "multi"
@@ -4090,10 +4425,13 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
+  local loadedM = state_ref().missions[0]
+  local activeDeadlineM = loadedM and tonumber(loadedM.active_deadline) or 0
+  advance(math.max(0, activeDeadlineM - os.time() - 5))
   set_vehicle(0, sp.dx, sp.dy, sp.dz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
   ke_onMissionDoor(0, "open")
-  advance(61)
+  advance(6)
   events = {}
   ke_onMissionDoor(0, "close")
   local endEv = last_event_for(0, "end|")
@@ -5660,7 +5998,7 @@ do
   reset_market()
   local KE = ke_module()
   state_ref().mission_stats = {}; state_ref().mission_stats_legacy = {}
-  write_mission_config("waiting_pay_per_sec=0\npickup_late_fee=0\n")
+  write_mission_config("waiting_pay_per_sec=0\npickup_late_fee=0\nloading_timeout=200\n")
   events = {}
   local acceptTime = os.time()
   local realR = math.random
@@ -5674,7 +6012,7 @@ do
   local transportNotStarted = arriveM ~= nil and arriveM.stage == "loading"
     and arriveM.trip_deadline == nil and arriveM.transport_finished_at == nil
   ke_onMissionDoor(0, "open")
-  advance(40)
+  advance((sp.trip_limit or 120) - 25 + 5)
   ke_onMissionDoor(0, "close")
   local loadedEv = last_event_for(0, "loaded|")
   local loadedParts = split_payload(loadedEv)
@@ -5730,7 +6068,7 @@ do
   ke_onMissionDoor(0, "close")
   local loadedM = state_ref().missions[0]
   local tripDeadline = loadedM and loadedM.trip_deadline
-  advance(88)
+  advance((sp.trip_limit or 200) - 12)
   set_vehicle(0, sp.dx, sp.dy, sp.dz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
   local arrivalTime = os.time()
@@ -5775,7 +6113,7 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
-  advance(70)
+  advance((sp.trip_limit or 120) + 10)
   events = {}
   set_vehicle(0, sp.dx, sp.dy, sp.dz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
@@ -5953,7 +6291,7 @@ do
   ke_onMissionDoor(0, "open")
   advance(1)
   ke_onMissionDoor(0, "close")
-  advance(70)
+  advance((sp.trip_limit or 120) + 10)
   set_vehicle(0, sp.dx, sp.dy, sp.dz)
   ke_onMissionArrive(0, string.format("%.1f|%.1f|%.1f", sp.dx, sp.dy, sp.dz))
   local dropM = state_ref().missions[0]
