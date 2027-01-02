@@ -374,7 +374,7 @@ export function createBus(core) {
     if (kind === 'wait') return t('Ожидание', 'Waiting')
     if (kind === 'grace') return t('Льготное время', 'Grace period')
     if (kind === 'dwell') return t('Стоянка', 'Dwell')
-    if (kind === 'trip') return t('До конца рейса', 'Until trip end')
+    if (kind === 'trip') return t('До остановки', 'Next stop')
     return ''
   })
   const busTimerLabel = computed(() => formatTimer(busTimer.value.left))

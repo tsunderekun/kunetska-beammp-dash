@@ -11429,6 +11429,7 @@ M._busNewState = function(shiftTrips, shiftTotal, capacity)
         browsing = false, searchId = "", target = nil, damageSeq = 0,
         teleportTrip = nil, teleportVehId = nil, teleportGraceUntil = 0, teleportRetryAt = 0,
         teleportPending = false, teleportPendingTrip = nil, teleportPendingPrevTrip = nil,
+        teleportRejected = false,
     }
 end
 
@@ -11492,6 +11493,7 @@ M._busTeleportToStart = function(b)
         b.teleportVehId = vehId
     elseif vehId ~= nil and b.teleportVehId ~= vehId then
         b.teleportTrip = b.tripId
+        b.teleportRejected = false
         return true
     end
     local function distToStop()
@@ -11503,11 +11505,12 @@ M._busTeleportToStart = function(b)
         local px, py, pz = tonumber(pos.x), tonumber(pos.y), tonumber(pos.z)
         if not (px and py and pz) then return nil end
         local dx, dy, dz = px - x, py - y, pz - z
-        return math.sqrt(dx * dx + dy * dy + dz * dz)
+        return math.sqrt(dx * dx + dy * dy + dz * dz), px, py
     end
-    local before = distToStop()
-    if before and before <= 6 then
+    local before, bx, by = distToStop()
+    if before and before <= 6 and not b.teleportRejected then
         b.teleportTrip = b.tripId
+        b.teleportRejected = false
         return true
     end
     local dir = nil
@@ -11531,10 +11534,14 @@ M._busTeleportToStart = function(b)
     end
     if not dir then dir = vec3(0, 1, 0) end
     local rot = quatFromDir(dir, vec3(0, 0, 1))
+    local offset = 35
+    local spawnX = x - dir.x * offset
+    local spawnY = y - dir.y * offset
+    local spawnZ = z
     local attempted = false
     local hardFail = false
     if spawn and spawn.safeTeleport then
-        local okCall, res = pcall(spawn.safeTeleport, veh, vec3(x, y, z), rot, nil, nil, nil, nil, false)
+        local okCall, res = pcall(spawn.safeTeleport, veh, vec3(spawnX, spawnY, spawnZ), rot, nil, nil, nil, nil, false)
         if okCall and res == false then
             hardFail = true
         elseif okCall then
@@ -11543,13 +11550,26 @@ M._busTeleportToStart = function(b)
     end
     if not attempted and not hardFail then
         pcall(function()
-            veh:setPositionRotation(x, y, z + 0.8, rot.x, rot.y, rot.z, rot.w or 1)
+            veh:setPositionRotation(spawnX, spawnY, spawnZ + 0.8, rot.x, rot.y, rot.z, rot.w or 1)
         end)
         attempted = true
     end
     if not attempted then return false end
-    local after = distToStop()
-    if not after or after > 10 then return false end
+    local after, ax, ay = distToStop()
+    local okLanding = false
+    if after and math.abs(after - offset) <= 8 and ax and ay then
+        local backDot = (ax - x) * dir.x + (ay - y) * dir.y
+        okLanding = backDot <= -offset + 8
+    end
+    if not okLanding then
+        local moved = bx ~= nil and by ~= nil and ax ~= nil and ay ~= nil
+            and ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) > 0.25
+        if (after and after <= 15) or moved then
+            b.teleportRejected = true
+        end
+        return false
+    end
+    b.teleportRejected = false
     pcall(function()
         if veh.queueLuaCommand then
             veh:queueLuaCommand("if v and v.setVelocity then v:setVelocity(vec3(0,0,0)) end")
@@ -13608,7 +13628,7 @@ M._busTick = function(dt)
                 local vx, vy, vz = tonumber(vel.x) or 0, tonumber(vel.y) or 0, tonumber(vel.z) or 0
                 speed = math.sqrt(vx * vx + vy * vy + vz * vz)
             end
-            if tripId ~= "" and not b.arriveSent and dist2d <= 15 and speed <= 1.0 then
+            if tripId ~= "" and not b.arriveSent and not b.teleportRejected and dist2d <= 15 and speed <= 1.0 then
                 b.arriveSent = true
                 b.arriveSentAt = now
                 pcall(TriggerServerEvent, "ke_bus_arrive",

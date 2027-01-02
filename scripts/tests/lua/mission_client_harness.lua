@@ -4139,7 +4139,8 @@ do
     "keep=" .. tostring(offerKeepErrOk) .. " req=" .. tostring(reqResetOk)
       .. " empty=" .. tostring(emptyClearsOk))
 
-  -- 9.24 fresh trip start teleports car to first stop, faces next stop, zeroes velocity, arrives
+  -- 9.24 fresh trip start teleports car 35 m behind first stop along route axis,
+  -- faces forward, zeroes velocity; first stop stays active until arrival
   resetState()
   fakeClock = 100
   vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1, vx = 7, vy = 2, vz = 0 })
@@ -4156,19 +4157,26 @@ do
     if tostring(cmd):find("setVelocity(vec3(0,0,0))", 1, true) then velocityCmd = true end
   end
   local tpOk = noTeleportOnStartOnly and vehicle.teleportCount == 1
-    and tp and approx(tp.x, 100) and approx(tp.y, 200) and approx(tp.z, 5.8)
+    and tp and approx(tp.x, 65) and approx(tp.y, 200) and approx(tp.z, 5.8)
     and qd and approx(qd.x, 1) and approx(qd.y, 0) and approx(qd.z, 0)
     and velocityCmd and M._bus.teleportTrip == "TTP"
     and approx(M._bus.teleportGraceUntil, 102)
   sent = {}
   fakeClock = 100.1
   M._busTick(0.1)
+  local spawnNoArrive = #sentData("ke_bus_arrive") == 0 and M._bus.arriveSent == false
+    and M._bus.stopStates:sub(1, 1) == "a"
+  vehicle.x, vehicle.y, vehicle.z = 100, 200, 5
+  vehicle.vx, vehicle.vy, vehicle.vz = 0, 0, 0
+  fakeClock = 100.7
+  M._busTick(0.1)
   local tpArrive = sentData("ke_bus_arrive")
   local arriveOk = #tpArrive == 1 and tpArrive[1]:sub(1, 4) == "TTP|"
     and M._bus.arriveSent == true
   report("bus_start_teleports_to_first_stop_and_arrives",
-    tpOk and arriveOk,
-    "tp=" .. tostring(tpOk) .. " arrive=" .. tostring(#tpArrive)
+    tpOk and spawnNoArrive and arriveOk,
+    "tp=" .. tostring(tpOk) .. " noarr=" .. tostring(spawnNoArrive)
+      .. " arrive=" .. tostring(#tpArrive)
       .. " pos=" .. tostring(tp and (tostring(tp.x) .. "," .. tostring(tp.y) .. "," .. tostring(tp.z)))
       .. " qdir=" .. tostring(qd and (tostring(qd.x) .. "," .. tostring(qd.y))))
 
@@ -4207,7 +4215,8 @@ do
       .. " svc=" .. tostring(serviceNoTeleport)
       .. " started=" .. tostring(serviceStartedNoTeleport))
 
-  -- 9.26 continuation with new trip id teleports to new route's first stop
+  -- 9.26 continuation with new trip id teleports behind new route's first stop;
+  -- reverse route spawns on the opposite side and turns the car around
   resetState()
   fakeClock = 100
   vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
@@ -4216,18 +4225,31 @@ do
   M.ke_bus_accept("TF")
   M.onMission("bus_start|TF|L|1|linear|0|A → B|B|2|200|100|100|0|" .. fwdStops)
   M.onMission("bus_state|TF|1|to_stop|1|2|af|0|20|0|wait|5|10|5|0||0|closed|0|0")
+  local fwdQ = quatLogs[#quatLogs] and quatLogs[#quatLogs].dir
   local fwdOk = vehicle.teleportCount == 1
-    and approx(vehicle.x, 100) and approx(vehicle.y, 200)
+    and approx(vehicle.x, 65) and approx(vehicle.y, 200)
+    and fwdQ and approx(fwdQ.x, 1) and approx(fwdQ.y, 0)
   M.onMission("bus_result|TF|L|1|linear|0|A → B|B|completed|100|5|2|2|0|0||0|0")
   M.ke_bus_continue("TR")
   M.onMission("bus_start|TR|L|1|linear|1|B → A|A|2|200|100|100|0|" .. revStops)
   M.onMission("bus_state|TR|1|to_stop|1|2|af|0|20|0|wait|5|10|5|0||0|closed|0|0")
   local rev = vehicle.lastTeleport
   local revQ = quatLogs[#quatLogs] and quatLogs[#quatLogs].dir
+  sent = {}
+  fakeClock = 100.1
+  M._busTick(0.1)
+  local revNoArrive = #sentData("ke_bus_arrive") == 0 and M._bus.arriveSent == false
+    and M._bus.stopStates:sub(1, 1) == "a"
+  vehicle.x, vehicle.y, vehicle.z = 300, 200, 5
+  vehicle.vx, vehicle.vy, vehicle.vz = 0, 0, 0
+  fakeClock = 100.7
+  M._busTick(0.1)
+  local revArrive = sentData("ke_bus_arrive")
   local revOk = vehicle.teleportCount == 2
-    and rev and approx(rev.x, 300) and approx(rev.y, 200)
+    and rev and approx(rev.x, 335) and approx(rev.y, 200)
     and revQ and approx(revQ.x, -1) and approx(revQ.y, 0)
     and M._bus.teleportTrip == "TR"
+    and revNoArrive and #revArrive == 1 and revArrive[1]:sub(1, 3) == "TR|"
   report("bus_teleport_new_trip_continue_reverse",
     fwdOk and revOk,
     "fwd=" .. tostring(fwdOk) .. " rev=" .. tostring(revOk)
@@ -4527,14 +4549,17 @@ do
     "routes=" .. tostring(#scanRoutes) .. " scans=" .. tostring(poiScans)
       .. " mission=" .. tostring(missionPoiCalls))
 
-  -- 9.34 teleport failure (safeTeleport false / silent setPositionRotation) retries
+  -- 9.34 teleport failure (safeTeleport false / silent no-move / fallback no-move) retries
   resetState()
   fakeClock = 100
   vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
   local safeCalls = 0
+  local safeTarget, safeRot
   _G.spawn = {
-    safeTeleport = function()
+    safeTeleport = function(_, pos, rot)
       safeCalls = safeCalls + 1
+      safeTarget = pos
+      safeRot = rot
       return false
     end,
   }
@@ -4544,23 +4569,122 @@ do
   local safeFailOk = safeCalls == 1 and (vehicle.teleportCalls or 0) == 0
     and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == nil
     and approx(vehicle.x, 50) and approx(M._bus.teleportRetryAt, 101)
-  _G.spawn = nil
-  vehicle.noTeleportMove = true
+    and safeTarget and approx(safeTarget.x, 65) and approx(safeTarget.y, 200)
+    and approx(safeTarget.z, 5)
+    and safeRot and approx(safeRot.x, 1) and approx(safeRot.y, 0)
+  _G.spawn = {
+    safeTeleport = function()
+      safeCalls = safeCalls + 1
+      return true
+    end,
+  }
   fakeClock = 101.1
   M._busTick(0.1)
-  local noMoveRetryOk = vehicle.teleportCalls == 1 and (vehicle.teleportCount or 0) == 0
-    and M._bus.teleportTrip == nil and approx(vehicle.x, 50)
-    and approx(M._bus.teleportRetryAt, 102.1)
-  vehicle.noTeleportMove = false
+  local silentRetryOk = safeCalls == 2 and (vehicle.teleportCalls or 0) == 0
+    and (vehicle.teleportCount or 0) == 0 and M._bus.teleportTrip == nil
+    and M._bus.teleportRejected == false
+    and approx(vehicle.x, 50) and approx(M._bus.teleportRetryAt, 102.1)
+  _G.spawn = nil
+  vehicle.noTeleportMove = true
   fakeClock = 102.2
   M._busTick(0.1)
+  local attempt = vehicle.lastTeleportAttempt
+  local noMoveRetryOk = vehicle.teleportCalls == 1 and (vehicle.teleportCount or 0) == 0
+    and M._bus.teleportTrip == nil and M._bus.teleportRejected == false
+    and approx(vehicle.x, 50)
+    and attempt and approx(attempt.x, 65) and approx(attempt.y, 200)
+    and approx(attempt.z, 5.8)
+    and approx(M._bus.teleportRetryAt, 103.2)
+  vehicle.noTeleportMove = false
+  fakeClock = 103.3
+  M._busTick(0.1)
   local retryOk = vehicle.teleportCalls == 2 and vehicle.teleportCount == 1
-    and M._bus.teleportTrip == "TF" and approx(vehicle.x, 100)
-    and approx(vehicle.y, 200) and approx(M._bus.teleportGraceUntil, 104.2)
+    and M._bus.teleportTrip == "TF" and approx(vehicle.x, 65)
+    and approx(vehicle.y, 200) and approx(vehicle.z, 5.8)
+    and approx(M._bus.teleportGraceUntil, 105.3)
   report("bus_teleport_failure_retries",
-    safeFailOk and noMoveRetryOk and retryOk,
-    "safe=" .. tostring(safeFailOk) .. " nomove=" .. tostring(noMoveRetryOk)
+    safeFailOk and silentRetryOk and noMoveRetryOk and retryOk,
+    "safe=" .. tostring(safeFailOk) .. " silent=" .. tostring(silentRetryOk)
+      .. " nomove=" .. tostring(noMoveRetryOk)
       .. " retry=" .. tostring(retryOk) .. " calls=" .. tostring(safeCalls))
+
+  -- 9.34b bad landing on stop1 is rejected: arrive stays blocked and retry spawns behind stop1
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bus", x = 50, y = 60, z = 1 })
+  _G.spawn = {
+    safeTeleport = function(v)
+      v:setPositionRotation(100, 200, 5, 0, 0, 0, 1)
+      return true
+    end,
+  }
+  M.ke_bus_accept("TW")
+  M.onMission("bus_start|TW|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TW|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local wrongLandingRejected = vehicle.teleportCount == 1 and M._bus.teleportTrip == nil
+    and M._bus.teleportRejected == true and approx(M._bus.teleportRetryAt, 101)
+  sent = {}
+  fakeClock = 100.1
+  M._busTick(0.1)
+  local noArriveOnBadLanding = #sentData("ke_bus_arrive") == 0
+    and M._bus.arriveSent == false and M._bus.teleportTrip == nil
+    and M._bus.stopStates:sub(1, 1) == "a"
+  _G.spawn = nil
+  fakeClock = 101.1
+  M._busTick(0.1)
+  local retriedOk = vehicle.teleportCount == 2 and M._bus.teleportTrip == "TW"
+    and approx(vehicle.x, 65) and approx(vehicle.y, 200)
+    and M._bus.teleportRejected == false
+  vehicle.x, vehicle.y, vehicle.z = 100, 200, 5
+  vehicle.vx, vehicle.vy, vehicle.vz = 0, 0, 0
+  fakeClock = 101.7
+  M._busTick(0.1)
+  local arriveAfterMove = sentData("ke_bus_arrive")
+  local arriveOnArrivalOk = #arriveAfterMove == 1
+    and arriveAfterMove[1]:sub(1, 3) == "TW|" and M._bus.arriveSent == true
+  report("bus_teleport_rejects_wrong_landing",
+    wrongLandingRejected and noArriveOnBadLanding and retriedOk and arriveOnArrivalOk,
+    "wrong=" .. tostring(wrongLandingRejected) .. " noarr=" .. tostring(noArriveOnBadLanding)
+      .. " retried=" .. tostring(retriedOk) .. " arrive=" .. tostring(#arriveAfterMove)
+      .. " count=" .. tostring(vehicle.teleportCount))
+
+  -- 9.34c bad landing followed by vehicle change completes attempt and clears rejection
+  resetState()
+  fakeClock = 100
+  vehicle = makeVehicle({ id = "veh-bad", x = 50, y = 60, z = 1 })
+  _G.spawn = {
+    safeTeleport = function(v)
+      v:setPositionRotation(100, 200, 5, 0, 0, 0, 1)
+      return true
+    end,
+  }
+  M.ke_bus_accept("TVR")
+  M.onMission("bus_start|TVR|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
+  M.onMission("bus_state|TVR|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local rejectedBeforeSwap = M._bus.teleportRejected == true
+    and M._bus.teleportTrip == nil and M._bus.teleportVehId == "veh-bad"
+  _G.spawn = nil
+  local goodVeh = makeVehicle({ id = "veh-good", x = 500, y = 600, z = 1 })
+  vehicle = goodVeh
+  fakeClock = 101.1
+  M.onMission("bus_state|TVR|2|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
+  local swapAccepted = (goodVeh.teleportCalls or 0) == 0
+    and (goodVeh.teleportCount or 0) == 0
+    and approx(goodVeh.x, 500) and approx(goodVeh.y, 600)
+    and M._bus.teleportTrip == "TVR" and M._bus.teleportRejected == false
+  goodVeh.x, goodVeh.y, goodVeh.z = 100, 200, 5
+  goodVeh.vx, goodVeh.vy, goodVeh.vz = 0, 0, 0
+  sent = {}
+  fakeClock = 101.2
+  M._busTick(0.1)
+  local swappedArrive = sentData("ke_bus_arrive")
+  local swapArriveOk = #swappedArrive == 1
+    and swappedArrive[1]:sub(1, 4) == "TVR|" and M._bus.arriveSent == true
+  report("bus_teleport_vehicle_change_clears_rejected",
+    rejectedBeforeSwap and swapAccepted and swapArriveOk,
+    "rejected=" .. tostring(rejectedBeforeSwap)
+      .. " swap=" .. tostring(swapAccepted)
+      .. " arrive=" .. tostring(#swappedArrive))
 
   -- 9.35 vehicle already at first stop: handled without movement
   resetState()
@@ -4601,7 +4725,7 @@ do
   fakeClock = 102.2
   M._busTick(0.1)
   local afterRaceOk = vehicle.teleportCount == 1
-    and M._bus.teleportTrip == "TB" and approx(vehicle.x, 100)
+    and M._bus.teleportTrip == "TB" and approx(vehicle.x, 65) and approx(vehicle.y, 200)
   report("bus_teleport_blocked_during_race_or_duel",
     raceBlocked and duelBlocked and afterRaceOk,
     "race=" .. tostring(raceBlocked) .. " duel=" .. tostring(duelBlocked)
@@ -4630,7 +4754,7 @@ do
   M.onMission("bus_state|TV2|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
   local nextTripMoved = nextVeh.teleportCount == 1
     and M._bus.teleportTrip == "TV2" and M._bus.teleportVehId == "veh-next"
-    and approx(nextVeh.x, 100) and approx(nextVeh.y, 200)
+    and approx(nextVeh.x, 65) and approx(nextVeh.y, 200)
   report("bus_teleport_vehicle_change_same_trip_skipped",
     boundOld and newVehSkipped and nextTripMoved,
     "bound=" .. tostring(boundOld) .. " skipped=" .. tostring(newVehSkipped)
@@ -4655,7 +4779,7 @@ do
   M.onMission("bus_start|TACC|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
   M.onMission("bus_state|TACC|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
   local acceptTp = vehicle.teleportCount == 1
-    and M._bus.teleportTrip == "TACC" and approx(vehicle.x, 100)
+    and M._bus.teleportTrip == "TACC" and approx(vehicle.x, 65) and approx(vehicle.y, 200)
 
   resetState()
   fakeClock = 100
@@ -4664,7 +4788,7 @@ do
   M.onMission("bus_start|TCON|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
   M.onMission("bus_state|TCON|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
   local continueTp = vehicle.teleportCount == 1
-    and M._bus.teleportTrip == "TCON" and approx(vehicle.x, 100)
+    and M._bus.teleportTrip == "TCON" and approx(vehicle.x, 65) and approx(vehicle.y, 200)
   report("bus_teleport_requires_accept_or_continue",
     helloNoTp and acceptTp and continueTp,
     "hello=" .. tostring(helloNoTp) .. " accept=" .. tostring(acceptTp)
@@ -4721,7 +4845,7 @@ do
   M.onMission("bus_start|TSURV|L|9|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
   M.onMission("bus_state|TSURV|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
   local offersKeptPending = vehicle.teleportCount == 1
-    and M._bus.teleportTrip == "TSURV" and approx(vehicle.x, 100)
+    and M._bus.teleportTrip == "TSURV" and approx(vehicle.x, 65) and approx(vehicle.y, 200)
   report("bus_teleport_survives_nonempty_offers_update",
     offersKeptPending,
     "moved=" .. tostring(vehicle.teleportCount) .. " trip="
@@ -4760,7 +4884,7 @@ do
   M.onMission("bus_start|TNEW|L|1|linear|0|A → C|C|3|900|100|100|0|" .. tpStops)
   M.onMission("bus_state|TNEW|1|to_stop|1|3|aff|0|20|500|wait|20|30|5|0||0|closed|0|0")
   local newTripTp = vehicle.teleportCount == 1
-    and M._bus.teleportTrip == "TNEW" and approx(vehicle.x, 100)
+    and M._bus.teleportTrip == "TNEW" and approx(vehicle.x, 65) and approx(vehicle.y, 200)
   report("bus_teleport_pending_ignores_previous_trip",
     oldTripSkipped and newTripTp,
     "old=" .. tostring(oldTripSkipped) .. " new=" .. tostring(newTripTp))

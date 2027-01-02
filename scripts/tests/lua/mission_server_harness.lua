@@ -2595,6 +2595,7 @@ end
 --    race cancel, late arrival, strict classes, per-route market cap
 -- =====================================================================
 do
+  local KE = ke_module()
   setup_world()
   reset_market()
   local mapA = { map_path = "maps/a", map_fp = "fpA", map_sig = "sigA", algo = "v1" }
@@ -2608,7 +2609,8 @@ do
   local maxA = math.min(15000, math.max(straightA * 12, straightA + 1500))
   local clampOk = routeA ~= nil
     and routeA.distance >= straightA and routeA.distance <= maxA + 1
-    and routeA.eta <= 1800 and routeA.eta >= math.ceil(routeA.distance / 40)
+    and routeA.eta == KE.mission.routeEtaFor(routeA.distance)
+    and routeA.eta <= 1800 and routeA.eta >= 10
     and tostring(routeA.map_key or ""):find("maps/a", 1, true) ~= nil
   local offersA = parse_offer_list(last_event_for(0, "offers|"))
   local routesBeforeB = 0
@@ -4266,14 +4268,16 @@ do
   write_mission_config("chaining_enabled=1\nactive_timeout=60\nloading_timeout=30\n")
   events = {}
   local mapKey = KE.mission.currentMapKey()
+  -- Keep the route on the canonical 12 m/s ETA so the trip budget stays
+  -- inside the market TTL while this scenario exercises active_timeout.
   local r1 = KE.mission.addRoute({
     pickup = { x = 100, y = 200, z = 5 }, pickup_label = "P1",
-    dropoff = { x = 3900, y = 200, z = 5 }, destination = "D1",
-    distance = 3800, eta = 100, map_key = mapKey,
+    dropoff = { x = 1300, y = 200, z = 5 }, destination = "D1",
+    distance = 1200, eta = 100, map_key = mapKey,
   })
   local r2 = KE.mission.addRoute({
-    pickup = { x = 3950, y = 200, z = 5 }, pickup_label = "P2",
-    dropoff = { x = 4300, y = 200, z = 5 }, destination = "D2",
+    pickup = { x = 1350, y = 200, z = 5 }, pickup_label = "P2",
+    dropoff = { x = 1700, y = 200, z = 5 }, destination = "D2",
     distance = 450, eta = 80, map_key = mapKey,
   })
   local realR = math.random
@@ -6482,7 +6486,7 @@ do
   local acceptTime = os.time()
   local realR = math.random
   math.random = function(a) if a then return a end return 0.5 end
-  local sp = start_and_accept(0, "taxi", 150, "covet", { eta = 60 })
+  local sp = start_and_accept(0, "taxi", 150, "covet", { dist = 720, eta = 60 })
   math.random = realR
   advance(25)
   set_vehicle(0, sp.px, sp.py, sp.pz)
@@ -6888,6 +6892,211 @@ do
       .. " routes=" .. tostring(routesBefore) .. "->" .. tostring(routesAfter)
       .. " tokens=" .. tostring(tokensBefore) .. "->" .. tostring(tokensAfter))
   ke_onMissionAbandon(0, "")
+end
+
+-- Canonical route ETA depends only on distance (12 m/s, clamped 10..1800).
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 1100, 200, 5, 5000, 900, "P5", "D5")
+  local op = parse_offer_list(last_event_for(0, "offers|"))
+  local offer = op.offers[1]
+  local route = nil
+  for _, r in pairs(state_ref().mission_routes or {}) do
+    if math.abs((tonumber(r.distance) or 0) - 5000) < 0.01 then route = r end
+  end
+  local sp = accept_first(0)
+  math.random = realR
+  local m = state_ref().missions[0]
+  local clientOk = route ~= nil and route.eta == 417
+    and offer ~= nil and offer.distance == 5000 and offer.eta == 417
+    and sp ~= nil and sp.distance == 5000 and sp.eta == 417 and sp.trip_limit == 834
+    and m ~= nil and m.distance == 5000 and m.eta == 417 and m.trip_limit == 834
+
+  setup_world()
+  reset_market()
+  events = {}; sent = {}
+  local mapKey = KE.mission.currentMapKey()
+  write_file(runtime .. "mission_routes.txt", string.format(
+    "77|100|200|5|OldPickup|1500|200|5|OldDrop|5000|900|1|1000|%s\n", mapKey))
+  KE.mission.loadRoutes()
+  local oldRoute = state_ref().mission_routes[77]
+  math.random = function(a, b) if a then return a end return 0.5 end
+  local oldOrder = oldRoute and KE.mission.makeOrder(oldRoute, "taxi", mapKey)
+  math.random = realR
+  local oldM = oldOrder and KE.mission.beginOrder(0,
+    { format = "taxi", tariff = "comfort", penalties = {} }, oldOrder, os.time())
+  local oldOk = oldRoute ~= nil and oldRoute.distance == 5000 and oldRoute.eta == 417
+    and oldOrder ~= nil and oldOrder.distance == 5000 and oldOrder.eta == 417
+    and oldM ~= nil and oldM.eta == 417 and oldM.trip_limit == 834
+  os.remove(runtime .. "mission_routes.txt")
+  KE.mission.loadRoutes()
+  report("route_eta_canonical_from_distance", clientOk and oldOk,
+    "client=" .. tostring(clientOk) .. " routeEta=" .. tostring(route and route.eta)
+      .. " offerEta=" .. tostring(offer and offer.eta)
+      .. " startEta=" .. tostring(sp and sp.eta) .. " trip=" .. tostring(sp and sp.trip_limit)
+      .. " old=" .. tostring(oldOk) .. " oldEta=" .. tostring(oldRoute and oldRoute.eta)
+      .. " oldTrip=" .. tostring(oldM and oldM.trip_limit))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0 end
+  events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 1100, 200, 5, 5000, 900, "P", "D")
+  local urgentSp = accept_first(0)
+  math.random = realR
+  local urgentOk = urgentSp ~= nil and urgentSp.urgent == true
+    and urgentSp.eta == 417 and urgentSp.trip_limit == 668
+
+  write_mission_config("trip_extra_time=60\n")
+  KE.mission.loadConfig()
+  setup_world()
+  reset_market()
+  events = {}; sent = {}
+  math.random = function(a, b) if a then return a end return 0.5 end
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 1100, 200, 5, 5000, 900, "P", "D")
+  local extraSp = accept_first(0)
+  math.random = realR
+  local extraOk = extraSp ~= nil and extraSp.urgent == false
+    and extraSp.eta == 417 and extraSp.trip_limit == 894
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  report("route_eta_canonical_urgent_and_trip_extra", urgentOk and extraOk,
+    "urgent=" .. tostring(urgentOk) .. " eta=" .. tostring(urgentSp and urgentSp.eta)
+      .. " trip=" .. tostring(urgentSp and urgentSp.trip_limit)
+      .. " extra=" .. tostring(extraOk) .. " extraTrip=" .. tostring(extraSp and extraSp.trip_limit))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  local directOk = KE.mission.routeEtaFor(50) == 10
+    and KE.mission.routeEtaFor(5000) == 417
+    and KE.mission.routeEtaFor(15000) == 1250
+    and KE.mission.clampRouteEta(900, 50) == 10
+    and KE.mission.clampRouteEta(1, 5000) == 417
+    and KE.mission.clampRouteEta(900, 15000) == 1250
+  local realR = math.random
+  math.random = function(a, b) if a then return a end return 0.5 end
+  events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  contribute_route(0, 100, 200, 5, 150, 200, 5, 50, 900, "MinP", "MinD")
+  contribute_route(0, 100, 200, 5, 1600, 200, 5, 15000, 900, "MaxP", "MaxD")
+  math.random = realR
+  local minRoute, maxRoute = nil, nil
+  for _, r in pairs(state_ref().mission_routes or {}) do
+    if r.pickup_label == "MinP" then minRoute = r end
+    if r.pickup_label == "MaxP" then maxRoute = r end
+  end
+  local routeOk = minRoute ~= nil and minRoute.distance == 50 and minRoute.eta == 10
+    and maxRoute ~= nil and maxRoute.distance == 15000 and maxRoute.eta == 1250
+  report("route_eta_min_max_clamp", directOk and routeOk,
+    "direct=" .. tostring(directOk)
+      .. " min=" .. tostring(minRoute and minRoute.distance) .. "/" .. tostring(minRoute and minRoute.eta)
+      .. " max=" .. tostring(maxRoute and maxRoute.distance) .. "/" .. tostring(maxRoute and maxRoute.eta))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  events = {}; sent = {}
+  ke_onMissionStart(0, "taxi|150|covet")
+  local stClient = state_ref()
+  local rid = stClient.missions[0] and stClient.missions[0].route_search_id or ""
+  ke_onMissionRoute(0, "100|200|5|BadEta|1100|200|5|D1|2400|bad|" .. tostring(rid))
+  ke_onMissionRoute(0, "100|200|5|HugeEta|1400|200|5|D2|3000|999999|" .. tostring(rid))
+  ke_onMissionRoute(0, "100|200|5|EmptyEta|1700|200|5|D3|3600||" .. tostring(rid))
+  local clientRoutes = {}
+  for _, r in pairs(stClient.mission_routes or {}) do
+    if r.pickup_label == "BadEta" or r.pickup_label == "HugeEta" or r.pickup_label == "EmptyEta" then
+      clientRoutes[r.pickup_label] = r
+    end
+  end
+  local accepted = stClient.missions[0] and stClient.missions[0].routes_accepted or 0
+  local clientOk = accepted == 3
+    and clientRoutes.BadEta ~= nil and clientRoutes.BadEta.distance == 2400
+    and clientRoutes.BadEta.eta == 200
+    and clientRoutes.HugeEta ~= nil and clientRoutes.HugeEta.distance == 3000
+    and clientRoutes.HugeEta.eta == 250
+    and clientRoutes.EmptyEta ~= nil and clientRoutes.EmptyEta.distance == 3600
+    and clientRoutes.EmptyEta.eta == 300
+
+  setup_world()
+  reset_market()
+  events = {}; sent = {}
+  local mapKey = KE.mission.currentMapKey()
+  write_file(runtime .. "mission_routes.txt", table.concat({
+    string.format("201|100|200|5|FileBad|1500|200|5|FB|2400|bad|1|1000|%s", mapKey),
+    string.format("202|100|250|5|FileHuge|1600|250|5|FH|3000|999999|1|1000|%s", mapKey),
+    string.format("203|100|300|5|FileEmpty|1700|300|5|FE|3600||1|1000|%s", mapKey),
+  }, "\n") .. "\n")
+  KE.mission.loadRoutes()
+  local rBad = state_ref().mission_routes[201]
+  local rHuge = state_ref().mission_routes[202]
+  local rEmpty = state_ref().mission_routes[203]
+  local fileOk = rBad ~= nil and rBad.distance == 2400 and rBad.eta == 200
+    and rHuge ~= nil and rHuge.distance == 3000 and rHuge.eta == 250
+    and rEmpty ~= nil and rEmpty.distance == 3600 and rEmpty.eta == 300
+  os.remove(runtime .. "mission_routes.txt")
+  KE.mission.loadRoutes()
+  report("route_eta_invalid_input_accepted", clientOk and fileOk,
+    "client=" .. tostring(clientOk) .. " accepted=" .. tostring(accepted)
+      .. " bad=" .. tostring(clientRoutes.BadEta and clientRoutes.BadEta.eta)
+      .. " huge=" .. tostring(clientRoutes.HugeEta and clientRoutes.HugeEta.eta)
+      .. " empty=" .. tostring(clientRoutes.EmptyEta and clientRoutes.EmptyEta.eta)
+      .. " file=" .. tostring(fileOk)
+      .. " fileEta=" .. tostring(rBad and rBad.eta) .. "/" .. tostring(rHuge and rHuge.eta)
+      .. "/" .. tostring(rEmpty and rEmpty.eta))
+end
+
+do
+  local KE = ke_module()
+  setup_world()
+  reset_market()
+  os.remove(configPath)
+  KE.mission.loadConfig()
+  events = {}; sent = {}
+  local m = {
+    format = "taxi", tariff = "comfort", urgent = false, distance = 5000, eta = 417,
+    fare_base = 1000, penalties = {},
+  }
+  local retargetOk = KE.mission.applyAddressChange(0, m, {
+    dropoff = { x = 2000, y = 200, z = 5 }, destination = "NewDrop", straight = 1000,
+  }, 3000, os.time())
+  local rp = split_payload(last_event_for(0, "retarget|"))
+  local afterRetarget = retargetOk and m.distance == 3000 and m.eta == 250
+    and m.trip_limit == 500 and rp[1] == "retarget" and tonumber(rp[7]) == 500
+  local multiOk = KE.mission.applyMultiStop(m, {
+    x = 1000, y = 200, z = 5, label = "Via", path = 4800,
+  }, 4800, os.time())
+  local multiPass = multiOk and m.distance == 4800 and m.eta == 400
+    and m.trip_limit == 800 and type(m.legs) == "table" and #m.legs == 2
+    and m.legs[1].label == "Via" and m.leg_index == 1
+  report("route_eta_retarget_multistop_canonical", afterRetarget and multiPass,
+    "retarget=" .. tostring(afterRetarget) .. " eta=" .. tostring(m.eta)
+      .. " dist=" .. tostring(m.distance) .. " trip=" .. tostring(m.trip_limit)
+      .. " multi=" .. tostring(multiPass) .. " rp=" .. table.concat(rp, ","))
 end
 
 -- Restore clean defaults for the module-flag section below.

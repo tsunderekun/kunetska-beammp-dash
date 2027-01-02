@@ -237,6 +237,36 @@ class MissionLeaderboardTests(unittest.TestCase):
                   for row in self._leaderboard()['leaderboard']}
         self.assertEqual({'BadUid': 40, 'Mismatch': 60}, points)
 
+    def test_all_time_leaderboard_merges_legacy_name_into_unique_uid(self):
+        uid_a = 'b:' + '1' * 16
+        uid_b = 'b:' + '2' * 16
+        uid_c = 'b:' + '3' * 16
+        _append_events(self.events, [
+            _mission(1, 300, name='Murk101', uid=uid_a, ts=1000),
+            _mission(2, 100, name='Murk101', ts=2000),
+            _mission(3, 7, name='Solo', ts=1500),
+            _mission(4, 50, name='Twin', uid=uid_b, ts=1000),
+            _mission(5, 60, name='twin', uid=uid_c, ts=1100),
+            _mission(6, 10, name='TWIN', ts=1200),
+            {'ts': 1600, 'type': 'race_end', 'data': {
+                'race_id': 'rx', 'reason': 'all_finished',
+                'results': [{'pid': 9, 'name': ' murk101 ', 'place': 1,
+                             'time': 50, 'penalty_sec': 0, 'score': 20,
+                             'dnf': False, 'disq': False}]}},
+        ])
+        p0_history._ingest(self.db, self.events)
+        rows = self._leaderboard()['leaderboard']
+        by_uid = {row['uid']: row for row in rows}
+        legacy = {(row['name'], row['pid']): row['points']
+                  for row in rows if row['uid'] == ''}
+        self.assertEqual(5, len(rows))
+        self.assertEqual(420, by_uid[uid_a]['points'])
+        self.assertEqual(('Murk101', 2),
+                         (by_uid[uid_a]['name'], by_uid[uid_a]['pid']))
+        self.assertEqual(50, by_uid[uid_b]['points'])
+        self.assertEqual(60, by_uid[uid_c]['points'])
+        self.assertEqual({('Solo', 3): 7, ('TWIN', 6): 10}, legacy)
+
     def test_empty_data_keeps_leaderboard_empty(self):
         with open(self.events, 'w', encoding='utf-8'):
             pass

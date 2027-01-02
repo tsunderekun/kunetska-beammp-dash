@@ -12952,12 +12952,19 @@ function KE.mission.clampRouteDistance(dist, straight)
     return dist
 end
 
-function KE.mission.clampRouteEta(eta, dist)
-    local minEta = math.max(10, math.ceil(dist / 40))
-    local maxEta = math.min(1800, math.max(minEta, math.ceil(dist / 4)))
-    if eta < minEta then eta = minEta end
-    if eta > maxEta then eta = maxEta end
+function KE.mission.routeEtaFor(dist)
+    local d = tonumber(dist) or 0
+    if d ~= d or d < 0 then d = 0 end
+    local speed = tonumber(KE.const.MISSION_TRIP_SPEED) or 12
+    if speed <= 0 then speed = 12 end
+    local eta = math.floor(d / speed + 0.5)
+    if eta < 10 then eta = 10 end
+    if eta > 1800 then eta = 1800 end
     return eta
+end
+
+function KE.mission.clampRouteEta(eta, dist)
+    return KE.mission.routeEtaFor(dist)
 end
 
 function KE.mission.loadRoutes()
@@ -12977,14 +12984,13 @@ function KE.mission.loadRoutes()
         local dy = finiteNum(p[7], -1e6, 1e6)
         local dz = finiteNum(p[8], -1e6, 1e6)
         local dist = finiteNum(p[10], 1, 15000)
-        local eta = finiteNum(p[11], 1, 1800)
-        if id and px and py and pz and dx and dy and dz and dist and eta then
+        if id and px and py and pz and dx and dy and dz and dist then
             local pickup = { x = px, y = py, z = pz }
             local dropoff = { x = dx, y = dy, z = dz }
             local straight = KE.mission.distance(pickup, dropoff)
             if straight >= 50 and straight <= 4000 then
                 dist = KE.mission.clampRouteDistance(dist, straight)
-                eta = KE.mission.clampRouteEta(eta, dist)
+                local eta = KE.mission.clampRouteEta(nil, dist)
                 local mapKey = tostring(p[14] or ""):gsub("[|\r\n]", "")
                 if mapKey == "" then
                     -- Old rows predate map binding: adopt the current map on load.
@@ -13088,7 +13094,9 @@ function KE.mission.addRoute(route)
         pickup_label = KE.mission.sanitizeLabel(route.pickup_label),
         dropoff = { x = route.dropoff.x, y = route.dropoff.y, z = route.dropoff.z },
         destination = KE.mission.sanitizeLabel(route.destination),
-        distance = route.distance, eta = route.eta, uses = 1, created_at = os.time(),
+        distance = route.distance,
+        eta = KE.mission.clampRouteEta(route.eta, route.distance),
+        uses = 1, created_at = os.time(),
     }
     state.mission_routes[id] = stored
     state.mission_route_keys[key] = id
@@ -13210,7 +13218,8 @@ function KE.mission.makeOrder(route, format, mapKey)
         pickup_label = route.pickup_label or "",
         dropoff = { x = route.dropoff.x, y = route.dropoff.y, z = route.dropoff.z },
         destination = route.destination or "",
-        distance = route.distance, eta = route.eta,
+        distance = route.distance,
+        eta = KE.mission.clampRouteEta(route.eta, route.distance),
         urgent = urgent, urgent_mult = mult,
         weight_kg = weightKg,
         created_at = now,
@@ -14717,8 +14726,7 @@ function ke_onMissionRoute(playerID, data)
     local dy = finiteNum(parts[6], -1e6, 1e6)
     local dz = finiteNum(parts[7], -1e6, 1e6)
     local dist = finiteNum(parts[9], 0, 1e9)
-    local eta = finiteNum(parts[10], 0, 1e9)
-    if not (px and py and pz and dx and dy and dz and dist and eta) then return end
+    if not (px and py and pz and dx and dy and dz and dist) then return end
     local pickup = { x = px, y = py, z = pz }
     local dropoff = { x = dx, y = dy, z = dz }
     local pickupDist = KE.mission.minDistanceToPlayer(playerID, pickup)
@@ -14730,7 +14738,7 @@ function ke_onMissionRoute(playerID, data)
     if not dropDist then dropDist = KE.mission.distance(serverPos, dropoff) end
     if dropDist > 12000 then return end
     dist = KE.mission.clampRouteDistance(dist, straight)
-    eta = KE.mission.clampRouteEta(eta, dist)
+    local eta = KE.mission.clampRouteEta(nil, dist)
     local route = {
         pickup = pickup,
         pickup_label = KE.mission.sanitizeLabel(parts[4]),
@@ -14769,7 +14777,7 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
     m.destination = order.destination ~= "" and order.destination or T("Точка на карте", "Map point")
     m.passenger = tostring(order.passenger or "")
     m.distance = order.distance
-    m.eta = order.eta
+    m.eta = KE.mission.clampRouteEta(order.eta, order.distance)
     m.urgent = order.urgent == true
     m.urgent_mult = order.urgent_mult or 1
     m.fare_base = KE.mission.fareBaseFor(m.tariff, order, pid)
@@ -14824,7 +14832,7 @@ function KE.mission.beginOrder(pid, m, order, now, approachDist)
         grace = math.min(grace, math.max(0, activeTimeout - waitLimit))
     end
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
-    local tripLimit = KE.mission.tripLimitFor(order.eta, m.urgent, tripExtra)
+    local tripLimit = KE.mission.tripLimitFor(m.eta, m.urgent, tripExtra)
     local loadingTimeout = tonumber(m.loading_timeout) or tonumber(cfg.loading_timeout) or 45
     m.loading_timeout = loadingTimeout
     m.wait_limit = waitLimit
@@ -15006,7 +15014,7 @@ function KE.mission.applyAddressChange(pid, m, cand, dist, now)
     m.dropoff = { x = cand.dropoff.x, y = cand.dropoff.y, z = cand.dropoff.z }
     m.destination = cand.destination or T("Точка на карте", "Map point")
     local newDist = tonumber(dist) or cand.straight or 0
-    local newEta = KE.mission.clampRouteEta(math.floor(newDist / 12 + 0.5), newDist)
+    local newEta = KE.mission.clampRouteEta(nil, newDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     local newTripLimit = KE.mission.tripLimitFor(newEta, m.urgent, tripExtra)
     m.distance = newDist
@@ -15062,7 +15070,7 @@ function KE.mission.applyMultiStop(m, via, dist, now)
     if type(m) ~= "table" or type(via) ~= "table" then return false end
     local cfg = KE.mission.config or KE.mission.defaultConfig()
     local totalDist = tonumber(dist) or via.path or 0
-    local newEta = KE.mission.clampRouteEta(math.floor(totalDist / 12 + 0.5), totalDist)
+    local newEta = KE.mission.clampRouteEta(nil, totalDist)
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
     m.distance = totalDist
     m.eta = newEta
@@ -16562,13 +16570,38 @@ function KE.bus.distEnd(m)
     return math.floor(total + 0.5)
 end
 
+function KE.bus.legLimitFor(m, stopIndex, cfg)
+    if type(m) ~= "table" then return 1 end
+    local idx = math.floor(tonumber(stopIndex) or 1)
+    if type(m.leg_limits) == "table" then
+        local saved = tonumber(m.leg_limits[idx])
+        if saved then return math.max(1, math.floor(saved)) end
+    end
+    -- Legacy sessions without a fixed per-leg table fall back to the
+    -- proportional estimate from the current mission eta/config.
+    cfg = cfg or KE.mission.config or KE.mission.defaultConfig()
+    local stops = type(m.stops) == "table" and m.stops or {}
+    local stop = stops[idx]
+    local leg = stop and (tonumber(stop.leg_m) or 0) or 0
+    local total = 0
+    for i = 1, #stops do total = total + (tonumber(stops[i] and stops[i].leg_m) or 0) end
+    if total <= 0 then total = tonumber(m.distance) or 0 end
+    local eta = tonumber(m.eta) or 0
+    local extra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
+    if total <= 0 then
+        return math.max(1, math.ceil(eta + extra))
+    end
+    return math.max(1, math.ceil((eta + extra) * leg / total))
+end
+
 function KE.bus.timerInfo(m, now)
     if m.phase == "service" then
         local left = m.service_until and math.max(0, math.ceil(m.service_until - now)) or 0
         return "dwell", left,
             math.max(1, math.ceil(tonumber(m.service_span) or 1))
     end
-    if (tonumber(m.stop_index) or 1) == 1 and not m.trip_deadline then
+    local idx = math.floor(tonumber(m.stop_index) or 1)
+    if idx == 1 then
         if m.wait_soft_deadline and now < m.wait_soft_deadline then
             return "wait", math.max(0, math.ceil(m.wait_soft_deadline - now)),
                 math.max(1, math.floor(tonumber(m.wait_limit) or 30))
@@ -16577,10 +16610,12 @@ function KE.bus.timerInfo(m, now)
             local graceSpan = math.max(0, math.floor((m.wait_deadline - (m.wait_soft_deadline or m.wait_deadline)) + 0.5))
             return "grace", math.max(0, math.ceil(m.wait_deadline - now)), math.max(1, graceSpan)
         end
+        return "wait", 0, math.max(1, math.floor(tonumber(m.wait_limit) or 30))
     end
-    local tripLimit = math.max(1, math.floor(tonumber(m.trip_limit) or 60))
-    local left = m.trip_deadline and math.max(0, math.ceil(m.trip_deadline - now)) or tripLimit
-    return "trip", left, tripLimit
+    local limit = math.max(1, math.floor(tonumber(m.stop_limit) or 0))
+    if limit <= 0 then limit = KE.bus.legLimitFor(m, idx) end
+    local left = m.stop_deadline and math.max(0, math.ceil(m.stop_deadline - now)) or limit
+    return "trip", left, limit
 end
 
 function KE.bus.computeScore(m, now, mutateStars, pid)
@@ -16590,19 +16625,22 @@ function KE.bus.computeScore(m, now, mutateStars, pid)
     local stopsDone = math.max(0, math.floor(tonumber(m.stops_done) or 0))
     local stopsTotal = math.max(0, math.floor(tonumber(m.stops_total) or 0))
     local passengers = math.max(0, math.floor(tonumber(m.passengers_delivered) or 0))
-    local timeFactor = 1
-    local limit = tonumber(m.trip_limit) or 0
-    if limit > 0 and m.trip_deadline then
-        local late = now - m.trip_deadline
-        if late <= 0 then
-            local early = math.max(0, -late) / limit
-            timeFactor = 1 + math.min(0.15, early * 0.3)
-        else
-            local steps = math.ceil(late / math.max(1, limit * 0.25))
-            timeFactor = math.max(0.5, 1 - 0.1 * steps)
-            stars = math.max(1, stars - 1 - (late > limit * 0.25 and 1 or 0))
-        end
+    local lateSec = math.max(0, tonumber(m.stop_late_sec) or 0)
+    local earlySec = math.max(0, tonumber(m.stop_early_sec) or 0)
+    local legLimitTotal = math.max(0, tonumber(m.leg_limit_total) or 0)
+    local denominator = math.max(1, legLimitTotal)
+    local penalty = 0
+    if lateSec > 0 then
+        local steps = math.max(1, math.ceil(lateSec / math.max(1, legLimitTotal * 0.25)))
+        penalty = 0.1 * steps
+        stars = math.max(1, stars - 1 - (lateSec > legLimitTotal * 0.25 and 1 or 0))
     end
+    local earlyBonus = 0
+    if earlySec > 0 then
+        earlyBonus = math.min(0.15, (earlySec / denominator) * 0.3)
+    end
+    local timeFactor = 1 + earlyBonus - penalty
+    if timeFactor < 0.5 then timeFactor = 0.5 elseif timeFactor > 1.15 then timeFactor = 1.15 end
     local base = (tonumber(cfg.bus_base) or 250)
         + ((tonumber(cfg.bus_per_km) or 11) * (distance / 1000))
         + ((tonumber(cfg.bus_per_stop) or 3) * stopsDone)
@@ -16791,7 +16829,6 @@ function KE.bus.beginTrip(pid, m, route, dir, now, approachDist)
     m.stop_states = {}
     for i = 1, m.stops_total do m.stop_states[i] = (i == 1) and "a" or "f" end
     local tripExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
-    local tripLimit = math.max(60, m.eta + KE.bus.serviceTimeTotal(m) + tripExtra)
     local arrivalLimit = math.max(60, m.eta + math.ceil(m.stops_total * 5) + tripExtra)
     local approach = finiteNum(approachDist, 0, 1e9)
     if approach then
@@ -16808,8 +16845,35 @@ function KE.bus.beginTrip(pid, m, route, dir, now, approachDist)
     m.grace_limit = grace
     m.wait_soft_deadline = now + waitLimit
     m.wait_deadline = now + waitLimit + grace
-    m.trip_limit = tripLimit
-    m.trip_deadline = nil
+    m.stop_deadline = nil
+    m.stop_limit = nil
+    m.stop_arrived_at = nil
+    m.stop_early_sec = 0
+    m.stop_late_sec = 0
+    m.stop_late_count = 0
+    m.leg_limits = {}
+    m.leg_limit_total = 0
+    local legStops = m.stops or {}
+    local totalLegDist = 0
+    for i = 1, #legStops do
+        totalLegDist = totalLegDist + (tonumber(legStops[i] and legStops[i].leg_m) or 0)
+    end
+    if totalLegDist <= 0 then totalLegDist = tonumber(m.distance) or 0 end
+    local legEta = tonumber(m.eta) or 0
+    local legExtra = math.max(0, math.floor(tonumber(cfg.trip_extra_time) or 0))
+    for i = 2, math.floor(tonumber(m.stops_total) or #legStops) do
+        local stop = legStops[i]
+        local leg = stop and (tonumber(stop.leg_m) or 0) or 0
+        local limit
+        if totalLegDist <= 0 then
+            limit = math.ceil(legEta + legExtra)
+        else
+            limit = math.ceil((legEta + legExtra) * leg / totalLegDist)
+        end
+        if limit < 1 then limit = 1 end
+        m.leg_limits[i] = limit
+        m.leg_limit_total = m.leg_limit_total + limit
+    end
     KE.bus.sendStart(pid, m)
     KE.bus.sendState(pid, m, now)
     return true
@@ -16935,7 +16999,9 @@ function KE.bus.finish(pid, reason, zero, at)
     m.doors = "closed"
     m.wait_deadline = nil
     m.wait_soft_deadline = nil
-    m.trip_deadline = nil
+    m.stop_deadline = nil
+    m.stop_limit = nil
+    m.stop_arrived_at = nil
     m.current_alight = nil
     m.current_board = nil
     m.offers = {}
@@ -16988,6 +17054,18 @@ function KE.bus.completeService(pid, m, now)
     if serviceUntil and completedAt > serviceUntil then completedAt = serviceUntil end
     local idx = math.floor(tonumber(m.stop_index) or 1)
     local total = math.floor(tonumber(m.stops_total) or #(m.stops or {}))
+    local arrivedAt = tonumber(m.stop_arrived_at)
+    if idx >= 2 and m.stop_deadline and arrivedAt then
+        if arrivedAt > m.stop_deadline then
+            m.stop_late_sec = (tonumber(m.stop_late_sec) or 0) + (arrivedAt - m.stop_deadline)
+            m.stop_late_count = (tonumber(m.stop_late_count) or 0) + 1
+            KE.mission.addPenalty(m, "late")
+        else
+            m.stop_early_sec = (tonumber(m.stop_early_sec) or 0)
+                + math.max(0, m.stop_deadline - arrivedAt)
+        end
+    end
+    m.stop_arrived_at = nil
     local onboard = math.floor(tonumber(m.onboard) or 0)
     local stop = m.stops and m.stops[idx]
     local leg = stop and (tonumber(stop.leg_m) or 0) or 0
@@ -17021,6 +17099,8 @@ function KE.bus.completeService(pid, m, now)
             m.stop_states[m.stop_index] = "a"
         end
         m.phase = "to_stop"
+        m.stop_limit = KE.bus.legLimitFor(m, m.stop_index)
+        m.stop_deadline = completedAt + m.stop_limit
         KE.bus.sendState(pid, m, now)
     end
 end
@@ -17051,16 +17131,6 @@ function KE.bus.arrivePositionOk(playerID, stop, x, y, z, cfg)
     if KE.mission.distance2D(srv, stop) > baseRadius + 15 then return false end
     if math.abs(srv.z - stop.z) > 30 then return false end
     if not KE.mission.playerNear(playerID, clientPos, 30) then return false end
-    return true
-end
-
-function KE.bus.completeDueService(pid, m, now, cfg)
-    if type(m) ~= "table" or m.phase ~= "service" then return false end
-    if not m.service_until or not m.trip_deadline then return false end
-    if m.service_until > m.trip_deadline then return false end
-    if now < m.service_until then return false end
-    if not KE.bus.playerAtStop(pid, m, cfg) then return false end
-    KE.bus.completeService(pid, m, now)
     return true
 end
 
@@ -17131,16 +17201,12 @@ function KE.bus.tick()
                 end
             elseif m.stage == "active" then
                 if m.phase == "to_stop" and (tonumber(m.stop_index) or 1) == 1
-                    and not m.trip_deadline and m.wait_deadline and now > m.wait_deadline then
+                    and m.wait_deadline and now > m.wait_deadline then
                     KE.bus.finish(pid, "wait_timeout", true)
-                elseif m.trip_deadline and now > m.trip_deadline then
-                    KE.bus.completeDueService(pid, m, now, cfg)
-                    if m.stage == "active" then
-                        KE.bus.finish(pid, "timeout", true)
-                    end
                 elseif m.phase == "service" then
                     if not KE.bus.playerAtStop(pid, m, cfg) then
                         m.phase = "to_stop"
+                        m.stop_arrived_at = nil
                         m.service_until = nil
                         m.service_span = nil
                         m.doors = "closed"
@@ -17493,30 +17559,18 @@ function ke_onBusArrive(playerID, data)
     if not stop then return end
     if m.phase == "service" then
         if not KE.bus.arrivePositionOk(playerID, stop, x, y, z, cfg) then return end
-        if m.trip_deadline and now > m.trip_deadline then
-            KE.bus.completeDueService(playerID, m, now, cfg)
-            if m.stage == "active" then
-                KE.bus.finish(playerID, "timeout", true)
-            end
-            return
+        if m.service_until and now >= m.service_until then
+            KE.bus.completeService(playerID, m, now)
         end
-        KE.bus.completeDueService(playerID, m, now, cfg)
         return
     end
     if m.phase ~= "to_stop" then return end
-    if idx == 1 and not m.trip_deadline and m.wait_deadline and now > m.wait_deadline then
+    if idx == 1 and m.wait_deadline and now > m.wait_deadline then
         KE.bus.finish(playerID, "wait_timeout", true)
         return
     end
-    if m.trip_deadline and now > m.trip_deadline then
-        KE.bus.completeDueService(playerID, m, now, cfg)
-        if m.stage == "active" then
-            KE.bus.finish(playerID, "timeout", true)
-        end
-        return
-    end
     if not KE.bus.arrivePositionOk(playerID, stop, x, y, z, cfg) then return end
-    if idx == 1 and not m.trip_deadline and m.wait_soft_deadline and now > m.wait_soft_deadline
+    if idx == 1 and m.wait_soft_deadline and now > m.wait_soft_deadline
         and (not m.wait_deadline or now <= m.wait_deadline) then
         local feePct = math.max(0, math.min(50, math.floor(tonumber(cfg.pickup_late_fee) or 15)))
         if feePct > 0 then
@@ -17524,6 +17578,7 @@ function ke_onBusArrive(playerID, data)
             KE.mission.addPenalty(m, "late_pickup:" .. tostring(feePct) .. "%")
         end
     end
+    if idx >= 2 then m.stop_arrived_at = now end
     local total = math.floor(tonumber(m.stops_total) or #(m.stops or {}))
     local onboard = math.floor(tonumber(m.onboard) or 0)
     local alight, board
@@ -17537,9 +17592,6 @@ function ke_onBusArrive(playerID, data)
     board = math.max(0, board)
     m.phase = "service"
     m.service_started = true
-    if idx == 1 and not m.trip_deadline then
-        m.trip_deadline = now + math.max(1, math.floor(tonumber(m.trip_limit) or 60))
-    end
     m.current_alight = alight
     m.current_board = board
     local span = 2 + 0.4 * (alight + board)
@@ -17583,15 +17635,8 @@ function ke_onBusDamage(playerID, data)
     end
     local now = os.time()
     if m.phase == "to_stop" and (tonumber(m.stop_index) or 1) == 1
-        and not m.trip_deadline and m.wait_deadline and now > m.wait_deadline then
+        and m.wait_deadline and now > m.wait_deadline then
         KE.bus.finish(playerID, "wait_timeout", true)
-        return
-    end
-    if m.trip_deadline and now > m.trip_deadline then
-        KE.bus.completeDueService(playerID, m, now)
-        if m.stage == "active" then
-            KE.bus.finish(playerID, "timeout", true)
-        end
         return
     end
     if newFormat then m.last_damage_seq = seq end

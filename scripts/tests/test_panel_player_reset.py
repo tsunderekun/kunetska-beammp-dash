@@ -284,9 +284,12 @@ class PlayerResetApiTests(unittest.TestCase):
                              [(r['race_id'], r['name'], r['driver_uid']) for r in part_rows])
             self.assertEqual(1, conn.execute(
                 'SELECT COUNT(*) FROM race_participants WHERE pid=8').fetchone()[0])
-            sp_keys = sorted(r['driver_key'] for r in conn.execute(
-                'SELECT driver_key FROM season_points WHERE pid=7'))
-            self.assertEqual(['legacy:alice', 'legacy:name:alice'], sp_keys)
+            sp_rows = {
+                r['driver_key']: (r['points'], r['pid'], r['driver_uid'])
+                for r in conn.execute(
+                    'SELECT driver_key,points,pid,driver_uid FROM season_points '
+                    'WHERE pid=7')}
+            self.assertEqual({'legacy:name:alice': (56, 7, '')}, sp_rows)
             self.assertEqual(1, conn.execute(
                 'SELECT COUNT(*) FROM season_points WHERE pid=8').fetchone()[0])
             self.assertEqual([102, 103], [r['ts'] for r in conn.execute(
@@ -373,8 +376,9 @@ class PlayerResetApiTests(unittest.TestCase):
             remaining = [(r['pid'], r['driver_uid']) for r in conn.execute(
                 'SELECT pid,driver_uid FROM mission_results ORDER BY ts')]
             self.assertEqual([(8, self.OTHER_UID), (7, '')], remaining)
-            self.assertIn('legacy:name:alice', [r['driver_key'] for r in conn.execute(
-                'SELECT driver_key FROM season_points')])
+            sp_rows = {r['driver_key']: r['points'] for r in conn.execute(
+                'SELECT driver_key,points FROM season_points')}
+            self.assertEqual({self.OTHER_UID: 138}, sp_rows)
             self.assertEqual(1, conn.execute(
                 'SELECT COUNT(*) FROM race_results WHERE pid=8').fetchone()[0])
             self.assertEqual(1, conn.execute(

@@ -194,6 +194,11 @@ REQUIRED_PASSES = (
     'late_transport_does_not_add_late_pickup',
     'mission_route_search_id_ignores_stale_and_post_id_legacy',
     'mission_route_quota_and_length_before_token',
+    'route_eta_canonical_from_distance',
+    'route_eta_canonical_urgent_and_trip_extra',
+    'route_eta_min_max_clamp',
+    'route_eta_invalid_input_accepted',
+    'route_eta_retarget_multistop_canonical',
 )
 
 

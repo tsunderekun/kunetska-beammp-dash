@@ -70,9 +70,272 @@ def _history_key_sql(uid_expr, name_expr, pid_expr):
     return (
         "CASE WHEN %s <> '' THEN %s "
         "WHEN TRIM(COALESCE(%s, '')) <> '' "
+        "AND NOT %s "
         "THEN 'legacy:name:' || LOWER(TRIM(COALESCE(%s, ''))) "
         "ELSE 'legacy:pid:' || COALESCE(CAST(%s AS TEXT), '') END"
-        % (uid_expr, uid_expr, name_expr, name_expr, pid_expr))
+        % (uid_expr, uid_expr, name_expr,
+           _is_pid_placeholder_sql(pid_expr, name_expr),
+           name_expr, pid_expr))
+
+
+def _is_pid_placeholder_sql(pid_expr='pid', name_expr='name'):
+    return (
+        '(%s IS NOT NULL AND TRIM(COALESCE(%s, \'\')) = CAST(%s AS TEXT))'
+        % (pid_expr, name_expr, pid_expr))
+
+
+def _uid_name_map_cte(base_cte='base', source_base=None):
+    """CTE mapping a normalized name to its unique durable UID in ``base``."""
+    having = 'HAVING COUNT(DISTINCT uid) = 1'
+    if source_base:
+        having += (
+            ' AND MIN(uid) IN (SELECT DISTINCT uid FROM ' + source_base +
+            " WHERE uid <> '')")
+    return (
+        'uid_names AS ('
+        "SELECT LOWER(TRIM(COALESCE(name, ''))) AS name_norm, MIN(uid) AS uid "
+        'FROM ' + base_cte + ' '
+        "WHERE uid <> '' AND TRIM(COALESCE(name, '')) <> '' "
+        'AND NOT ' + _is_pid_placeholder_sql() + ' '
+        "GROUP BY LOWER(TRIM(COALESCE(name, ''))) "
+        + having + ')')
+
+
+def _canonical_uid_expr():
+    """Resolve a legacy row's empty UID through an unambiguous durable name."""
+    norm = "LOWER(TRIM(COALESCE(name, '')))"
+    return (
+        "CASE WHEN uid <> '' THEN uid "
+        "WHEN TRIM(COALESCE(name, '')) <> '' "
+        'AND NOT ' + _is_pid_placeholder_sql() + ' THEN COALESCE('
+        '(SELECT m.uid FROM uid_names m WHERE m.name_norm = ' + norm + "), '') "
+        "ELSE '' END")
+
+
+def _normalize_driver_name(value):
+    if value is None:
+        return ''
+    return str(value).strip().translate(_ASCII_LOWER_TABLE)
+
+
+def _is_pid_placeholder_name(name, pid):
+    return pid is not None and str(name).strip() == str(pid)
+
+
+def _sql_literal(value):
+    if value is None:
+        return 'NULL'
+    if isinstance(value, bool):
+        return '1' if value else '0'
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _season_source_rows(conn, season_id):
+    tables = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    rows = []
+    if 'mission_results' in tables:
+        cols = _table_columns(conn, 'mission_results')
+        if {'season_id', 'driver_uid', 'name', 'pid'} <= cols:
+            score_sql = 'COALESCE(score, 0)' if 'score' in cols else '0'
+            for row in conn.execute(
+                    'SELECT driver_uid, name, pid, ' + score_sql + ' AS score '
+                    'FROM mission_results WHERE season_id=?', (season_id,)):
+                rows.append({
+                    'uid': _sanitize_driver_uid(row['driver_uid'], row['pid']),
+                    'name': row['name'],
+                    'pid': row['pid'],
+                    'score': core._number(row['score'], 0) or 0,
+                })
+    if 'race_results' in tables and 'races' in tables:
+        cols = _table_columns(conn, 'race_results')
+        race_cols = _table_columns(conn, 'races')
+        if ({'driver_uid', 'name', 'pid', 'race_id'} <= cols
+                and {'id', 'season_id'} <= race_cols):
+            score_sql = 'COALESCE(rr.score, 0)' if 'score' in cols else '0'
+            for row in conn.execute(
+                    'SELECT rr.driver_uid AS driver_uid, rr.name AS name, '
+                    'rr.pid AS pid, ' + score_sql + ' AS score '
+                    'FROM race_results rr JOIN races r ON r.id=rr.race_id '
+                    'WHERE r.season_id=?', (season_id,)):
+                rows.append({
+                    'uid': _sanitize_driver_uid(row['driver_uid'], row['pid']),
+                    'name': row['name'],
+                    'pid': row['pid'],
+                    'score': core._number(row['score'], 0) or 0,
+                })
+    return rows
+
+
+def _season_uid_name_map(conn, season_id, season_rows, source_rows=None):
+    if source_rows is None:
+        source_rows = _season_source_rows(conn, season_id)
+    source_uids = set()
+    uids_by_name = {}
+
+    def add_name(uid, name, pid):
+        text = str(name).strip() if name is not None else ''
+        if not text or _is_pid_placeholder_name(text, pid):
+            return
+        norm = text.translate(_ASCII_LOWER_TABLE)
+        if norm:
+            uids_by_name.setdefault(norm, set()).add(uid)
+
+    for row in source_rows:
+        uid = row['uid']
+        if not uid:
+            continue
+        source_uids.add(uid)
+        add_name(uid, row['name'], row['pid'])
+    for row in season_rows:
+        pid = row['pid']
+        uid = _sanitize_driver_uid(row['uid'], pid)
+        if not uid or uid in source_uids:
+            continue
+        add_name(uid, row['stored_name'], pid)
+    return {
+        norm: next(iter(uids))
+        for norm, uids in uids_by_name.items() if len(uids) == 1
+    }
+
+
+def _season_leaderboard(conn, season_id):
+    sp_cols = _table_columns(conn, 'season_points')
+    if not sp_cols:
+        return []
+    uid_sql = ("COALESCE(sp.driver_uid, '')"
+               if 'driver_uid' in sp_cols else "''")
+    key_sql = 'sp.driver_key' if 'driver_key' in sp_cols else 'NULL'
+    carry_sql = 'sp.legacy_carry' if 'legacy_carry' in sp_cols else '0'
+    rows = conn.execute(
+        'SELECT sp.pid AS pid, ' + uid_sql + ' AS uid, '
+        'sp.name AS stored_name, '
+        "COALESCE(NULLIF(TRIM(sp.name),''),p.name,CAST(sp.pid AS TEXT)) AS display_name, "
+        'sp.points AS points, ' + key_sql + ' AS driver_key, '
+        + carry_sql + ' AS legacy_carry '
+        'FROM season_points sp '
+        'LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=?',
+        (season_id,)).fetchall()
+    source_rows = _season_source_rows(conn, season_id)
+    name_to_uid = _season_uid_name_map(
+        conn, season_id, rows, source_rows)
+    season_legacy_keys = {
+        row['driver_key'] for row in rows
+        if row['driver_key'] and str(row['driver_key']).startswith('legacy:')
+    }
+    legacy_sources_by_name = {}
+    for source in source_rows:
+        if source['uid']:
+            continue
+        text = (str(source['name']).strip()
+                if source['name'] is not None else '')
+        if text:
+            legacy_sources_by_name.setdefault(
+                text.translate(_ASCII_LOWER_TABLE), []).append(source)
+
+    def target_for(name, pid):
+        text = str(name).strip() if name is not None else ''
+        if text and not _is_pid_placeholder_name(text, pid):
+            norm = text.translate(_ASCII_LOWER_TABLE)
+            matched = name_to_uid.get(norm, '')
+            if matched:
+                return ('uid', matched)
+            return ('legacy', 'legacy:name:' + norm)
+        if pid is not None:
+            return ('legacy', 'legacy:pid:' + str(pid))
+        return ('legacy', 'legacy:pid:')
+
+    groups = {}
+
+    def add_group(target, pid, name, points, durable=False):
+        group = groups.get(target)
+        if group is None:
+            groups[target] = {
+                'uid': target[1] if target[0] == 'uid' else '',
+                'pid': pid,
+                'name': name or '',
+                'points': points,
+                'durable': durable,
+            }
+            return
+        group['points'] += points
+        if durable and not group['durable']:
+            group['durable'] = True
+            group['pid'] = pid
+            group['name'] = name or ''
+
+    for row in rows:
+        pid = row['pid']
+        uid = _sanitize_driver_uid(row['uid'], pid)
+        stored_name = row['stored_name'] or ''
+        display_name = row['display_name'] or ''
+        points = core._number(row['points'], 0) or 0
+        if uid:
+            add_group(('uid', uid), pid, display_name, points, durable=True)
+            continue
+        driver_key = row['driver_key'] or ''
+        carry = max(0, core._number(row['legacy_carry'], 0) or 0)
+        if driver_key.startswith('legacy:pid:'):
+            add_group(('legacy', driver_key), pid, display_name, points)
+            continue
+        if driver_key.startswith('legacy:name:'):
+            carry_amount = min(carry, max(points, 0))
+            source_amount = points - carry_amount
+            if source_amount > 0:
+                suffix = driver_key[len('legacy:name:'):]
+                candidates = legacy_sources_by_name.get(suffix)
+                if candidates:
+                    filtered = []
+                    for item in candidates:
+                        target = target_for(item['name'], item['pid'])
+                        if (target[0] == 'legacy' and target[1] != driver_key
+                                and target[1] in season_legacy_keys):
+                            continue
+                        filtered.append((item, target))
+                else:
+                    filtered = []
+                if filtered:
+                    scores = [core._number(item['score'], 0) or 0
+                              for item, _target in filtered]
+                    total_score = sum(scores)
+                    if total_score > 0:
+                        if len(filtered) == 1:
+                            shares = [(filtered[0], source_amount)]
+                        elif source_amount == total_score:
+                            shares = list(zip(filtered, scores))
+                        else:
+                            shares = [
+                                (entry, source_amount * score / total_score)
+                                for entry, score in zip(filtered, scores)
+                            ]
+                        for (item, target), share in shares:
+                            source_name = (str(item['name']).strip()
+                                           if item['name'] is not None else '')
+                            add_group(target, item['pid'], source_name, share)
+                        if carry_amount > 0:
+                            target = target_for(stored_name, pid)
+                            add_group(target, pid, display_name, carry_amount)
+                        continue
+                target = target_for(stored_name, pid)
+                add_group(target, pid, display_name, source_amount)
+                if carry_amount > 0:
+                    add_group(target, pid, display_name, carry_amount)
+                continue
+            target = target_for(stored_name, pid)
+            add_group(target, pid, display_name, points)
+            continue
+        target = target_for(stored_name, pid)
+        add_group(target, pid, display_name, points)
+    leaderboard = sorted(
+        groups.values(), key=lambda item: (-item['points'], item['name']))
+    return [{
+        'uid': item['uid'],
+        'pid': item['pid'],
+        'name': item['name'] or '',
+        'points': item['points'],
+    } for item in leaderboard[:500]]
 
 
 def _table_columns(conn, table):
@@ -171,6 +434,23 @@ def _reset_player_stats_db(conn, uid):
     sp_cols = _table_columns(conn, 'season_points')
     sp_where, sp_params = _season_points_match_where(sp_cols, uid)
 
+    affected_seasons = set()
+    mission_cols = _table_columns(conn, 'mission_results')
+    if 'driver_uid' in mission_cols and 'season_id' in mission_cols:
+        for row in conn.execute(
+                'SELECT DISTINCT season_id FROM mission_results '
+                'WHERE driver_uid=? AND season_id IS NOT NULL', (uid,)):
+            affected_seasons.add(row[0])
+    race_cols = _table_columns(conn, 'race_results')
+    races_cols = _table_columns(conn, 'races')
+    if ('driver_uid' in race_cols and 'race_id' in race_cols
+            and races_cols and 'id' in races_cols and 'season_id' in races_cols):
+        for row in conn.execute(
+                'SELECT DISTINCT r.season_id FROM race_results rr '
+                'JOIN races r ON r.id=rr.race_id '
+                'WHERE rr.driver_uid=? AND r.season_id IS NOT NULL', (uid,)):
+            affected_seasons.add(row[0])
+
     incident_cols = _table_columns(conn, 'incidents')
     incident_ids = []
     if ('id' in incident_cols and 'race_id' in incident_cols
@@ -240,6 +520,9 @@ def _reset_player_stats_db(conn, uid):
         cursor = conn.execute(
             'DELETE FROM incidents WHERE id IN (' + placeholders + ')', incident_ids)
         removed['incidents'] = max(0, cursor.rowcount or 0)
+
+    for season_id in sorted(affected_seasons, key=str):
+        _rebuild_season_points(conn, season_id)
 
     refreshed = 0
     for pid in sorted(pids):
@@ -450,11 +733,48 @@ def _rebuild_season_points(conn, season_id):
         'COALESCE(mr.ts, 0) AS ts, 1 AS src '
         'FROM mission_results mr '
         'WHERE mr.season_id=? AND mr.pid IS NOT NULL')
-    key_sql = _history_key_sql('uid', 'name', 'pid')
+    base_sql = 'WITH base AS (' + race_select + ' UNION ALL ' + mission_select + '), '
+    saved_parts = []
+    for key, old in existing.items():
+        if key.startswith('legacy:') or not old['uid'] or old['uid'] != key:
+            continue
+        saved_parts.append('(%s,%s,%s)' % (
+            _sql_literal(old['name']), _sql_literal(old['pid']),
+            _sql_literal(old['uid'])))
+    if saved_parts:
+        saved_cte = (
+            'saved_durable(name,pid,uid) AS (VALUES '
+            + ', '.join(saved_parts) + '), '
+            'name_source AS ('
+            'SELECT name, pid, uid FROM base '
+            'UNION ALL '
+            'SELECT s.name, s.pid, s.uid FROM saved_durable s '
+            'WHERE NOT EXISTS (SELECT 1 FROM base b '
+            "WHERE b.uid <> '' AND b.uid = s.uid)), ")
+    else:
+        saved_cte = 'name_source AS (SELECT name, pid, uid FROM base), '
+    old_source_keys = set()
+    for row in conn.execute(
+            'SELECT pid, name, uid FROM ('
+            + race_select + ' UNION ALL ' + mission_select + ')',
+            (season_id, season_id)):
+        if row['uid']:
+            continue
+        text = str(row['name']).strip() if row['name'] is not None else ''
+        if text:
+            old_source_keys.add(
+                'legacy:name:' + text.translate(_ASCII_LOWER_TABLE))
+        else:
+            old_source_keys.add(
+                'legacy:pid:' + (str(row['pid'])
+                                 if row['pid'] is not None else ''))
+    key_sql = _history_key_sql('canon_uid', 'name', 'pid')
     query = (
-        'WITH base AS (' + race_select + ' UNION ALL ' + mission_select + '), '
-        'keyed AS (SELECT pid, name, score, ts, id, src, uid, '
-        + key_sql + ' AS driver_key FROM base), '
+        base_sql + saved_cte + _uid_name_map_cte('name_source', 'base') + ', '
+        'resolved AS (SELECT base.*, ' + _canonical_uid_expr()
+        + ' AS canon_uid FROM base), '
+        'keyed AS (SELECT pid, name, score, ts, id, src, canon_uid AS uid, '
+        + key_sql + ' AS driver_key FROM resolved), '
         'agg AS (SELECT driver_key, SUM(COALESCE(score, 0)) AS score, '
         'MAX(pid) AS max_pid, MAX(uid) AS uid '
         'FROM keyed GROUP BY driver_key), '
@@ -490,16 +810,41 @@ def _rebuild_season_points(conn, season_id):
             'points': score + carry,
             'carry': carry,
         }
-    # Keep migrated points whose source rows are no longer present.
+    # Keep migrated points whose source rows are no longer present; saved
+    # durable UID rows survive intact and legacy carry stays under its original
+    # legacy key even when source rows merge into a durable UID.
     for key, old in existing.items():
-        if key in rows_to_insert or old['carry'] <= 0:
+        if key in rows_to_insert:
             continue
         pid = old['pid']
-        uid = old['uid'] if old['uid'] and old['uid'] == key else ''
-        if key.startswith('legacy:') and uid:
-            uid = ''
+        durable_uid = (old['uid'] if (
+            not key.startswith('legacy:') and old['uid'] and old['uid'] == key)
+            else '')
+        if durable_uid:
+            rows_to_insert[key] = {
+                'uid': durable_uid,
+                'pid': pid,
+                'name': old['name'] or (str(pid) if pid is not None else ''),
+                'points': (old['points'] if old['points'] >= old['carry']
+                           else old['carry']),
+                'carry': old['carry'],
+            }
+            continue
+        key_has_source = key in old_source_keys
+        if not key_has_source:
+            rows_to_insert[key] = {
+                'uid': '',
+                'pid': pid,
+                'name': old['name'] or (str(pid) if pid is not None else ''),
+                'points': (old['points'] if old['points'] >= old['carry']
+                           else old['carry']),
+                'carry': old['carry'],
+            }
+            continue
+        if old['carry'] <= 0:
+            continue
         rows_to_insert[key] = {
-            'uid': uid,
+            'uid': '',
             'pid': pid,
             'name': old['name'] or (str(pid) if pid is not None else ''),
             'points': old['carry'],
@@ -748,12 +1093,16 @@ def _all_time_leaderboard(conn):
             'FROM mission_results')
     if not selects:
         return []
-    key_sql = _history_key_sql('uid', 'name', 'pid')
+    key_sql = _history_key_sql('canon_uid', 'name', 'pid')
     query = (
         'WITH unified AS (' + ' UNION ALL '.join(selects) + '), '
-        'keyed AS (SELECT score, pid, name, ts, id, src, uid, '
-        + key_sql + " AS driver_key FROM unified WHERE uid <> '' "
-        "OR TRIM(COALESCE(name, '')) <> '' OR pid IS NOT NULL), "
+        "base AS (SELECT score, pid, name, ts, id, src, uid FROM unified "
+        "WHERE uid <> '' OR TRIM(COALESCE(name, '')) <> '' OR pid IS NOT NULL), "
+        + _uid_name_map_cte() + ', '
+        'resolved AS (SELECT base.*, ' + _canonical_uid_expr()
+        + ' AS canon_uid FROM base), '
+        'keyed AS (SELECT score, pid, name, ts, id, src, canon_uid AS uid, '
+        + key_sql + ' AS driver_key FROM resolved), '
         'agg AS (SELECT driver_key, SUM(COALESCE(score, 0)) AS score, '
         'MAX(pid) AS max_pid, MAX(uid) AS uid '
         'FROM keyed GROUP BY driver_key), '
@@ -920,12 +1269,16 @@ def register_history_routes(app, runtime):
                     params = [season_id]
                 uid_raw = ('driver_uid' if 'driver_uid' in mission_cols else "''")
                 uid_expr = _history_uid_sql(uid_raw)
-                key_sql = _history_key_sql('uid', 'name', 'pid')
-                summary_row = conn.execute(
+                base_sql = (
                     'WITH base AS (SELECT COALESCE(score, 0) AS score, '
                     'stars, distance, reason, pid, name, ' + uid_expr +
-                    ' AS uid FROM mission_results' + where + '), '
-                    'keyed AS (SELECT *, ' + key_sql + ' AS driver_key FROM base) '
+                    ' AS uid FROM mission_results' + where + '), ')
+                key_sql = _history_key_sql('canon_uid', 'name', 'pid')
+                summary_row = conn.execute(
+                    base_sql + _uid_name_map_cte() + ', '
+                    'resolved AS (SELECT base.*, ' + _canonical_uid_expr()
+                    + ' AS canon_uid FROM base), '
+                    'keyed AS (SELECT *, ' + key_sql + ' AS driver_key FROM resolved) '
                     'SELECT COUNT(*) AS total, '
                     "COALESCE(SUM(CASE WHEN COALESCE(reason, '')='completed' "
                     'THEN 1 ELSE 0 END), 0) AS completed, '
@@ -950,8 +1303,12 @@ def register_history_routes(app, runtime):
                         'WITH base AS (SELECT id, ts, pid, name, '
                         'COALESCE(score, 0) AS score, stars, ' + uid_expr +
                         ' AS uid FROM mission_results' + where + '), '
-                        'keyed AS (SELECT id, ts, pid, name, score, stars, uid, '
-                        + key_sql + ' AS driver_key FROM base), '
+                        + _uid_name_map_cte() + ', '
+                        'resolved AS (SELECT base.*, ' + _canonical_uid_expr()
+                        + ' AS canon_uid FROM base), '
+                        'keyed AS (SELECT id, ts, pid, name, score, stars, '
+                        'canon_uid AS uid, '
+                        + key_sql + ' AS driver_key FROM resolved), '
                         'agg AS (SELECT driver_key, COUNT(*) AS missions, '
                         'SUM(score) AS score, '
                         'AVG(CASE WHEN stars > 0 THEN stars END) AS avg_stars, '
@@ -1485,21 +1842,7 @@ def register_history_routes(app, runtime):
             if season_id is None:
                 leaderboard = _all_time_leaderboard(conn)
             else:
-                sp_cols = _table_columns(conn, 'season_points')
-                uid_sql = ('COALESCE(sp.driver_uid, \'\')'
-                           if 'driver_uid' in sp_cols else "''")
-                rows = conn.execute(
-                    'SELECT sp.pid, ' + uid_sql + ' AS uid, '
-                    "COALESCE(NULLIF(TRIM(sp.name),''),p.name,CAST(sp.pid AS TEXT)) AS name, "
-                    'sp.points FROM season_points sp '
-                    'LEFT JOIN players p ON p.pid=sp.pid WHERE sp.season_id=? '
-                    'ORDER BY sp.points DESC,name LIMIT 500', (season_id,))
-                leaderboard = [{
-                    'uid': _sanitize_driver_uid(row['uid'], row['pid']),
-                    'pid': row['pid'],
-                    'name': row['name'] or '',
-                    'points': row['points'],
-                } for row in rows]
+                leaderboard = _season_leaderboard(conn, season_id)
         return jsonify({'success': True, 'season_id': season_id, 'leaderboard': leaderboard})
 
     @app.get('/api/p0/seasons')

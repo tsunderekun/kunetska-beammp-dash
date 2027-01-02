@@ -127,6 +127,8 @@ EXPECTED = [
     'PASS bus_long_graph_route_uses_far_nodes',
     'PASS bus_route_single_poi_scan_on_road_fallback',
     'PASS bus_teleport_failure_retries',
+    'PASS bus_teleport_rejects_wrong_landing',
+    'PASS bus_teleport_vehicle_change_clears_rejected',
     'PASS bus_teleport_skips_when_already_at_start',
     'PASS bus_teleport_blocked_during_race_or_duel',
     'PASS bus_teleport_vehicle_change_same_trip_skipped',

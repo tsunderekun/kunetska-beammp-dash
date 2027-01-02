@@ -1609,6 +1609,30 @@ main#main-content:focus { outline: none; }
   #pane-system .p0-toolbar, #pane-system .p0-toolbar > *, #pane-missions .p0-toolbar, #pane-missions .p0-toolbar > * { min-width: 0; max-width: 100%; }
 }
 
+/* Recent missions table: bounded height with a sticky header on desktop. */
+#p0-missions-recent > .p0-missions-scroll {
+  max-height: clamp(260px, 55vh, 480px);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+#p0-missions-recent thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--table-head-bg);
+}
+@media (max-width: 900px) {
+  #p0-missions-recent > .p0-missions-scroll {
+    max-height: none;
+    overflow: visible;
+    overscroll-behavior: auto;
+    scrollbar-gutter: auto;
+  }
+  #p0-missions-recent thead th { position: static; }
+}
+
 /* Solo missions (Work tab) ------------------------------------------------- */
 #pane-missions .p0-warn {
   flex-wrap: wrap;
